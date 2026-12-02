@@ -53,6 +53,9 @@ class MainActivity : Activity() {
     private var selectedRouteId: String? = null
     private var importRouteId: String? = null
     private var startRouteId: String? = null
+    private var gpsManager: android.location.LocationManager? = null
+    private var gpsListener: android.location.LocationListener? = null
+    private var activeRoute: RoutePlan? = null
     private val prefs by lazy { getSharedPreferences("rota_facil_data", MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -134,6 +137,7 @@ class MainActivity : Activity() {
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
         when (page) {
+            "DISTRIBUICAO" -> activeRoute?.let { selectedRoutePage(it) } ?: routesPage()
             "IMPORTAR" -> importPage()
             "ROTEIROS" -> routesPage()
             else -> homePage()
@@ -158,7 +162,7 @@ class MainActivity : Activity() {
         stats.addView(statCard("PARADAS", deliveries.map { it.address.lowercase(Locale.ROOT) }.distinct().size.toString()), LinearLayout.LayoutParams(0, dp(88), 1f).apply { marginStart = dp(8) })
         stats.addView(statCard("ROTEIROS", routes.size.toString()), LinearLayout.LayoutParams(0, dp(88), 1f).apply { marginStart = dp(8) })
         content.addView(stats, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
-        content.addView(button("＋  IMPORTAR LISTA EM PDF", { page = "IMPORTAR"; render() }, true))
+        content.addView(button("＋  IMPORTAR LISTA EM PDF", { page = "ROTEIROS"; render() }, true))
         content.addView(button("＋  NOVO ROTEIRO", { page = "ROTEIROS"; render(); addRoute() }))
         panel("Lista do dia", if (deliveries.isEmpty()) "Nenhum arquivo importado ainda." else deliveries.size.toString() + " objetos carregados.")
         deliveries.take(12).forEach { deliveryRow(it) }
@@ -174,8 +178,8 @@ class MainActivity : Activity() {
     }
 
     private fun importPage() {
-        panel("Importar entregas", "Selecione o PDF da lista diária. O arquivo original não será alterado.")
-        content.addView(button("ESCOLHER ARQUIVO PDF", { choosePdf() }, true))
+        panel("Importar entregas", if (selectedRouteId == null) "Selecione um roteiro antes de carregar a lista." else "O PDF será associado ao roteiro selecionado.")
+        if (selectedRouteId == null) content.addView(button("SELECIONAR ROTEIRO", { page = "ROTEIROS"; render() }, true)) else content.addView(button("ESCOLHER ARQUIVO PDF", { choosePdf(selectedRouteId) }, true))
         content.addView(label("A leitura inicial extrai códigos no padrão AA123456789BB e tenta localizar endereço, número e CEP no texto do documento.", 13f, muted))
         content.addView(label("Objetos reconhecidos: " + deliveries.size, 16f, navy, true))
         if (deliveries.isNotEmpty()) {
@@ -237,6 +241,11 @@ class MainActivity : Activity() {
     }
 
     private fun startDistribution(route: RoutePlan) {
+        if (deliveries.isEmpty() || prefs.getString("loaded_route_id", null) != route.id) {
+            AlertDialog.Builder(this).setMessage("Carregue o PDF deste roteiro antes de iniciar a distribuição.")
+                .setNegativeButton("Cancelar", null).setPositiveButton("Carregar PDF") { _, _ -> choosePdf(route.id) }.show()
+            return
+        }
         startRouteId = route.id
         if (android.os.Build.VERSION.SDK_INT >= 23 && checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED && checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED) { requestPermissions(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION), 731); return }
         locateAndOpenMaps(route)
@@ -245,14 +254,79 @@ class MainActivity : Activity() {
     private fun locateAndOpenMaps(route: RoutePlan) {
         val manager = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
         val loc = runCatching { manager.getProviders(true).mapNotNull { p -> runCatching { manager.getLastKnownLocation(p) }.getOrNull() }.maxByOrNull { it.time } }.getOrNull()
-        if (loc == null) { AlertDialog.Builder(this).setTitle("GPS indisponível").setMessage("Ative a localização do aparelho e tente novamente.").setNegativeButton("Cancelar", null).setPositiveButton("Usar referência inicial") { _, _ -> openTrafficMap(route.startStreet + ", " + route.startNumber + ", " + route.startCep) }.show(); return }
-        val samples = JSONArray(prefs.getString("gps_observations", "[]")); samples.put(JSONObject().put("routeId", route.id).put("lat", loc.latitude).put("lon", loc.longitude).put("accuracy", loc.accuracy).put("time", loc.time)); while (samples.length() > 2000) samples.remove(0); prefs.edit().putString("gps_observations", samples.toString()).apply()
-        AlertDialog.Builder(this).setTitle("Distribuição • " + route.name).setMessage("GPS atual: " + String.format(Locale.US, "%.5f, %.5f", loc.latitude, loc.longitude) + "\nReferência final: " + route.endStreet + ", " + route.endNumber).setNegativeButton("Cancelar", null).setNeutralButton("Mapa com trânsito") { _, _ -> openTrafficMap(loc.latitude.toString() + "," + loc.longitude) }.setPositiveButton("Navegar") { _, _ -> val first = deliveries.firstOrNull(); val dest = if (first != null) listOf(first.address, first.number, first.cep, "Brasil").filter { it.isNotBlank() }.joinToString(", ") else route.endStreet + ", " + route.endNumber + ", " + route.endCep; val u = Uri.parse("google.navigation:q=" + Uri.encode(dest) + "&mode=d"); runCatching { startActivity(Intent(Intent.ACTION_VIEW, u)) }.onFailure { openTrafficMap(dest) } }.show()
+        if (loc == null) { Toast.makeText(this, "GPS sem posição recente. Ative a localização e tente novamente.", Toast.LENGTH_LONG).show(); return }
+        activeRoute = route
+        saveGpsSample(route.id, loc)
+        beginGpsLearning(route)
+        showDistribution(route, loc)
     }
 
-    private fun openTrafficMap(q: String) { val u = Uri.parse("https://www.google.com/maps/search/?api=1&query=" + Uri.encode(q) + "&layer=traffic"); runCatching { startActivity(Intent(Intent.ACTION_VIEW, u)) }.onFailure { Toast.makeText(this, "Não foi possível abrir o mapa.", Toast.LENGTH_LONG).show() } }
+    private fun saveGpsSample(routeId: String, loc: android.location.Location) {
+        if (loc.accuracy > 100f) return
+        val samples = JSONArray(prefs.getString("gps_observations", "[]"))
+        val last = if (samples.length() > 0) samples.optJSONObject(samples.length() - 1) else null
+        if (last != null && last.optString("routeId") == routeId && System.currentTimeMillis() - last.optLong("time") < 30000L) return
+        samples.put(JSONObject().put("routeId", routeId).put("lat", loc.latitude).put("lon", loc.longitude).put("accuracy", loc.accuracy).put("time", loc.time))
+        while (samples.length() > 5000) samples.remove(0)
+        prefs.edit().putString("gps_observations", samples.toString()).apply()
+    }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) { super.onRequestPermissionsResult(requestCode, permissions, grantResults); if (requestCode == 731) { val ok = grantResults.any { it == android.content.pm.PackageManager.PERMISSION_GRANTED }; val route = routes.firstOrNull { it.id == startRouteId }; if (ok && route != null) locateAndOpenMaps(route) else Toast.makeText(this, "Permissão de localização necessária.", Toast.LENGTH_LONG).show() } }
+    private fun beginGpsLearning(route: RoutePlan) {
+        val manager = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
+        gpsManager = manager
+        gpsListener?.let { runCatching { manager.removeUpdates(it) } }
+        val listener = object : android.location.LocationListener {
+            override fun onLocationChanged(location: android.location.Location) { saveGpsSample(route.id, location) }
+            @Deprecated("Deprecated by Android") override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
+            override fun onProviderEnabled(provider: String) {}
+            override fun onProviderDisabled(provider: String) {}
+        }
+        gpsListener = listener
+        runCatching { manager.requestLocationUpdates(android.location.LocationManager.GPS_PROVIDER, 60000L, 40f, listener) }
+            .onFailure { Toast.makeText(this, "Não foi possível iniciar o registro GPS: " + (it.message ?: ""), Toast.LENGTH_LONG).show() }
+    }
+
+    private fun showDistribution(route: RoutePlan, loc: android.location.Location) {
+        page = "DISTRIBUICAO"; render(); content.removeAllViews()
+        panel("Distribuição • " + route.name, "Aprendizado GPS ativo enquanto o Rota Fácil estiver aberto. As posições são armazenadas localmente neste aparelho.")
+        content.addView(label("POSIÇÃO ATUAL", 12f, blue, true))
+        content.addView(label(String.format(Locale.US, "%.5f, %.5f", loc.latitude, loc.longitude), 15f, ink, true))
+        content.addView(label("REFERÊNCIA FINAL", 12f, blue, true))
+        content.addView(label(route.endStreet + ", " + route.endNumber + " • CEP " + route.endCep, 14f, ink))
+        val pending = deliveries.filter { !it.completed }
+        content.addView(label(pending.size.toString() + " objetos pendentes • " + pending.map { it.address.lowercase(Locale.ROOT) + "|" + it.number }.distinct().size + " endereços identificados", 13f, muted))
+        content.addView(label("PRÓXIMAS ENTREGAS DA LISTA", 12f, blue, true))
+        pending.take(3).forEachIndexed { index, item -> content.addView(label((index + 1).toString() + ". " + item.address + ", " + item.number + " • " + item.code, 13f, ink)) }
+        content.addView(button("ABRIR ROTA NO GOOGLE MAPS", { openGoogleRoute(route, loc) }, true))
+        content.addView(button("ATUALIZAR GPS / RECOMENDAÇÕES", { locateAndOpenMaps(route) }))
+        content.addView(button("ENCERRAR DISTRIBUIÇÃO", { stopGpsLearning(); activeRoute = null; selectedRoutePage(route) }))
+    }
+
+    private fun openGoogleRoute(route: RoutePlan, loc: android.location.Location) {
+        val pending = deliveries.filter { !it.completed }
+        val destination = route.endStreet + ", " + route.endNumber + ", " + route.endCep + ", Brasil"
+        val stops = pending.map { listOf(it.address, it.number, it.cep, "Brasil").filter { part -> part.isNotBlank() }.joinToString(", ") }.filter { it.isNotBlank() }
+        val waypoints = stops.take(9).joinToString("|")
+        val url = "https://www.google.com/maps/dir/?api=1&origin=" + Uri.encode(loc.latitude.toString() + "," + loc.longitude) + "&destination=" + Uri.encode(destination) + (if (waypoints.isNotBlank()) "&waypoints=" + Uri.encode("optimize:true|" + waypoints) else "") + "&travelmode=driving"
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.onFailure { Toast.makeText(this, "Não foi possível abrir o Google Maps.", Toast.LENGTH_LONG).show() }
+        if (stops.size > 9) Toast.makeText(this, "O Google Maps recebeu os primeiros 9 pontos. Os demais continuam na lista do Rota Fácil.", Toast.LENGTH_LONG).show()
+    }
+
+    private fun stopGpsLearning() {
+        gpsListener?.let { listener -> gpsManager?.let { manager -> runCatching { manager.removeUpdates(listener) } } }
+        gpsListener = null; gpsManager = null
+    }
+
+    override fun onDestroy() { stopGpsLearning(); super.onDestroy() }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 731) {
+            val ok = grantResults.any { it == android.content.pm.PackageManager.PERMISSION_GRANTED }
+            val route = routes.firstOrNull { it.id == startRouteId }
+            if (ok && route != null) locateAndOpenMaps(route) else Toast.makeText(this, "Permissão de localização necessária.", Toast.LENGTH_LONG).show()
+        }
+    }
     private fun deliveryRow(item: Delivery) {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -301,9 +375,11 @@ class MainActivity : Activity() {
                     deliveries.addAll(found)
                     prefs.edit().putString("loaded_route_id", importRouteId ?: "").apply()
                     saveData()
-                    page = "IMPORTAR"
+                    page = "ROTEIROS"
                     render()
-                    Toast.makeText(this, found.size.toString() + " objetos reconhecidos.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, found.size.toString() + " objetos reconhecidos e vinculados ao roteiro. Agora inicie a distribuição.", Toast.LENGTH_LONG).show()
+                    val route = routes.firstOrNull { it.id == importRouteId }
+                    if (route != null) selectedRoutePage(route)
                 }.onFailure {
                     Toast.makeText(this, "Falha ao ler PDF: " + (it.message ?: "arquivo inválido"), Toast.LENGTH_LONG).show()
                 }
