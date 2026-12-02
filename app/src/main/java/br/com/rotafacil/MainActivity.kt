@@ -411,9 +411,8 @@ class MainActivity : Activity() {
     }
 
     private fun parseDeliveries(raw: String): List<Delivery> {
-        // O PDF dos Correios agrupa vários códigos e, em seguida, apresenta
-        // uma única linha "Endereço:" válida para todos os códigos do bloco.
-        // Não procurar endereço em uma janela fixa de linhas ao redor de cada código.
+        // Nos relatórios ECT, um ou mais códigos podem anteceder uma única
+        // linha Endereço:. O endereço pode vir quebrado em linhas no PDF.
         val lines = raw.replace('\u0000', ' ')
             .lines()
             .map { it.replace(Regex("\\s+"), " ").trim() }
@@ -421,12 +420,13 @@ class MainActivity : Activity() {
 
         val codePattern = Regex("\\b[A-Z]{2}\\d{9}[A-Z]{2}\\b", RegexOption.IGNORE_CASE)
         val cepPattern = Regex("\\b\\d{5}[-.]?\\d{3}\\b")
+        val markerPattern = Regex("(?i)\\bendereço\\s*:")
         val pendingCodes = linkedSetOf<String>()
         val found = linkedMapOf<String, Delivery>()
 
-        fun savePendingForAddress(rawAddress: String) {
-            val addressLine = rawAddress
-                .replace(Regex("(?i)^\\s*endereço\\s*:\\s*"), "")
+        fun storeAddress(addressParts: List<String>) {
+            val addressLine = addressParts.joinToString(" ")
+                .replace(Regex("\\s+"), " ")
                 .trim()
             val cep = cepPattern.find(addressLine)?.value
                 ?.replace(".", "-")
@@ -438,59 +438,55 @@ class MainActivity : Activity() {
                 .trim()
                 .trim(',', ';', '-', ' ')
 
-            // O número normalmente vem após a última vírgula. Aceita também
-            // identificadores alfanuméricos e números especiais usados nos Correios.
             val numberMatch = Regex(
                 "(?i)(?:[,;]\\s*|\\s+)(\\d{1,5}[A-Z]?|S\\s*/?\\s*N|N\\s*/?\\s*A)\\s*$"
             ).find(addressWithoutCep)
             val number = numberMatch?.groupValues?.get(1)
                 ?.replace(Regex("\\s+"), "")
                 ?.uppercase(Locale.ROOT)
-                ?.takeUnless { it == "." }
                 .orEmpty()
 
             if (numberMatch != null) {
                 addressWithoutCep = addressWithoutCep.substring(0, numberMatch.range.first)
-                    .trim()
-                    .trim(',', ';', '-', ' ')
+                    .trim().trim(',', ';', '-', ' ')
             }
 
-            val street = addressWithoutCep
-                .replace(Regex("\\s+"), " ")
-                .trim()
-
+            val street = addressWithoutCep.replace(Regex("\\s+"), " ").trim()
             pendingCodes.forEach { code ->
-                found[code] = Delivery(
-                    UUID.randomUUID().toString(),
-                    code,
-                    street,
-                    number,
-                    cep
-                )
+                found[code] = Delivery(UUID.randomUUID().toString(), code, street, number, cep)
             }
             pendingCodes.clear()
         }
 
-        for (line in lines) {
-            // Pode haver mais de um código na mesma linha; todos pertencem
-            // ao bloco de endereço seguinte.
-            codePattern.findAll(line).forEach { match ->
-                pendingCodes.add(match.value.uppercase(Locale.ROOT))
-            }
+        var index = 0
+        while (index < lines.size) {
+            val line = lines[index]
+            val marker = markerPattern.find(line)
+            codePattern.findAll(line).forEach { pendingCodes.add(it.value.uppercase(Locale.ROOT)) }
 
-            val addressMarker = Regex("(?i)\\bendereço\\s*:")
-            val marker = addressMarker.find(line)
             if (marker != null && pendingCodes.isNotEmpty()) {
-                savePendingForAddress(line.substring(marker.range.first))
+                val parts = mutableListOf(line.substring(marker.range.last + 1).trim())
+                var lookAhead = index + 1
+                // Captura CEP/número que o PDFTextStripper eventualmente
+                // posiciona na linha seguinte, sem atravessar o próximo bloco.
+                while (lookAhead < lines.size && lookAhead <= index + 2 && cepPattern.find(parts.joinToString(" ")) == null) {
+                    val next = lines[lookAhead]
+                    if (markerPattern.containsMatchIn(next) || codePattern.containsMatchIn(next)) break
+                    if (Regex("(?i)^(total|página|pagina|lista de objetos|objetos entregues)\\b").containsMatchIn(next)) break
+                    parts.add(next)
+                    lookAhead++
+                }
+                storeAddress(parts)
+                index = lookAhead
+                continue
             }
+            index++
         }
 
-        // Nunca descartar códigos sem endereço associado: mantê-los como
-        // pendências (campos vazios) para revisão manual posterior.
+        // Códigos sem endereço continuam na lista para correção manual.
         pendingCodes.forEach { code ->
             found[code] = Delivery(UUID.randomUUID().toString(), code, "", "", "")
         }
-
         return found.values.toList()
     }
 
