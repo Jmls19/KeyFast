@@ -407,10 +407,10 @@ class MainActivity : Activity() {
                             .setTitle("Não foi possível reconhecer os objetos")
                             .setMessage(
                                 "Páginas: " + pageCount +
-                                "\\nCaracteres extraídos: " + text.length +
-                                "\\nCódigos no padrão Correios encontrados: " + extractedCodes.size +
-                                "\\n\\nTrecho extraído para diagnóstico:\\n" + sample +
-                                "\\n\\nSe houver páginas como imagem, será necessário adicionar OCR."
+                                "\nCaracteres extraídos: " + text.length +
+                                "\nCódigos no padrão Correios encontrados: " + extractedCodes.size +
+                                "\n\nTrecho extraído para diagnóstico:\n" + sample +
+                                "\n\nSe houver páginas como imagem, será necessário adicionar OCR."
                             )
                             .setPositiveButton("OK", null)
                             .show()
