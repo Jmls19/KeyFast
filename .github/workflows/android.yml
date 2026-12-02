@@ -1,5 +1,7 @@
 name: Rota Fácil Android CI
 on:
+  pull_request:
+    branches: [ "main" ]
   push:
     branches: [ "main", "fix/**" ]
   workflow_dispatch:
