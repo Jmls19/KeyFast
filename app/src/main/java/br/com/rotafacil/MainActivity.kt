@@ -388,19 +388,41 @@ class MainActivity : Activity() {
             val result = runCatching {
                 contentResolver.openInputStream(uri).use { input ->
                     requireNotNull(input) { "Não foi possível abrir o arquivo." }
-                    PDDocument.load(input).use { PDFTextStripper().getText(it) }
+                    PDDocument.load(input).use { document ->
+                        PDFTextStripper().getText(document) to document.numberOfPages
+                    }
                 }
             }
             runOnUiThread {
-                result.onSuccess { text ->
+                result.onSuccess { extracted ->
+                    val (text, pageCount) = extracted
+                    val codePattern = Regex("(?i)\\b[A-Z]{2}\\s*\\d{9}\\s*[A-Z]{2}\\b")
+                    val extractedCodes = codePattern.findAll(text).map {
+                        it.value.replace(Regex("\\s+"), "").uppercase(Locale.ROOT)
+                    }.distinct().toList()
                     val found = parseDeliveries(text)
+                    if (found.isEmpty()) {
+                        val sample = text.take(900).ifBlank { "(nenhum texto foi extraído do arquivo)" }
+                        AlertDialog.Builder(this)
+                            .setTitle("Não foi possível reconhecer os objetos")
+                            .setMessage(
+                                "Páginas: " + pageCount +
+                                "\\nCaracteres extraídos: " + text.length +
+                                "\\nCódigos no padrão Correios encontrados: " + extractedCodes.size +
+                                "\\n\\nTrecho extraído para diagnóstico:\\n" + sample +
+                                "\\n\\nSe houver páginas como imagem, será necessário adicionar OCR."
+                            )
+                            .setPositiveButton("OK", null)
+                            .show()
+                        return@runOnUiThread
+                    }
                     deliveries.clear()
                     deliveries.addAll(found)
                     prefs.edit().putString("loaded_route_id", importRouteId ?: "").apply()
                     saveData()
                     page = "ROTEIROS"
                     render()
-                    Toast.makeText(this, found.size.toString() + " objetos reconhecidos e vinculados ao roteiro. Agora inicie a distribuição.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, found.size.toString() + " objetos reconhecidos; " + extractedCodes.size + " códigos identificados no texto.", Toast.LENGTH_LONG).show()
                     val route = routes.firstOrNull { it.id == importRouteId }
                     if (route != null) selectedRoutePage(route)
                 }.onFailure {
@@ -418,7 +440,7 @@ class MainActivity : Activity() {
             .map { it.replace(Regex("\\s+"), " ").trim() }
             .filter { it.isNotBlank() }
 
-        val codePattern = Regex("\\b[A-Z]{2}\\d{9}[A-Z]{2}\\b", RegexOption.IGNORE_CASE)
+        val codePattern = Regex("(?i)\\b[A-Z]{2}\\s*\\d{9}\\s*[A-Z]{2}\\b")
         val cepPattern = Regex("\\b\\d{5}[-.]?\\d{3}\\b")
         val markerPattern = Regex("(?i)\\bendereço\\s*:")
         val pendingCodes = linkedSetOf<String>()
@@ -462,7 +484,9 @@ class MainActivity : Activity() {
         while (index < lines.size) {
             val line = lines[index]
             val marker = markerPattern.find(line)
-            codePattern.findAll(line).forEach { pendingCodes.add(it.value.uppercase(Locale.ROOT)) }
+            codePattern.findAll(line).forEach {
+                pendingCodes.add(it.value.replace(Regex("\\s+"), "").uppercase(Locale.ROOT))
+            }
 
             if (marker != null && pendingCodes.isNotEmpty()) {
                 val parts = mutableListOf(line.substring(marker.range.last + 1).trim())
