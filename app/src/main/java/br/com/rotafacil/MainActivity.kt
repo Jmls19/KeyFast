@@ -398,9 +398,9 @@ class MainActivity : Activity() {
                 val native = readPdfText(uri)
                 val nativeText = native.first
                 val pageCount = native.second
-                val codePattern = Regex("(?i)\b[A-Z]{2}\s*\d{9}\s*[A-Z]{2}\b")
+                val codePattern = Regex("(?i)\\b[A-Z]{2}\\s*\\d{9}\\s*[A-Z]{2}\\b")
                 val nativeCodes = codePattern.findAll(nativeText).map {
-                    it.value.replace(Regex("\s+"), "").uppercase(Locale.ROOT)
+                    it.value.replace(Regex("\\s+"), "").uppercase(Locale.ROOT)
                 }.distinct().count()
                 val nativeFound = parseDeliveries(nativeText)
                 var selectedText = nativeText
@@ -430,9 +430,9 @@ class MainActivity : Activity() {
             runOnUiThread {
                 result.onSuccess { read ->
                     val text = read.text
-                    val codePattern = Regex("(?i)\b[A-Z]{2}\s*\d{9}\s*[A-Z]{2}\b")
+                    val codePattern = Regex("(?i)\\b[A-Z]{2}\\s*\\d{9}\\s*[A-Z]{2}\\b")
                     val extractedCodes = codePattern.findAll(text).map {
-                        it.value.replace(Regex("\s+"), "").uppercase(Locale.ROOT)
+                        it.value.replace(Regex("\\s+"), "").uppercase(Locale.ROOT)
                     }.distinct().toList()
                     val found = parseDeliveries(text)
                     if (found.isEmpty()) {
