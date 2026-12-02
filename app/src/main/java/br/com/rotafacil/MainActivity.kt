@@ -53,8 +53,6 @@ class MainActivity : Activity() {
     private var selectedRouteId: String? = null
     private var importRouteId: String? = null
     private var startRouteId: String? = null
-    private var gpsManager: android.location.LocationManager? = null
-    private var gpsListener: android.location.LocationListener? = null
     private var activeRoute: RoutePlan? = null
     private val prefs by lazy { getSharedPreferences("rota_facil_data", MODE_PRIVATE) }
 
@@ -257,7 +255,8 @@ class MainActivity : Activity() {
         if (loc == null) { Toast.makeText(this, "GPS sem posição recente. Ative a localização e tente novamente.", Toast.LENGTH_LONG).show(); return }
         activeRoute = route
         saveGpsSample(route.id, loc)
-        beginGpsLearning(route)
+        val serviceIntent = Intent(this, GpsLearningService::class.java).putExtra("route_id", route.id)
+        if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(serviceIntent) else startService(serviceIntent)
         showDistribution(route, loc)
     }
 
@@ -269,21 +268,6 @@ class MainActivity : Activity() {
         samples.put(JSONObject().put("routeId", routeId).put("lat", loc.latitude).put("lon", loc.longitude).put("accuracy", loc.accuracy).put("time", loc.time))
         while (samples.length() > 5000) samples.remove(0)
         prefs.edit().putString("gps_observations", samples.toString()).apply()
-    }
-
-    private fun beginGpsLearning(route: RoutePlan) {
-        val manager = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
-        gpsManager = manager
-        gpsListener?.let { runCatching { manager.removeUpdates(it) } }
-        val listener = object : android.location.LocationListener {
-            override fun onLocationChanged(location: android.location.Location) { saveGpsSample(route.id, location) }
-            @Deprecated("Deprecated by Android") override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
-            override fun onProviderEnabled(provider: String) {}
-            override fun onProviderDisabled(provider: String) {}
-        }
-        gpsListener = listener
-        runCatching { manager.requestLocationUpdates(android.location.LocationManager.GPS_PROVIDER, 60000L, 40f, listener) }
-            .onFailure { Toast.makeText(this, "Não foi possível iniciar o registro GPS: " + (it.message ?: ""), Toast.LENGTH_LONG).show() }
     }
 
     private fun showDistribution(route: RoutePlan, loc: android.location.Location) {
@@ -312,12 +296,7 @@ class MainActivity : Activity() {
         if (stops.size > 9) Toast.makeText(this, "O Google Maps recebeu os primeiros 9 pontos. Os demais continuam na lista do Rota Fácil.", Toast.LENGTH_LONG).show()
     }
 
-    private fun stopGpsLearning() {
-        gpsListener?.let { listener -> gpsManager?.let { manager -> runCatching { manager.removeUpdates(listener) } } }
-        gpsListener = null; gpsManager = null
-    }
-
-    override fun onDestroy() { stopGpsLearning(); super.onDestroy() }
+    private fun stopGpsLearning() { stopService(Intent(this, GpsLearningService::class.java)) }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
