@@ -280,10 +280,54 @@ class MainActivity : Activity() {
         val pending = deliveries.filter { !it.completed }
         content.addView(label(pending.size.toString() + " objetos pendentes • " + pending.map { it.address.lowercase(Locale.ROOT) + "|" + it.number }.distinct().size + " endereços identificados", 13f, muted))
         content.addView(label("PRÓXIMAS ENTREGAS DA LISTA", 12f, blue, true))
-        pending.take(3).forEachIndexed { index, item -> content.addView(label((index + 1).toString() + ". " + item.address + ", " + item.number + " • " + item.code, 13f, ink)) }
+        pending.forEachIndexed { index, item ->
+            val stop = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                setBackgroundColor(Color.WHITE)
+            }
+            stop.addView(label((index + 1).toString() + ". " + item.address.ifBlank { "Endereço não identificado" } + ", " + item.number + " • " + item.code, 13f, ink, true))
+            if (item.cep.isNotBlank()) stop.addView(label("CEP " + item.cep, 11f, muted))
+            stop.addView(button("CONFIRMAR ENTREGA", { confirmDelivery(item, route) }, true))
+            content.addView(stop, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
+        }
         content.addView(button("ABRIR ROTA NO GOOGLE MAPS", { openGoogleRoute(route, loc) }, true))
         content.addView(button("ATUALIZAR GPS / RECOMENDAÇÕES", { locateAndOpenMaps(route) }))
         content.addView(button("ENCERRAR DISTRIBUIÇÃO", { stopGpsLearning(); activeRoute = null; selectedRoutePage(route) }))
+    }
+
+    private fun confirmDelivery(item: Delivery, route: RoutePlan) {
+        val manager = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
+        val location = runCatching {
+            manager.getProviders(true).mapNotNull { provider ->
+                runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
+            }.filter { it.accuracy <= 100f }.maxByOrNull { it.time }
+        }.getOrNull()
+        if (location == null) {
+            Toast.makeText(this, "Não foi possível obter uma posição GPS confiável. Aguarde o GPS e tente novamente.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val confirmations = JSONArray(prefs.getString("delivery_confirmations", "[]"))
+        confirmations.put(JSONObject()
+            .put("deliveryId", item.id)
+            .put("routeId", route.id)
+            .put("routeName", route.name)
+            .put("code", item.code)
+            .put("address", item.address)
+            .put("number", item.number)
+            .put("cep", item.cep)
+            .put("latitude", location.latitude)
+            .put("longitude", location.longitude)
+            .put("accuracy", location.accuracy)
+            .put("confirmedAt", System.currentTimeMillis())
+            .put("referenceStart", route.startStreet + ", " + route.startNumber + ", " + route.startCep)
+            .put("referenceEnd", route.endStreet + ", " + route.endNumber + ", " + route.endCep))
+        val index = deliveries.indexOfFirst { it.id == item.id }
+        if (index >= 0) deliveries[index] = deliveries[index].copy(completed = true)
+        prefs.edit().putString("delivery_confirmations", confirmations.toString()).apply()
+        saveData()
+        showDistribution(route, location)
+        Toast.makeText(this, "Entrega confirmada. Coordenadas GPS e horário salvos no histórico.", Toast.LENGTH_LONG).show()
     }
 
     private fun openGoogleRoute(route: RoutePlan, loc: android.location.Location) {
