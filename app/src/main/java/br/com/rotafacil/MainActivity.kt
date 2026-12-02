@@ -50,9 +50,9 @@ data class RouteSegment(
 data class RoutePlan(val id: String, val name: String, val startStreet: String, val startCep: String, val startNumber: String, val endStreet: String, val endCep: String, val endNumber: String)
 
 class MainActivity : Activity() {
-    private val navy = Color.rgb(16, 29, 48)
-    private val blue = Color.rgb(28, 91, 145)
-    private val cyan = Color.rgb(28, 174, 190)
+    private val navy = Color.rgb(8, 43, 75)
+    private val blue = Color.rgb(0, 103, 190)
+    private val cyan = Color.rgb(255, 184, 0)
     private val ink = Color.rgb(32, 43, 56)
     private val muted = Color.rgb(104, 119, 135)
     private lateinit var root: LinearLayout
@@ -94,13 +94,16 @@ class MainActivity : Activity() {
         }
 
     private fun render() {
+        window.statusBarColor = navy
+        window.navigationBarColor = navy
+        window.decorView.systemUiVisibility = 0
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(244, 247, 251))
+            setBackgroundColor(Color.rgb(248, 250, 252))
         }
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(14), dp(18), dp(28))
+            setPadding(dp(16), 0, dp(16), dp(14))
         }
         val scroll = ScrollView(this).apply {
             isFillViewport = true
@@ -108,8 +111,69 @@ class MainActivity : Activity() {
             addView(content)
         }
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(bottomNavigation(), LinearLayout.LayoutParams(-1, dp(72)))
         setContentView(root)
         homePage()
+    }
+
+    private fun bottomNavigation(): LinearLayout {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(navy)
+            setPadding(dp(5), dp(5), dp(5), dp(4))
+        }
+        val items = listOf("⌖" to "Mapa", "⌘" to "Rotas", "▤" to "Histórico", "▥" to "Relatórios", "⚙" to "Configurações")
+        items.forEachIndexed { index, pair ->
+            val active = index == 0
+            val cell = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                isClickable = true
+                setOnClickListener {
+                    when (index) {
+                        0 -> { selectedRouteId = selectedRouteId; render() }
+                        1 -> routesPageDialog()
+                        2 -> showAllStopsDialog(routes.firstOrNull { it.id == selectedRouteId })
+                        3 -> showReportsDialog()
+                        4 -> showSettingsDialog()
+                    }
+                }
+            }
+            cell.addView(label(pair.first, 24f, if (active) cyan else Color.WHITE, true).apply { gravity = Gravity.CENTER })
+            cell.addView(label(pair.second, 10f, if (active) cyan else Color.WHITE, true).apply { gravity = Gravity.CENTER })
+            bar.addView(cell, LinearLayout.LayoutParams(0, -1, 1f))
+            if (index < items.lastIndex) bar.addView(View(this).apply { setBackgroundColor(Color.rgb(93, 125, 151)) },
+                LinearLayout.LayoutParams(dp(1), dp(42)).apply { gravity = Gravity.CENTER_VERTICAL })
+        }
+        return bar
+    }
+
+    private fun routesPageDialog() {
+        val names = routes.map { it.name }.toTypedArray()
+        if (names.isEmpty()) { addRoute(); return }
+        AlertDialog.Builder(this).setTitle("Rotas cadastradas").setItems(names) { _, which ->
+            selectedRouteId = routes[which].id
+            render()
+        }.setPositiveButton("＋ Adicionar rota") { _, _ -> addRoute() }
+            .setNegativeButton("Fechar", null).show()
+    }
+
+    private fun showReportsDialog() {
+        val done = deliveries.count { it.completed }
+        val pending = deliveries.size - done
+        AlertDialog.Builder(this).setTitle("Relatório do dia")
+            .setMessage("Objetos importados: ${deliveries.size}\\nEntregues: $done\\nPendentes: $pending")
+            .setPositiveButton("Fechar", null).show()
+    }
+
+    private fun showSettingsDialog() {
+        AlertDialog.Builder(this).setTitle("Configurações")
+            .setItems(arrayOf("Gerenciar rotas", "Limpar lista diária")) { _, which ->
+                if (which == 0) routesPageDialog()
+                else AlertDialog.Builder(this).setMessage("Limpar os objetos importados?").setNegativeButton("Cancelar", null)
+                    .setPositiveButton("Limpar") { _, _ -> deliveries.clear(); saveData(); render() }.show()
+            }.show()
     }
 
     private fun rounded(color: Int, radius: Int = 18): android.graphics.drawable.GradientDrawable =
@@ -164,47 +228,50 @@ class MainActivity : Activity() {
         val selected = routes.firstOrNull { it.id == selectedRouteId } ?: routes.firstOrNull()
         if (selectedRouteId == null && selected != null) selectedRouteId = selected.id
 
-        // Cabeçalho principal
+        // Cabeçalho azul-marinho, com marca e destaque amarelo
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(2), 0, dp(16))
+            setPadding(dp(4), dp(16), dp(4), dp(18))
+            background = rounded(navy, 0)
         }
-        val logo = TextView(this).apply {
-            text = "↗"
-            textSize = 25f
+        val mark = TextView(this).apply {
+            text = "⌖"
+            textSize = 39f
             gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            background = rounded(cyan, 15)
+            setTextColor(cyan)
         }
-        header.addView(logo, LinearLayout.LayoutParams(dp(46), dp(46)))
-        val brand = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(11), 0, 0, 0)
-        }
-        brand.addView(label("Rota Fácil", 21f, navy, true))
-        brand.addView(label("Seu dia de entregas, organizado.", 11f, muted))
+        header.addView(mark, LinearLayout.LayoutParams(dp(58), dp(60)))
+        val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), 0, 0, 0) }
+        val brandLine = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        brandLine.addView(label("Rota ", 29f, Color.WHITE, true))
+        brandLine.addView(label("Fácil", 29f, cyan, true))
+        brand.addView(brandLine)
+        brand.addView(label("Entregas mais eficientes", 13f, Color.WHITE))
         header.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
         header.addView(TextView(this).apply {
-            text = "GPS"
-            textSize = 10f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setTextColor(Color.rgb(20, 130, 91))
-            setPadding(dp(10), dp(7), dp(10), dp(7))
-            background = rounded(Color.rgb(225, 246, 238), 20)
+            text = "⚙"
+            textSize = 27f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setPadding(dp(8), dp(5), dp(8), dp(5))
+            setOnClickListener { showSettingsDialog() }
         })
-        content.addView(header)
+        content.addView(header, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(13) })
 
-        // Seletor de distrito e inclusão de rota
-        val routeCard = surface()
-        routeCard.addView(label("DISTRITO ATIVO", 10f, muted, true))
+        // Distrito selecionado + adicionar
         val routeRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            background = rounded(Color.WHITE, 18)
+            setPadding(dp(12), dp(5), dp(8), dp(5))
+            elevation = dp(1).toFloat()
         }
+        val routeBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        routeBox.addView(label("Distrito / Rota", 13f, muted, true))
         val spinner = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
-                if (routes.isEmpty()) listOf("Cadastre seu primeiro distrito") else routes.map { it.name })
+                if (routes.isEmpty()) listOf("Cadastre uma rota") else routes.map { it.name })
             if (routes.isNotEmpty()) setSelection(routes.indexOfFirst { it.id == selectedRouteId }.coerceAtLeast(0))
             onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                 override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
@@ -216,28 +283,36 @@ class MainActivity : Activity() {
                 }
             }
         }
-        routeRow.addView(spinner, LinearLayout.LayoutParams(0, dp(48), 1f))
-        routeRow.addView(modernButton("＋", { addRoute() }, true), LinearLayout.LayoutParams(dp(54), dp(46)))
-        routeCard.addView(routeRow)
-        selected?.let {
-            routeCard.addView(label("Início: ${it.startStreet}, ${it.startNumber}  ·  Final: ${it.endStreet}, ${it.endNumber}", 11f, muted))
-        }
-        content.addView(routeCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+        routeBox.addView(spinner, LinearLayout.LayoutParams(-1, dp(42)))
+        routeRow.addView(routeBox, LinearLayout.LayoutParams(0, -2, 1f))
+        routeRow.addView(View(this).apply { setBackgroundColor(Color.rgb(220, 226, 232)) },
+            LinearLayout.LayoutParams(dp(1), dp(54)).apply { leftMargin = dp(8); rightMargin = dp(8) })
+        routeRow.addView(modernButton("＋ Adicionar", { addRoute() }, false))
+        content.addView(routeRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
 
-        // Importação do PDF no distrito selecionado
-        content.addView(modernButton("＋  Carregar lista de entregas (PDF)", {
-            val id = selectedRouteId
-            if (id == null) Toast.makeText(this, "Adicione um distrito primeiro.", Toast.LENGTH_LONG).show()
-            else choosePdf(id)
-        }, true), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
-
-        // Mapa integrado
-        content.addView(sectionTitle("Mapa da rota", "MAPA"))
-        val mapFrame = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = rounded(Color.rgb(226, 234, 242), 20)
-            clipToOutline = true
+        // Importação em destaque
+        val import = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            background = rounded(blue, 18)
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            isClickable = true
+            setOnClickListener {
+                val id = selectedRouteId
+                if (id == null) Toast.makeText(this@MainActivity, "Adicione um distrito primeiro.", Toast.LENGTH_LONG).show()
+                else choosePdf(id)
+            }
         }
+        import.addView(label("▣", 34f, Color.WHITE, true))
+        val importText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0) }
+        importText.addView(label("Carregar Lista de Entregas", 17f, Color.WHITE, true))
+        importText.addView(label("Importe o relatório do seu distrito", 12f, Color.WHITE))
+        import.addView(importText)
+        content.addView(import, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
+
+        // Mapa incorporado; altura responsiva próxima de metade da área de conteúdo
+        val mapTitle = sectionTitle("Mapa da rota", "GPS")
+        content.addView(mapTitle)
         val map = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
@@ -248,23 +323,23 @@ class MainActivity : Activity() {
         val mapQuery = selected?.let { "${it.startStreet}, ${it.startNumber}, ${it.startCep}, Nova Friburgo, RJ, Brasil" }
             ?: "Nova Friburgo, RJ, Brasil"
         map.loadUrl("https://www.google.com/maps?q=" + Uri.encode(mapQuery) + "&output=embed")
-        mapFrame.addView(map, LinearLayout.LayoutParams(-1, dp(265)))
-        content.addView(mapFrame, LinearLayout.LayoutParams(-1, -2).apply {
-            topMargin = dp(9)
-            bottomMargin = dp(19)
-        })
+        val mapHeight = (resources.displayMetrics.heightPixels * 0.34f).toInt().coerceIn(dp(220), dp(340))
+        val mapFrame = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(Color.rgb(226, 234, 242), 20)
+            clipToOutline = true
+            elevation = dp(1).toFloat()
+            addView(map, LinearLayout.LayoutParams(-1, mapHeight))
+        }
+        content.addView(mapFrame, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
 
-        // Próximas paradas
+        // Próximas paradas e atualização
         val pending = deliveries.filter { !it.completed }
         val grouped = pending.groupBy {
             listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|")
         }.values.toList()
-        val totalObjects = pending.size
-        val stopHeader = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        stopHeader.addView(label("Próximas paradas", 19f, navy, true), LinearLayout.LayoutParams(0, -2, 1f))
+        val stopHeader = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        stopHeader.addView(label("⌖  Próximas Paradas", 19f, navy, true), LinearLayout.LayoutParams(0, -2, 1f))
         stopHeader.addView(modernButton("↻ Atualizar", {
             selected?.let { route ->
                 if (android.os.Build.VERSION.SDK_INT >= 23 &&
@@ -275,72 +350,49 @@ class MainActivity : Activity() {
                 } else startDistribution(route)
             } ?: Toast.makeText(this, "Selecione um distrito.", Toast.LENGTH_SHORT).show()
         }))
-        content.addView(stopHeader)
-        val summary = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        summary.addView(label("${grouped.size} paradas  ·  ${totalObjects} objetos pendentes", 12f, muted), LinearLayout.LayoutParams(0, -2, 1f))
-        summary.addView(modernButton("Ver lista completa  ›", { showAllStopsDialog(selected) }))
-        content.addView(summary, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(11) })
+        content.addView(stopHeader, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(5) })
 
         if (grouped.isEmpty()) {
             val empty = surface()
             empty.gravity = Gravity.CENTER
-            empty.addView(label(if (deliveries.isEmpty()) "Sua rota começa aqui" else "Tudo entregue por hoje!", 16f, navy, true))
-            empty.addView(label(if (deliveries.isEmpty()) "Selecione um distrito e carregue o PDF para montar suas paradas." else "Não há entregas pendentes neste distrito.", 12f, muted))
+            empty.addView(label(if (deliveries.isEmpty()) "Sua rota começa aqui" else "Tudo entregue por hoje!", 15f, navy, true))
+            empty.addView(label(if (deliveries.isEmpty()) "Carregue a lista do distrito para visualizar as paradas." else "Nenhuma entrega pendente.", 11f, muted))
             content.addView(empty)
         } else {
             grouped.take(3).forEachIndexed { index, group ->
                 val items = group.toList()
                 val first = items.first()
-                val card = surface()
-                val top = LinearLayout(this).apply {
+                val card = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(10), dp(9), dp(8), dp(9))
+                    background = rounded(Color.WHITE, 17)
+                    elevation = dp(1).toFloat()
                 }
-                val number = TextView(this).apply {
-                    text = (index + 1).toString().padStart(2, '0')
-                    textSize = 13f
-                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                card.addView(TextView(this).apply {
+                    text = (index + 1).toString()
+                    textSize = 17f
                     gravity = Gravity.CENTER
-                    setTextColor(blue)
-                    background = rounded(Color.rgb(231, 241, 250), 12)
-                }
-                top.addView(number, LinearLayout.LayoutParams(dp(38), dp(38)))
-                val addressBlock = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dp(10), 0, 0, 0)
-                }
-                addressBlock.addView(label(first.address.ifBlank { "Endereço para revisar" }, 14f, navy, true))
-                addressBlock.addView(label(if (first.number.isNotBlank()) "Nº ${first.number}" else "Número não identificado", 11f, muted))
-                top.addView(addressBlock, LinearLayout.LayoutParams(0, -2, 1f))
-                val count = TextView(this).apply {
-                    text = "${items.size} obj."
-                    textSize = 11f
                     setTypeface(typeface, android.graphics.Typeface.BOLD)
-                    setTextColor(Color.rgb(20, 130, 91))
-                    setPadding(dp(9), dp(7), dp(9), dp(7))
-                    background = rounded(Color.rgb(225, 246, 238), 20)
-                }
-                top.addView(count)
-                card.addView(top)
-                card.addView(label("CEP ${if (first.cep.isBlank()) "pendente" else first.cep}  ·  ${items.first().code} – ${items.last().code}", 11f, muted))
-                card.addView(modernButton("✓  Confirmar parada", {
+                    setTextColor(Color.WHITE)
+                    background = rounded(blue, 50)
+                }, LinearLayout.LayoutParams(dp(38), dp(38)))
+                val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, dp(5), 0) }
+                details.addView(label("${first.address.ifBlank { "Endereço para revisar" }}, ${first.number}", 13f, navy, true))
+                details.addView(label("${first.cep}  •  ${items.size} objetos", 11f, muted))
+                details.addView(label("${items.first().code} – ${items.last().code}", 9f, muted))
+                card.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
+                card.addView(modernButton("✓ Confirmar", {
                     val route = selected
                     if (route == null) Toast.makeText(this, "Selecione um distrito.", Toast.LENGTH_SHORT).show()
                     else confirmStop(items, route)
-                }, true), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
-                content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
-            }
-            if (grouped.size > 3) {
-                content.addView(modernButton("Abrir todas as ${grouped.size} paradas  ›", { showAllStopsDialog(selected) }))
+                }, true))
+                content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
             }
         }
-        content.addView(label("A confirmação registra a parada e mantém o histórico.", 10f, muted).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, dp(14), 0, dp(8))
-        })
+
+        content.addView(modernButton("☷   Ver Todas as Entregas     ›", { showAllStopsDialog(selected) }), 
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8); bottomMargin = dp(10) })
     }
 
     private fun showAllStopsDialog(route: RoutePlan?) {
