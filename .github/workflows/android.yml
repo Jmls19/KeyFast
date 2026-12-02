@@ -1,7 +1,7 @@
 name: Rota Fácil Android CI
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "fix/**" ]
   workflow_dispatch:
 permissions:
   contents: read
