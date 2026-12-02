@@ -3,12 +3,19 @@ package br.com.rotafacil
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import android.view.Gravity
 import android.view.View
 import android.widget.*
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
@@ -17,6 +24,8 @@ import org.json.JSONObject
 import java.util.Locale
 import java.util.UUID
 import java.util.regex.Pattern
+
+data class PdfReadResult(val text: String, val pages: Int, val source: String, val nativeText: String, val ocrText: String, val ocrError: String)
 
 data class Delivery(
     val id: String,
@@ -386,31 +395,58 @@ class MainActivity : Activity() {
         Toast.makeText(this, "Lendo PDF…", Toast.LENGTH_SHORT).show()
         Thread {
             val result = runCatching {
-                contentResolver.openInputStream(uri).use { input ->
-                    requireNotNull(input) { "Não foi possível abrir o arquivo." }
-                    PDDocument.load(input).use { document ->
-                        PDFTextStripper().getText(document) to document.numberOfPages
+                val native = readPdfText(uri)
+                val nativeText = native.first
+                val pageCount = native.second
+                val codePattern = Regex("(?i)\b[A-Z]{2}\s*\d{9}\s*[A-Z]{2}\b")
+                val nativeCodes = codePattern.findAll(nativeText).map {
+                    it.value.replace(Regex("\s+"), "").uppercase(Locale.ROOT)
+                }.distinct().count()
+                val nativeFound = parseDeliveries(nativeText)
+                var selectedText = nativeText
+                var source = "texto do PDF"
+                var ocrText = ""
+                var ocrError = ""
+
+                // Aciona OCR quando o PDF não oferece códigos ou endereços utilizáveis.
+                if (nativeCodes == 0 || nativeFound.none { it.address.isNotBlank() }) {
+                    val ocrResult = runCatching { readPdfWithOcr(uri) }
+                    ocrResult.onSuccess { ocr ->
+                        ocrText = ocr.first
+                        val ocrFound = parseDeliveries(ocrText)
+                        val nativeScore = nativeFound.count { it.address.isNotBlank() } * 10 + nativeFound.size
+                        val ocrScore = ocrFound.count { it.address.isNotBlank() } * 10 + ocrFound.size
+                        if (ocrScore > nativeScore || nativeText.isBlank()) {
+                            selectedText = ocrText
+                            source = "OCR (leitura das páginas)"
+                        }
+                    }.onFailure {
+                        ocrError = it.message ?: "Não foi possível executar o OCR."
                     }
                 }
+
+                PdfReadResult(selectedText, pageCount, source, nativeText, ocrText, ocrError)
             }
             runOnUiThread {
-                result.onSuccess { extracted ->
-                    val (text, pageCount) = extracted
-                    val codePattern = Regex("(?i)\\b[A-Z]{2}\\s*\\d{9}\\s*[A-Z]{2}\\b")
+                result.onSuccess { read ->
+                    val text = read.text
+                    val codePattern = Regex("(?i)\b[A-Z]{2}\s*\d{9}\s*[A-Z]{2}\b")
                     val extractedCodes = codePattern.findAll(text).map {
-                        it.value.replace(Regex("\\s+"), "").uppercase(Locale.ROOT)
+                        it.value.replace(Regex("\s+"), "").uppercase(Locale.ROOT)
                     }.distinct().toList()
                     val found = parseDeliveries(text)
                     if (found.isEmpty()) {
-                        val sample = text.take(900).ifBlank { "(nenhum texto foi extraído do arquivo)" }
+                        val nativeCodes = codePattern.findAll(read.nativeText).count()
+                        val ocrCodes = codePattern.findAll(read.ocrText).count()
+                        val sample = text.take(900).ifBlank { "(nenhum texto foi reconhecido)" }
                         AlertDialog.Builder(this)
-                            .setTitle("Não foi possível reconhecer os objetos")
+                            .setTitle("Ainda não foi possível reconhecer os objetos")
                             .setMessage(
-                                "Páginas: " + pageCount +
-                                "\nCaracteres extraídos: " + text.length +
-                                "\nCódigos no padrão Correios encontrados: " + extractedCodes.size +
-                                "\n\nTrecho extraído para diagnóstico:\n" + sample +
-                                "\n\nSe houver páginas como imagem, será necessário adicionar OCR."
+                                "Páginas: " + read.pages +
+                                "\nTexto nativo: " + read.nativeText.length + " caracteres / " + nativeCodes + " códigos" +
+                                "\nOCR: " + read.ocrText.length + " caracteres / " + ocrCodes + " códigos" +
+                                (if (read.ocrError.isNotBlank()) "\nFalha no OCR: " + read.ocrError else "") +
+                                "\n\nAmostra da leitura escolhida:\n" + sample
                             )
                             .setPositiveButton("OK", null)
                             .show()
@@ -422,14 +458,57 @@ class MainActivity : Activity() {
                     saveData()
                     page = "ROTEIROS"
                     render()
-                    Toast.makeText(this, found.size.toString() + " objetos reconhecidos; " + extractedCodes.size + " códigos identificados no texto.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, found.size.toString() + " objetos reconhecidos; " + extractedCodes.size + " códigos • " + read.source, Toast.LENGTH_LONG).show()
                     val route = routes.firstOrNull { it.id == importRouteId }
                     if (route != null) selectedRoutePage(route)
                 }.onFailure {
-                    Toast.makeText(this, "Falha ao ler PDF: " + (it.message ?: "arquivo inválido"), Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "Falha ao ler PDF/OCR: " + (it.message ?: "arquivo inválido"), Toast.LENGTH_LONG).show()
                 }
             }
         }.start()
+    }
+
+    private fun readPdfText(uri: Uri): Pair<String, Int> {
+        contentResolver.openInputStream(uri).use { input ->
+            requireNotNull(input) { "Não foi possível abrir o arquivo." }
+            PDDocument.load(input).use { document ->
+                return PDFTextStripper().getText(document) to document.numberOfPages
+            }
+        }
+    }
+
+    private fun readPdfWithOcr(uri: Uri): Pair<String, Int> {
+        val descriptor = contentResolver.openFileDescriptor(uri, "r")
+            ?: throw IllegalStateException("Não foi possível abrir o PDF para OCR.")
+        descriptor.use { pfd: ParcelFileDescriptor ->
+            PdfRenderer(pfd).use { renderer ->
+                val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+                try {
+                    val output = StringBuilder()
+                    for (pageIndex in 0 until renderer.pageCount) {
+                        renderer.openPage(pageIndex).use { page ->
+                            // Renderiza em resolução suficiente para ler códigos e endereços.
+                            val scale = minOf(2.5f, 2200f / page.width.toFloat())
+                            val width = (page.width * scale).toInt().coerceAtLeast(1)
+                            val height = (page.height * scale).toInt().coerceAtLeast(1)
+                            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                            try {
+                                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                val visionText = Tasks.await(
+                                    recognizer.process(InputImage.fromBitmap(bitmap, 0))
+                                )
+                                output.append(visionText.text).append('\n')
+                            } finally {
+                                bitmap.recycle()
+                            }
+                        }
+                    }
+                    return output.toString() to renderer.pageCount
+                } finally {
+                    recognizer.close()
+                }
+            }
+        }
     }
 
     private fun parseDeliveries(raw: String): List<Delivery> {
