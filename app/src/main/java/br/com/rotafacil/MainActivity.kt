@@ -36,6 +36,7 @@ data class RouteSegment(
     val direction: String,
     val parity: String
 )
+data class RoutePlan(val id: String, val name: String, val startStreet: String, val startCep: String, val startNumber: String, val endStreet: String, val endCep: String, val endNumber: String)
 
 class MainActivity : Activity() {
     private val navy = Color.rgb(16, 29, 48)
@@ -48,6 +49,10 @@ class MainActivity : Activity() {
     private var page = "INÍCIO"
     private val deliveries = mutableListOf<Delivery>()
     private val segments = mutableListOf<RouteSegment>()
+    private val routes = mutableListOf<RoutePlan>()
+    private var selectedRouteId: String? = null
+    private var importRouteId: String? = null
+    private var startRouteId: String? = null
     private val prefs by lazy { getSharedPreferences("rota_facil_data", MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -151,10 +156,10 @@ class MainActivity : Activity() {
         val stats = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         stats.addView(statCard("OBJETOS", deliveries.size.toString()), LinearLayout.LayoutParams(0, dp(88), 1f))
         stats.addView(statCard("PARADAS", deliveries.map { it.address.lowercase(Locale.ROOT) }.distinct().size.toString()), LinearLayout.LayoutParams(0, dp(88), 1f).apply { marginStart = dp(8) })
-        stats.addView(statCard("ROTEIROS", segments.map { it.route }.distinct().size.toString()), LinearLayout.LayoutParams(0, dp(88), 1f).apply { marginStart = dp(8) })
+        stats.addView(statCard("ROTEIROS", routes.size.toString()), LinearLayout.LayoutParams(0, dp(88), 1f).apply { marginStart = dp(8) })
         content.addView(stats, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
         content.addView(button("＋  IMPORTAR LISTA EM PDF", { page = "IMPORTAR"; render() }, true))
-        content.addView(button("＋  CADASTRAR TRECHO DE ROTEIRO", { page = "ROTEIROS"; render(); addSegment() }))
+        content.addView(button("＋  NOVO ROTEIRO", { page = "ROTEIROS"; render(); addRoute() }))
         panel("Lista do dia", if (deliveries.isEmpty()) "Nenhum arquivo importado ainda." else deliveries.size.toString() + " objetos carregados.")
         deliveries.take(12).forEach { deliveryRow(it) }
         if (deliveries.size > 12) content.addView(label("E mais " + (deliveries.size - 12) + " objetos…", 12f, muted))
@@ -184,31 +189,70 @@ class MainActivity : Activity() {
     }
 
     private fun routesPage() {
-        panel("Roteiros permanentes", "Cadastre os trechos uma única vez. A lista diária será organizada usando essas regras.")
-        content.addView(button("＋  NOVO TRECHO", { addSegment() }, true))
-        if (segments.isEmpty()) {
-            content.addView(label("Nenhum trecho cadastrado. Adicione ruas e faixas de numeração para começar.", 13f, muted))
-        }
-        segments.forEach { segment ->
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(12), dp(10), dp(12), dp(10))
-                setBackgroundColor(Color.WHITE)
-            }
-            card.addView(label(segment.route + "  •  " + segment.street, 15f, navy, true))
-            card.addView(label("CEP " + segment.cep + "  |  " + segment.first + "–" + segment.last + "  |  " + segment.direction + "  |  " + segment.parity, 12f, muted))
+        panel("Meus roteiros", "Cadastre um ponto inicial e um ponto final para cada roteiro.")
+        content.addView(button("＋  NOVO ROTEIRO", { addRoute() }, true))
+        if (routes.isEmpty()) content.addView(label("Nenhum roteiro cadastrado. Toque em Novo roteiro.", 13f, muted))
+        routes.forEach { route ->
+            val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(10), dp(12), dp(10)); setBackgroundColor(Color.WHITE) }
+            card.addView(label(route.name, 16f, navy, true))
+            card.addView(label("INÍCIO • " + route.startStreet + ", " + route.startNumber + " • CEP " + route.startCep, 12f, muted))
+            card.addView(label("FINAL • " + route.endStreet + ", " + route.endNumber + " • CEP " + route.endCep, 12f, muted))
+            card.addView(button("SELECIONAR ROTEIRO", { selectedRouteId = route.id; selectedRoutePage(route) }, true))
             val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            actions.addView(button("EDITAR", { addSegment(segment) }))
-            actions.addView(button("EXCLUIR", {
-                AlertDialog.Builder(this).setMessage("Excluir este trecho do roteiro?")
-                    .setNegativeButton("Cancelar", null)
-                    .setPositiveButton("Excluir") { _, _ -> segments.removeAll { it.id == segment.id }; saveData(); render() }.show()
-            }))
-            card.addView(actions)
-            content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+            actions.addView(button("EDITAR", { addRoute(route) }))
+            actions.addView(button("EXCLUIR", { AlertDialog.Builder(this).setMessage("Excluir este roteiro?").setNegativeButton("Cancelar", null).setPositiveButton("Excluir") { _, _ -> routes.removeAll { it.id == route.id }; saveData(); render() }.show() }))
+            card.addView(actions); content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
         }
     }
 
+    private fun selectedRoutePage(route: RoutePlan) {
+        page = "ROTEIROS"; render(); content.removeAllViews()
+        panel(route.name, "Selecione uma ação para este roteiro.")
+        content.addView(label("REFERÊNCIA INICIAL", 12f, blue, true))
+        content.addView(label(route.startStreet + ", " + route.startNumber + " • CEP " + route.startCep, 14f, ink))
+        content.addView(label("REFERÊNCIA FINAL", 12f, blue, true))
+        content.addView(label(route.endStreet + ", " + route.endNumber + " • CEP " + route.endCep, 14f, ink))
+        content.addView(button("📄  CARREGAR PDF", { choosePdf(route.id) }, true))
+        content.addView(button("▶  INICIAR DISTRIBUIÇÃO", { startDistribution(route) }, true))
+        content.addView(button("VOLTAR AOS ROTEIROS", { render() }))
+    }
+
+    private fun addRoute(existing: RoutePlan? = null) {
+        fun field(h: String, v: String) = EditText(this).apply { hint = h; setText(v); textSize = 15f; setSingleLine(true) }
+        val name = field("Nome do roteiro", existing?.name ?: "")
+        val ss = field("Logradouro inicial", existing?.startStreet ?: "")
+        val sc = field("CEP inicial", existing?.startCep ?: "")
+        val sn = field("Número inicial", existing?.startNumber ?: "")
+        val es = field("Logradouro final", existing?.endStreet ?: "")
+        val ec = field("CEP final", existing?.endCep ?: "")
+        val en = field("Número final", existing?.endNumber ?: "")
+        listOf(sc, sn, ec, en).forEach { it.inputType = 2 }
+        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(4), dp(18), 0); addView(name); addView(label("REFERÊNCIA INICIAL", 12f, blue, true)); addView(ss); addView(sc); addView(sn); addView(label("REFERÊNCIA FINAL", 12f, blue, true)); addView(es); addView(ec); addView(en) }
+        AlertDialog.Builder(this).setTitle(if (existing == null) "Novo roteiro" else "Editar roteiro").setView(ScrollView(this).apply { addView(form) }).setNegativeButton("Cancelar", null).setPositiveButton("Salvar") { _, _ ->
+            val v = listOf(name, ss, sc, sn, es, ec, en).map { it.text.toString().trim() }
+            if (v.any { it.isBlank() }) Toast.makeText(this, "Preencha todos os campos.", Toast.LENGTH_LONG).show() else {
+                val item = RoutePlan(existing?.id ?: UUID.randomUUID().toString(), v[0], v[1], v[2], v[3], v[4], v[5], v[6]); routes.removeAll { it.id == item.id }; routes.add(item); selectedRouteId = item.id; saveData(); selectedRoutePage(item)
+            }
+        }.show()
+    }
+
+    private fun startDistribution(route: RoutePlan) {
+        startRouteId = route.id
+        if (android.os.Build.VERSION.SDK_INT >= 23 && checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED && checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED) { requestPermissions(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION), 731); return }
+        locateAndOpenMaps(route)
+    }
+
+    private fun locateAndOpenMaps(route: RoutePlan) {
+        val manager = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
+        val loc = runCatching { manager.getProviders(true).mapNotNull { p -> runCatching { manager.getLastKnownLocation(p) }.getOrNull() }.maxByOrNull { it.time } }.getOrNull()
+        if (loc == null) { AlertDialog.Builder(this).setTitle("GPS indisponível").setMessage("Ative a localização do aparelho e tente novamente.").setNegativeButton("Cancelar", null).setPositiveButton("Usar referência inicial") { _, _ -> openTrafficMap(route.startStreet + ", " + route.startNumber + ", " + route.startCep) }.show(); return }
+        val samples = JSONArray(prefs.getString("gps_observations", "[]")); samples.put(JSONObject().put("routeId", route.id).put("lat", loc.latitude).put("lon", loc.longitude).put("accuracy", loc.accuracy).put("time", loc.time)); while (samples.length() > 2000) samples.remove(0); prefs.edit().putString("gps_observations", samples.toString()).apply()
+        AlertDialog.Builder(this).setTitle("Distribuição • " + route.name).setMessage("GPS atual: " + String.format(Locale.US, "%.5f, %.5f", loc.latitude, loc.longitude) + "\nReferência final: " + route.endStreet + ", " + route.endNumber).setNegativeButton("Cancelar", null).setNeutralButton("Mapa com trânsito") { _, _ -> openTrafficMap(loc.latitude.toString() + "," + loc.longitude) }.setPositiveButton("Navegar") { _, _ -> val first = deliveries.firstOrNull(); val dest = if (first != null) listOf(first.address, first.number, first.cep, "Brasil").filter { it.isNotBlank() }.joinToString(", ") else route.endStreet + ", " + route.endNumber + ", " + route.endCep; val u = Uri.parse("google.navigation:q=" + Uri.encode(dest) + "&mode=d"); runCatching { startActivity(Intent(Intent.ACTION_VIEW, u)) }.onFailure { openTrafficMap(dest) } }.show()
+    }
+
+    private fun openTrafficMap(q: String) { val u = Uri.parse("https://www.google.com/maps/search/?api=1&query=" + Uri.encode(q) + "&layer=traffic"); runCatching { startActivity(Intent(Intent.ACTION_VIEW, u)) }.onFailure { Toast.makeText(this, "Não foi possível abrir o mapa.", Toast.LENGTH_LONG).show() } }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) { super.onRequestPermissionsResult(requestCode, permissions, grantResults); if (requestCode == 731) { val ok = grantResults.any { it == android.content.pm.PackageManager.PERMISSION_GRANTED }; val route = routes.firstOrNull { it.id == startRouteId }; if (ok && route != null) locateAndOpenMaps(route) else Toast.makeText(this, "Permissão de localização necessária.", Toast.LENGTH_LONG).show() } }
     private fun deliveryRow(item: Delivery) {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -222,7 +266,9 @@ class MainActivity : Activity() {
         content.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
     }
 
-    private fun choosePdf() {
+    private fun choosePdf(routeId: String? = selectedRouteId) {
+        if (routeId == null) { Toast.makeText(this, "Selecione um roteiro antes de carregar o PDF.", Toast.LENGTH_LONG).show(); return }
+        importRouteId = routeId
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "application/pdf"
@@ -253,6 +299,7 @@ class MainActivity : Activity() {
                     val found = parseDeliveries(text)
                     deliveries.clear()
                     deliveries.addAll(found)
+                    prefs.edit().putString("loaded_route_id", importRouteId ?: "").apply()
                     saveData()
                     page = "IMPORTAR"
                     render()
@@ -334,15 +381,19 @@ class MainActivity : Activity() {
     }
 
     private fun saveData() {
+        val r = JSONArray()
+        routes.forEach { r.put(JSONObject().put("id", it.id).put("name", it.name).put("startStreet", it.startStreet).put("startCep", it.startCep).put("startNumber", it.startNumber).put("endStreet", it.endStreet).put("endCep", it.endCep).put("endNumber", it.endNumber)) }
         val d = JSONArray()
         deliveries.forEach { d.put(JSONObject().put("id", it.id).put("code", it.code).put("address", it.address).put("number", it.number).put("cep", it.cep).put("completed", it.completed)) }
         val s = JSONArray()
         segments.forEach { s.put(JSONObject().put("id", it.id).put("route", it.route).put("cep", it.cep).put("street", it.street).put("first", it.first).put("last", it.last).put("direction", it.direction).put("parity", it.parity)) }
-        prefs.edit().putString("deliveries", d.toString()).putString("segments", s.toString()).apply()
+        prefs.edit().putString("routes", r.toString()).putString("deliveries", d.toString()).putString("segments", s.toString()).apply()
     }
 
     private fun loadData() {
         runCatching {
+            val r = JSONArray(prefs.getString("routes", "[]"))
+            for (i in 0 until r.length()) { val o = r.getJSONObject(i); routes.add(RoutePlan(o.getString("id"), o.getString("name"), o.getString("startStreet"), o.getString("startCep"), o.getString("startNumber"), o.getString("endStreet"), o.getString("endCep"), o.getString("endNumber"))) }
             val d = JSONArray(prefs.getString("deliveries", "[]"))
             for (i in 0 until d.length()) {
                 val o = d.getJSONObject(i)
