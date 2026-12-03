@@ -573,7 +573,15 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle(if (existing == null) "Novo roteiro" else "Editar roteiro").setView(ScrollView(this).apply { addView(form) }).setNegativeButton("Cancelar", null).setPositiveButton("Salvar") { _, _ ->
             val v = listOf(name, ss, sc, sn, es, ec, en).map { it.text.toString().trim() }
             if (v.any { it.isBlank() }) Toast.makeText(this, "Preencha todos os campos.", Toast.LENGTH_LONG).show() else {
-                val item = RoutePlan(existing?.id ?: UUID.randomUUID().toString(), v[0], v[1], v[2], v[3], v[4], v[5], v[6]); routes.removeAll { it.id == item.id }; routes.add(item); selectedRouteId = item.id; saveData(); selectedRoutePage(item)
+                val item = RoutePlan(existing?.id ?: UUID.randomUUID().toString(), v[0], v[1], v[2], v[3], v[4], v[5], v[6])
+                saveData()
+                routes.removeAll { it.id == item.id }
+                routes.add(item)
+                selectedRouteId = item.id
+                if (existing == null) loadDeliveriesForRoute(item.id)
+                prefs.edit().putString("selected_route_id", item.id).apply()
+                saveData()
+                selectedRoutePage(item)
             }
         }.show()
     }
