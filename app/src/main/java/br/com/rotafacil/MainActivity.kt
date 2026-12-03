@@ -434,9 +434,9 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(label("Mapa da rota", 18f, navy, true), LinearLayout.LayoutParams(0, -2, 1f))
-            addView(modernButton(if (hasLocationPermission()) "◎ Minha localização" else "◎ Ativar localização") {
+            addView(modernButton(if (hasLocationPermission()) "◎ Minha localização" else "◎ Ativar localização", {
                 requestMapLocationPermission()
-            }, LinearLayout.LayoutParams(-2, -2))
+            }), LinearLayout.LayoutParams(-2, -2))
         }
         content.addView(mapTitle)
         val map = WebView(this).apply {
