@@ -343,7 +343,10 @@ class MainActivity : Activity() {
                 override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
                 override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
                     if (position in routes.indices && selectedRouteId != routes[position].id) {
+                        saveData()
                         selectedRouteId = routes[position].id
+                        loadDeliveriesForRoute(selectedRouteId)
+                        prefs.edit().putString("selected_route_id", selectedRouteId).apply()
                         render()
                     }
                 }
@@ -957,18 +960,34 @@ class MainActivity : Activity() {
         deliveries.forEach { d.put(JSONObject().put("id", it.id).put("code", it.code).put("address", it.address).put("number", it.number).put("cep", it.cep).put("completed", it.completed)) }
         val s = JSONArray()
         segments.forEach { s.put(JSONObject().put("id", it.id).put("route", it.route).put("cep", it.cep).put("street", it.street).put("first", it.first).put("last", it.last).put("direction", it.direction).put("parity", it.parity)) }
-        prefs.edit().putString("routes", r.toString()).putString("deliveries", d.toString()).putString("segments", s.toString()).apply()
+        val editor = prefs.edit()
+            .putString("routes", r.toString())
+            .putString("deliveries", d.toString())
+            .putString("segments", s.toString())
+        selectedRouteId?.let { editor.putString("deliveries_route_$it", d.toString()).putString("selected_route_id", it) }
+        editor.apply()
+    }
+
+    private fun loadDeliveriesForRoute(routeId: String?) {
+        deliveries.clear()
+        if (routeId.isNullOrBlank()) return
+        val legacyRoute = prefs.getString("loaded_route_id", null)
+        val raw = prefs.getString("deliveries_route_$routeId",
+            if (legacyRoute == routeId) prefs.getString("deliveries", "[]") else "[]")
+        val data = JSONArray(raw)
+        for (i in 0 until data.length()) {
+            val o = data.getJSONObject(i)
+            deliveries.add(Delivery(o.getString("id"), o.getString("code"), o.optString("address"), o.optString("number"), o.optString("cep"), o.optBoolean("completed")))
+        }
     }
 
     private fun loadData() {
         runCatching {
             val r = JSONArray(prefs.getString("routes", "[]"))
             for (i in 0 until r.length()) { val o = r.getJSONObject(i); routes.add(RoutePlan(o.getString("id"), o.getString("name"), o.getString("startStreet"), o.getString("startCep"), o.getString("startNumber"), o.getString("endStreet"), o.getString("endCep"), o.getString("endNumber"))) }
-            val d = JSONArray(prefs.getString("deliveries", "[]"))
-            for (i in 0 until d.length()) {
-                val o = d.getJSONObject(i)
-                deliveries.add(Delivery(o.getString("id"), o.getString("code"), o.optString("address"), o.optString("number"), o.optString("cep"), o.optBoolean("completed")))
-            }
+            selectedRouteId = prefs.getString("selected_route_id", prefs.getString("loaded_route_id", null))
+            if (selectedRouteId == null) selectedRouteId = routes.firstOrNull()?.id
+            loadDeliveriesForRoute(selectedRouteId)
             val s = JSONArray(prefs.getString("segments", "[]"))
             for (i in 0 until s.length()) {
                 val o = s.getJSONObject(i)
