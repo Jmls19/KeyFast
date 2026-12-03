@@ -322,7 +322,25 @@ class MainActivity : Activity() {
         }
         val mapQuery = selected?.let { "${it.startStreet}, ${it.startNumber}, ${it.startCep}, Nova Friburgo, RJ, Brasil" }
             ?: "Nova Friburgo, RJ, Brasil"
-        map.loadUrl("https://www.google.com/maps?q=" + Uri.encode(mapQuery) + "&output=embed")
+        // O endpoint output=embed precisa ser carregado dentro de um iframe.
+        // Carregá-lo diretamente no WebView provoca a mensagem de erro do Google Maps.
+        val mapUrl = "https://www.google.com/maps?q=" + Uri.encode(mapQuery) + "&output=embed"
+        val mapHtml = """
+            <!DOCTYPE html>
+            <html>
+              <head>
+                <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+                <style>
+                  html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; background:#e2eaf2; }
+                  iframe { border:0; width:100%; height:100%; display:block; }
+                </style>
+              </head>
+              <body>
+                <iframe src="$mapUrl" allowfullscreen loading="eager" referrerpolicy="no-referrer-when-downgrade"></iframe>
+              </body>
+            </html>
+        """.trimIndent()
+        map.loadDataWithBaseURL("https://www.google.com/", mapHtml, "text/html", "UTF-8", null)
         val mapHeight = (resources.displayMetrics.heightPixels * 0.34f).toInt().coerceIn(dp(220), dp(340))
         val mapFrame = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
