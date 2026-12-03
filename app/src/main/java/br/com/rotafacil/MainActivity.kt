@@ -837,8 +837,9 @@ class MainActivity : Activity() {
                 setPadding(dp(7), dp(3), dp(7), dp(3))
             })
             val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), 0, dp(4), 0) }
-            details.addView(label("${stop.startTime}–${stop.endTime} • ${stop.name}", 10f, navy, true))
-            details.addView(label("${stop.address}, ${stop.number} • CEP ${stop.cep}", 9f, ink))
+            details.addView(label("${stop.startTime}–${stop.endTime} • ${stop.address}, ${stop.number}", 10f, navy, true))
+            details.addView(label("Ponto fixo: ${stop.name}", 9f, ink))
+            if (stop.cep.isNotBlank()) details.addView(label("CEP ${stop.cep}", 8f, muted))
             card.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
             val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
             actions.addView(modernButton("➤", { navigateToFixedStop(stop) }, true), LinearLayout.LayoutParams(dp(38), dp(32)).apply { rightMargin = dp(3) })
@@ -935,7 +936,9 @@ Parada", navy) {
                     background = rounded(Color.rgb(255, 249, 232), 12)
                 }
                 card.addView(label("${index + 1}. PARADA FIXA • ${stop.name}", 12f, navy, true))
-                card.addView(label("${stop.startTime}–${stop.endTime} • ${stop.address}, ${stop.number} • CEP ${stop.cep}", 10f, ink))
+                card.addView(label("${stop.startTime}–${stop.endTime} • ${stop.address}, ${stop.number}", 10f, ink))
+                card.addView(label("Ponto fixo: ${stop.name}", 10f, navy, true))
+                if (stop.cep.isNotBlank()) card.addView(label("CEP ${stop.cep}", 9f, muted))
                 val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
                 actions.addView(modernButton("➤ Navegar", { navigateToFixedStop(stop) }, true),
                     LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
