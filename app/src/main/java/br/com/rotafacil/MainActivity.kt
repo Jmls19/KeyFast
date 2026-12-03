@@ -51,7 +51,7 @@ data class RouteSegment(
     val parity: String
 )
 data class RoutePlan(val id: String, val name: String, val startStreet: String, val startCep: String, val startNumber: String, val endStreet: String, val endCep: String, val endNumber: String)
-data class FixedStop(val id: String, val routeId: String, val name: String, val address: String, val number: String, val cep: String, val time: String)
+data class FixedStop(val id: String, val routeId: String, val name: String, val address: String, val number: String, val cep: String, val startTime: String, val endTime: String)
 
 class MainActivity : Activity() {
     private val navy = Color.rgb(8, 43, 75)
@@ -68,6 +68,7 @@ class MainActivity : Activity() {
     private val segments = mutableListOf<RouteSegment>()
     private val routes = mutableListOf<RoutePlan>()
     private val fixedStops = mutableListOf<FixedStop>()
+    private val fixedStopConfirmations = mutableListOf<JSONObject>()
     private var selectedRouteId: String? = null
     private var importRouteId: String? = null
     private var startRouteId: String? = null
@@ -376,8 +377,8 @@ Pendentes: $pending")
     }
 
     private fun manageFixedStops() {
-        val current = fixedStops.filter { it.routeId == selectedRouteId }.sortedBy { it.time }
-        val entries = current.map { "${it.time} • ${it.name}" }.toTypedArray()
+        val current = fixedStops.filter { it.routeId == selectedRouteId }.sortedBy { it.startTime }
+        val entries = current.map { "${it.startTime}–${it.endTime} • ${it.name}" }.toTypedArray()
         AlertDialog.Builder(this).setTitle("Paradas fixas diárias").setItems(entries) { _, which ->
             val item = current[which]
             AlertDialog.Builder(this).setTitle(item.name).setItems(arrayOf("Editar", "Excluir")) { _, action ->
@@ -387,21 +388,74 @@ Pendentes: $pending")
         }.setPositiveButton("＋ Adicionar") { _, _ -> editFixedStop(null) }.setNegativeButton("Fechar", null).show()
     }
 
+    private fun fixedStopDayKey(): String = java.text.SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(java.util.Date())
+
+    private fun isFixedStopConfirmed(stop: FixedStop): Boolean {
+        val raw = JSONArray(prefs.getString("fixed_stop_confirmations", "[]"))
+        val day = fixedStopDayKey()
+        return (0 until raw.length()).any { i ->
+            val entry = raw.optJSONObject(i)
+            entry?.optString("fixedStopId") == stop.id &&
+                entry.optString("routeId") == stop.routeId && entry.optString("dayKey") == day
+        }
+    }
+
+    private fun confirmFixedStop(stop: FixedStop, route: RoutePlan) {
+        val manager = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
+        val location = runCatching {
+            manager.getProviders(true).mapNotNull { provider ->
+                runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
+            }.filter { it.accuracy <= 100f }.maxByOrNull { it.time }
+        }.getOrNull()
+        if (location == null) {
+            Toast.makeText(this, "Não foi possível obter uma posição GPS confiável. Aguarde o GPS e tente novamente.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val history = JSONArray(prefs.getString("fixed_stop_confirmations", "[]"))
+        if (isFixedStopConfirmed(stop)) {
+            Toast.makeText(this, "Este ponto fixo já foi confirmado hoje.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        history.put(JSONObject()
+            .put("fixedStopId", stop.id)
+            .put("routeId", route.id)
+            .put("routeName", route.name)
+            .put("dayKey", fixedStopDayKey())
+            .put("name", stop.name)
+            .put("address", stop.address)
+            .put("number", stop.number)
+            .put("cep", stop.cep)
+            .put("latitude", location.latitude)
+            .put("longitude", location.longitude)
+            .put("accuracy", location.accuracy)
+            .put("confirmedAt", System.currentTimeMillis()))
+        val key = "fixed:" + stop.id
+        stopCoordinates[key] = location.latitude to location.longitude
+        val coordinates = JSONObject()
+        stopCoordinates.forEach { (k, point) -> coordinates.put(k, JSONObject().put("lat", point.first).put("lon", point.second)) }
+        prefs.edit()
+            .putString("fixed_stop_confirmations", history.toString())
+            .putString("stop_coordinates", coordinates.toString())
+            .apply()
+        render()
+        Toast.makeText(this, "Ponto fixo confirmado. Registro GPS salvo; ele volta amanhã.", Toast.LENGTH_LONG).show()
+    }
+
     private fun editFixedStop(existing: FixedStop?) {
         val name = EditText(this).apply { hint = "Nome do ponto"; setText(existing?.name ?: "") }
         val address = EditText(this).apply { hint = "Logradouro"; setText(existing?.address ?: "") }
         val number = EditText(this).apply { hint = "Número"; setText(existing?.number ?: "") }
         val cep = EditText(this).apply { hint = "CEP"; setText(existing?.cep ?: ""); inputType = 2 }
-        val time = EditText(this).apply { hint = "Horário de chegada (HH:MM)"; setText(existing?.time ?: "08:00") }
-        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(6), dp(18), 0); addView(name); addView(address); addView(number); addView(cep); addView(label("HORÁRIO DE CHEGADA", 11f, blue, true)); addView(time) }
+        val startTime = EditText(this).apply { hint = "Início da janela (HH:MM)"; setText(existing?.startTime ?: "08:00"); inputType = .time }\n        val endTime = EditText(this).apply { hint = "Fim da janela (HH:MM)"; setText(existing?.endTime ?: "09:00"); inputType = android.text.InputType.TYPE_CLASS_DATETIME or android.text.InputType.TYPE_DATETIME_VARIATION_TIME }
+        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(6), dp(18), 0); addView(name); addView(address); addView(number); addView(cep); addView(label("JANELA DE ATENDIMENTO", 11f, blue, true)); addView(startTime); addView(endTime) }
         AlertDialog.Builder(this).setTitle(if (existing == null) "Nova parada fixa" else "Editar parada fixa").setView(form)
             .setNegativeButton("Cancelar", null).setPositiveButton("Salvar") { _, _ ->
-                val t = time.text.toString().trim()
+                val start = startTime.text.toString().trim()\n                val end = endTime.text.toString().trim()
                 if (selectedRouteId.isNullOrBlank()) { Toast.makeText(this, "Selecione um roteiro antes de cadastrar uma parada fixa.", Toast.LENGTH_LONG).show(); return@setPositiveButton }
-                if (name.text.isBlank() || address.text.isBlank() || number.text.isBlank() || !Regex("^(?:[01][0-9]|2[0-3]):[0-5][0-9]$").matches(t)) {
-                    Toast.makeText(this, "Informe nome, endereço, número e horário válido (HH:MM).", Toast.LENGTH_LONG).show(); return@setPositiveButton
+                if (name.text.isBlank() || address.text.isBlank() || number.text.isBlank() || (!Regex("^(?:[01][0-9]|2[0-3]):[0-5][0-9]$").matches(start) || !Regex("^(?:[01][0-9]|2[0-3]):[0-5][0-9]$").matches(end) || start >= end)) {
+                    Toast.makeText(this, "Informe nome, endereço, número e uma janela válida (início antes do fim).", Toast.LENGTH_LONG).show(); return@setPositiveButton
                 }
-                val item = FixedStop(existing?.id ?: UUID.randomUUID().toString(), selectedRouteId.orEmpty(), name.text.toString().trim(), address.text.toString().trim(), number.text.toString().trim(), cep.text.toString().trim(), t)
+                val item = FixedStop(existing?.id ?: UUID.randomUUID().toString(), selectedRouteId.orEmpty(), name.text.toString().trim(), address.text.toString().trim(), number.text.toString().trim(), cep.text.toString().trim(), start, end)
                 fixedStops.removeAll { it.id == item.id }; fixedStops.add(item); saveData(); render()
             }.show()
     }
@@ -783,7 +837,7 @@ Pendentes: $pending")
                 setPadding(dp(7), dp(3), dp(7), dp(3))
             })
             val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), 0, dp(4), 0) }
-            details.addView(label("${stop.time} • ${stop.name}", 10f, navy, true))
+            details.addView(label("${stop.startTime}–${stop.endTime} • ${stop.name}", 10f, navy, true))
             details.addView(label("${stop.address}, ${stop.number} • CEP ${stop.cep}", 9f, ink))
             card.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
             card.addView(modernButton("➤", { navigateToFixedStop(stop) }, true), LinearLayout.LayoutParams(dp(42), dp(32)))
@@ -865,14 +919,14 @@ Parada", navy) {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(16), dp(8), dp(16), dp(8))
             }
-            val routeFixed = fixedStops.filter { it.routeId == route?.id }.sortedBy { it.time }
+            val routeFixed = fixedStops.filter { it.routeId == route?.id && !isFixedStopConfirmed(it) }.sortedBy { it.startTime }
             routeFixed.forEachIndexed { index, stop ->
                 val card = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL; setPadding(dp(9), dp(7), dp(9), dp(7))
                     background = rounded(Color.rgb(255, 249, 232), 12)
                 }
                 card.addView(label("${index + 1}. PARADA FIXA • ${stop.name}", 12f, navy, true))
-                card.addView(label("${stop.time} • ${stop.address}, ${stop.number} • CEP ${stop.cep}", 10f, ink))
+                card.addView(label("${stop.startTime}–${stop.endTime} • ${stop.address}, ${stop.number} • CEP ${stop.cep}", 10f, ink))
                 val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
                 actions.addView(modernButton("➤ Navegar", { navigateToFixedStop(stop) }, true),
                     LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
@@ -1512,7 +1566,7 @@ Amostra da leitura escolhida:
         val s = JSONArray()
         segments.forEach { s.put(JSONObject().put("id", it.id).put("route", it.route).put("cep", it.cep).put("street", it.street).put("first", it.first).put("last", it.last).put("direction", it.direction).put("parity", it.parity)) }
         val f = JSONArray()
-        fixedStops.forEach { f.put(JSONObject().put("id", it.id).put("routeId", it.routeId).put("name", it.name).put("address", it.address).put("number", it.number).put("cep", it.cep).put("time", it.time)) }
+        fixedStops.forEach { f.put(JSONObject().put("id", it.id).put("routeId", it.routeId).put("name", it.name).put("address", it.address).put("number", it.number).put("cep", it.cep).put("startTime", it.startTime).put("endTime", it.endTime)) }
         val editor = prefs.edit()
             .putString("routes", r.toString())
             .putString("deliveries", d.toString())
@@ -1543,7 +1597,7 @@ Amostra da leitura escolhida:
             if (selectedRouteId == null) selectedRouteId = routes.firstOrNull()?.id
             loadDeliveriesForRoute(selectedRouteId)
             val f = JSONArray(prefs.getString("fixed_stops", "[]"))
-            for (i in 0 until f.length()) { val o = f.getJSONObject(i); fixedStops.add(FixedStop(o.getString("id"), o.optString("routeId"), o.getString("name"), o.getString("address"), o.getString("number"), o.optString("cep"), o.getString("time"))) }
+            for (i in 0 until f.length()) { val o = f.getJSONObject(i); fixedStops.add(FixedStop(o.getString("id"), o.optString("routeId"), o.getString("name"), o.getString("address"), o.getString("number"), o.optString("cep"), o.optString("startTime", o.optString("time", "08:00")), o.optString("endTime", "09:00"))) }
             val s = JSONArray(prefs.getString("segments", "[]"))
             for (i in 0 until s.length()) {
                 val o = s.getJSONObject(i)
