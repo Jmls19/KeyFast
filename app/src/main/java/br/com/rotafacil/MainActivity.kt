@@ -565,6 +565,46 @@ class MainActivity : Activity() {
         else String.format(Locale("pt", "BR"), "%.1f km", meters / 1000f)
     }
 
+    // Abrevia o tipo de logradouro e títulos frequentes; o número do imóvel
+    // é exibido em um campo separado para nunca ser cortado pelo texto da rua.
+    private fun abbreviateStreet(value: String): String {
+        var result = value.trim().replace(Regex("\\s+"), " ")
+        val prefixes = listOf(
+            "Avenida" to "Av.", "Rua" to "R.", "Travessa" to "Tv.",
+            "Estrada" to "Est.", "Rodovia" to "Rod.", "Praça" to "Pç.",
+            "Alameda" to "Al.", "Largo" to "Lg.", "Viela" to "Vl.",
+            "Conjunto" to "Cj.", "Servidão" to "Serv."
+        )
+        prefixes.forEach { (full, short) ->
+            result = result.replace(Regex("(?i)^" + Regex.escape(full) + "\\b"), short)
+        }
+        val titles = listOf(
+            "Professor" to "Prof.", "Professora" to "Profa.", "Doutor" to "Dr.",
+            "Doutora" to "Dra.", "Coronel" to "Cel.", "General" to "Gen.",
+            "Presidente" to "Pres.", "Comendador" to "Com."
+        )
+        titles.forEach { (full, short) ->
+            result = result.replace(Regex("(?i)\\b" + Regex.escape(full) + "\\b"), short)
+        }
+        return result
+    }
+
+    private fun onDeliveryListLoaded(routeId: String, found: List<Delivery>) {
+        selectedRouteId = routeId
+        activeRoute = routes.firstOrNull { it.id == routeId }
+        deliveries.clear()
+        deliveries.addAll(found)
+        // Força um novo cálculo conjunto: entregas importadas + pontos fixos
+        // diários vinculados ao roteiro selecionado.
+        stopDistances.clear()
+        stopOrder.clear()
+        prefs.edit()
+            .putString("loaded_route_id", routeId)
+            .putString("selected_route_id", routeId)
+            .apply()
+        saveData()
+    }
+
     private fun refreshStopDistances() {
         if (distanceLookupRunning) {
             Toast.makeText(this, "Já estou recalculando a rota.", Toast.LENGTH_SHORT).show()
@@ -1059,7 +1099,22 @@ class MainActivity : Activity() {
                             orientation = LinearLayout.VERTICAL
                             setPadding(dp(8), 0, dp(4), 0)
                         }
-                        details.addView(label(stop.address + ", " + stop.number, 14f, ink, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+                        val fixedAddressLine = LinearLayout(this).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                        }
+                        fixedAddressLine.addView(label(abbreviateStreet(stop.address), 14f, ink, true).apply {
+                            setPadding(0, 0, 0, 0)
+                            maxLines = 1
+                            ellipsize = android.text.TextUtils.TruncateAt.END
+                        }, LinearLayout.LayoutParams(0, -2, 1f))
+                        if (stop.number.isNotBlank()) {
+                            fixedAddressLine.addView(label(stop.number, 13f, navy, true).apply {
+                                setPadding(dp(5), dp(3), dp(5), dp(3))
+                                background = rounded(Color.rgb(231, 238, 255), 7)
+                            }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(4) })
+                        }
+                        details.addView(fixedAddressLine)
                         details.addView(label("Ponto fixo: " + stop.name, 12f, navy, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
                         details.addView(label(stop.startTime + "–" + stop.endTime + "  •  " + distanceLabel(stopDistances["fixed:" + stop.id]) + if (stop.cep.isNotBlank()) "  •  CEP " + stop.cep else "", 11f, blue, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
                         card.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
@@ -1098,9 +1153,25 @@ class MainActivity : Activity() {
                                 orientation = LinearLayout.VERTICAL
                                 setPadding(dp(9), 0, dp(5), 0)
                             }
-                            val address = listOf(first.address.ifBlank { "Endereço para revisar" }, first.number)
-                                .filter { it.isNotBlank() }.joinToString(", ")
-                            details.addView(label(address, 15f, Color.BLACK, true).apply { setPadding(0, 0, 0, 0); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+                            val deliveryAddressLine = LinearLayout(this).apply {
+                                orientation = LinearLayout.HORIZONTAL
+                                gravity = Gravity.CENTER_VERTICAL
+                            }
+                            deliveryAddressLine.addView(label(
+                                abbreviateStreet(first.address.ifBlank { "Endereço para revisar" }),
+                                15f, Color.BLACK, true
+                            ).apply {
+                                setPadding(0, 0, 0, 0)
+                                maxLines = 1
+                                ellipsize = android.text.TextUtils.TruncateAt.END
+                            }, LinearLayout.LayoutParams(0, -2, 1f))
+                            if (first.number.isNotBlank()) {
+                                deliveryAddressLine.addView(label(first.number, 14f, navy, true).apply {
+                                    setPadding(dp(6), dp(3), dp(6), dp(3))
+                                    background = rounded(Color.rgb(231, 238, 255), 8)
+                                }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(4) })
+                            }
+                            details.addView(deliveryAddressLine)
                             details.addView(label("📍  " + distanceLabel(stopDistances[stopKey(items)]), 12f, blue, true).apply { setPadding(0, 0, 0, 0) })
                             details.addView(label("▥  " + first.cep + "  •  " + items.size + " " + if (items.size == 1) "objeto" else "objetos", 11f, ink).apply { setPadding(0, 0, 0, 0) })
                             details.addView(label("▣  " + items.joinToString(" · ") { it.code }, 10f, muted).apply { setPadding(0, 0, 0, 0); maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
@@ -1531,11 +1602,7 @@ class MainActivity : Activity() {
                             dialog.dismiss()
                             return@setOnClickListener
                         }
-                        deliveries.clear()
-                        deliveries.addAll(found)
-                        selectedRouteId = routeId
-                        prefs.edit().putString("loaded_route_id", routeId).putString("selected_route_id", routeId).apply()
-                        saveData()
+                        onDeliveryListLoaded(routeId, found)
                         dialog.dismiss()
                         render()
                         val addressed = found.count { it.address.isNotBlank() }
@@ -1629,11 +1696,12 @@ class MainActivity : Activity() {
                     }
                     // A lista carregada fica associada ao distrito escolhido.
                     // O fluxo retorna ao dashboard sem abrir telas intermediárias.
-                    deliveries.clear()
-                    deliveries.addAll(found)
-                    prefs.edit().putString("loaded_route_id", importRouteId ?: "").apply()
-                    selectedRouteId = importRouteId
-                    saveData()
+                    val routeId = importRouteId ?: selectedRouteId
+                    if (routeId.isNullOrBlank()) {
+                        Toast.makeText(this, "Selecione um roteiro antes de carregar a lista.", Toast.LENGTH_LONG).show()
+                        return@runOnUiThread
+                    }
+                    onDeliveryListLoaded(routeId, found)
                     render()
                     Toast.makeText(this, found.size.toString() + " objetos reconhecidos; " + extractedCodes.size + " códigos • " + read.source, Toast.LENGTH_LONG).show()
                 }.onFailure {
