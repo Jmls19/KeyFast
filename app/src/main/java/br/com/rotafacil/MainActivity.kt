@@ -328,13 +328,12 @@ class MainActivity : Activity() {
             background = rounded(navy, 0)
             minimumHeight = dp(76)
         }
-        val mark = TextView(this).apply {
-            text = "⊕"
-            textSize = 42f
-            gravity = Gravity.CENTER
-            setTextColor(cyan)
+        val mark = ImageView(this).apply {
+            setImageResource(R.drawable.rota_facil_logo)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            contentDescription = "Logo Rota Fácil"
         }
-        header.addView(mark, LinearLayout.LayoutParams(dp(58), dp(62)))
+        header.addView(mark, LinearLayout.LayoutParams(dp(54), dp(54)))
         val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), 0, 0, 0) }
         val brandLine = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         brandLine.addView(TextView(this).apply { text = "Rota "; textSize = 28f; setTextColor(Color.WHITE); setTypeface(typeface, android.graphics.Typeface.NORMAL) })
