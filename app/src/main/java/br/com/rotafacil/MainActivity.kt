@@ -394,9 +394,6 @@ class MainActivity : Activity() {
 
     private fun chooseNewLoad() {
         val routeId = selectedRouteId ?: run { Toast.makeText(this, "Selecione um roteiro primeiro.", Toast.LENGTH_LONG).show(); return }
-        AlertDialog.Builder(this).setTitle("Liberar novo carregamento")
-            .setMessage("A nova importação substituirá a lista atual. O histórico e as coordenadas GPS serão preservados.")
-            .setNegativeButton("Cancelar", null).show()
         showStyledMenu("Novo carregamento", listOf("Carregar PDF", "Colar lista")) { which ->
             if (which == 0) choosePdf(routeId) else pasteDeliveriesDialog()
         }
