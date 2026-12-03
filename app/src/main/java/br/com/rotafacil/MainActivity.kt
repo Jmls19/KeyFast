@@ -3,12 +3,22 @@ package br.com.rotafacil
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import android.view.Gravity
 import android.view.View
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.webkit.WebChromeClient
 import android.widget.*
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
@@ -17,6 +27,8 @@ import org.json.JSONObject
 import java.util.Locale
 import java.util.UUID
 import java.util.regex.Pattern
+
+data class PdfReadResult(val text: String, val pages: Int, val source: String, val nativeText: String, val ocrText: String, val ocrError: String)
 
 data class Delivery(
     val id: String,
@@ -39,13 +51,15 @@ data class RouteSegment(
 data class RoutePlan(val id: String, val name: String, val startStreet: String, val startCep: String, val startNumber: String, val endStreet: String, val endCep: String, val endNumber: String)
 
 class MainActivity : Activity() {
-    private val navy = Color.rgb(16, 29, 48)
-    private val blue = Color.rgb(28, 91, 145)
-    private val cyan = Color.rgb(28, 174, 190)
+    private val navy = Color.rgb(8, 43, 75)
+    private val blue = Color.rgb(0, 103, 190)
+    private val cyan = Color.rgb(255, 184, 0)
     private val ink = Color.rgb(32, 43, 56)
     private val muted = Color.rgb(104, 119, 135)
     private lateinit var root: LinearLayout
     private lateinit var content: LinearLayout
+    private var mapWebView: WebView? = null
+    private var mapLocationListener: android.location.LocationListener? = null
     private var page = "INÍCIO"
     private val deliveries = mutableListOf<Delivery>()
     private val segments = mutableListOf<RouteSegment>()
@@ -55,6 +69,9 @@ class MainActivity : Activity() {
     private var startRouteId: String? = null
     private var activeRoute: RoutePlan? = null
     private val prefs by lazy { getSharedPreferences("rota_facil_data", MODE_PRIVATE) }
+    private val stopCoordinates = mutableMapOf<String, Pair<Double, Double>>()
+    private val stopDistances = mutableMapOf<String, Float>()
+    @Volatile private var distanceLookupRunning = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -83,63 +100,230 @@ class MainActivity : Activity() {
         }
 
     private fun render() {
+        window.statusBarColor = navy
+        window.navigationBarColor = navy
+        window.decorView.systemUiVisibility = 0
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(245, 248, 251))
-            setPadding(dp(18), dp(18), dp(18), dp(12))
+            // Mantém a área do app entre a barra de status e a navegação do Android.
+            // A cor navy preenche também a área segura superior/inferior.
+            setBackgroundColor(navy)
+            setOnApplyWindowInsetsListener { view, insets ->
+                view.setPadding(
+                    0,
+                    insets.systemWindowInsetTop,
+                    0,
+                    insets.systemWindowInsetBottom
+                )
+                insets
+            }
         }
-        val header = LinearLayout(this).apply {
+        content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), 0, dp(16), dp(14))
+        }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+            setBackgroundColor(Color.rgb(248, 250, 252))
+            addView(content)
+        }
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(bottomNavigation(), LinearLayout.LayoutParams(-1, dp(72)))
+        setContentView(root)
+        homePage()
+    }
+
+    private fun currentDeviceLocation(): android.location.Location? {
+        if (android.os.Build.VERSION.SDK_INT >= 23 &&
+            checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED &&
+            checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED) return null
+        val manager = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
+        return runCatching {
+            manager.getProviders(true).mapNotNull { provider ->
+                runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
+            }.maxByOrNull { it.time }
+        }.getOrNull()
+    }
+
+    private fun hasLocationPermission(): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < 23) return true
+        return checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED ||
+            checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun requestMapLocationPermission() {
+        if (!hasLocationPermission()) {
+            requestPermissions(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION), 732)
+            return
+        }
+        val manager = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
+        val enabled = runCatching {
+            manager.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) ||
+                manager.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER)
+        }.getOrDefault(false)
+        if (!enabled) {
+            AlertDialog.Builder(this)
+                .setTitle("Ativar localização")
+                .setMessage("Ative a localização do aparelho para mostrar sua posição no mapa e atualizar as distâncias.")
+                .setNegativeButton("Agora não", null)
+                .setPositiveButton("Ativar") { _, _ ->
+                    runCatching { startActivity(Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+                }.show()
+            return
+        }
+        centerMapOnCurrentLocation()
+    }
+
+    private fun loadMapEmbed(latitude: Double, longitude: Double, zoom: Int) {
+        val mapUrl = "https://www.google.com/maps?q=${latitude},${longitude}&z=${zoom}&output=embed"
+        val html = """
+            <!doctype html>
+            <html>
+            <head>
+              <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+              <style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden}iframe{display:block;width:100%;height:100%;border:0}</style>
+            </head>
+            <body>
+              <iframe title="Mapa do Rota Fácil" src="$mapUrl" allowfullscreen loading="lazy"></iframe>
+            </body>
+            </html>
+        """.trimIndent()
+        mapWebView?.post {
+            mapWebView?.loadDataWithBaseURL("https://www.google.com/", html, "text/html", "UTF-8", null)
+        }
+    }
+
+    private fun loadMapAt(location: android.location.Location) {
+        loadMapEmbed(location.latitude, location.longitude, 16)
+        Toast.makeText(this, "Mapa centralizado na sua posição.", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun centerMapOnCurrentLocation() {
+        if (!hasLocationPermission()) {
+            requestMapLocationPermission()
+            return
+        }
+        val manager = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
+        val loc = currentDeviceLocation()
+        if (loc != null) {
+            loadMapAt(loc)
+            return
+        }
+        val provider = runCatching {
+            when {
+                manager.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) -> android.location.LocationManager.GPS_PROVIDER
+                manager.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER) -> android.location.LocationManager.NETWORK_PROVIDER
+                else -> null
+            }
+        }.getOrNull()
+        if (provider == null) {
+            requestMapLocationPermission()
+            return
+        }
+        Toast.makeText(this, "Obtendo sua posição GPS…", Toast.LENGTH_LONG).show()
+        runCatching {
+            manager.requestSingleUpdate(provider, { fresh -> loadMapAt(fresh) }, mainLooper)
+        }.onFailure {
+            Toast.makeText(this, "Não foi possível obter a posição. Confira as permissões e o GPS do aparelho.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun bottomNavigation(): LinearLayout {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(navy)
+            setPadding(dp(5), dp(5), dp(5), dp(4))
+        }
+        val items = listOf("⊕" to "Mapa", "⌘" to "Rotas", "▤" to "Histórico", "▥" to "Relatórios", "⚙" to "Configurações")
+        items.forEachIndexed { index, pair ->
+            val active = index == 0
+            val cell = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                isClickable = true
+                setOnClickListener {
+                    when (index) {
+                        0 -> { selectedRouteId = selectedRouteId; render() }
+                        1 -> routesPageDialog()
+                        2 -> showAllStopsDialog(routes.firstOrNull { it.id == selectedRouteId })
+                        3 -> showReportsDialog()
+                        4 -> showSettingsDialog()
+                    }
+                }
+            }
+            cell.addView(label(pair.first, 21f, if (active) cyan else Color.WHITE, true).apply { gravity = Gravity.CENTER })
+            cell.addView(label(pair.second, 9f, if (active) cyan else Color.WHITE, true).apply { gravity = Gravity.CENTER })
+            bar.addView(cell, LinearLayout.LayoutParams(0, -1, 1f))
+            if (index < items.lastIndex) bar.addView(View(this).apply { setBackgroundColor(Color.rgb(93, 125, 151)) },
+                LinearLayout.LayoutParams(dp(1), dp(42)).apply { gravity = Gravity.CENTER_VERTICAL })
+        }
+        return bar
+    }
+
+    private fun routesPageDialog() {
+        val names = routes.map { it.name }.toTypedArray()
+        if (names.isEmpty()) { addRoute(); return }
+        AlertDialog.Builder(this).setTitle("Rotas cadastradas").setItems(names) { _, which ->
+            selectedRouteId = routes[which].id
+            render()
+        }.setPositiveButton("＋ Adicionar rota") { _, _ -> addRoute() }
+            .setNegativeButton("Fechar", null).show()
+    }
+
+    private fun showReportsDialog() {
+        val done = deliveries.count { it.completed }
+        val pending = deliveries.size - done
+        AlertDialog.Builder(this).setTitle("Relatório do dia")
+            .setMessage("Objetos importados: ${deliveries.size}\\nEntregues: $done\\nPendentes: $pending")
+            .setPositiveButton("Fechar", null).show()
+    }
+
+    private fun showSettingsDialog() {
+        AlertDialog.Builder(this).setTitle("Configurações")
+            .setItems(arrayOf("Gerenciar rotas", "Limpar lista diária")) { _, which ->
+                if (which == 0) routesPageDialog()
+                else AlertDialog.Builder(this).setMessage("Limpar os objetos importados?").setNegativeButton("Cancelar", null)
+                    .setPositiveButton("Limpar") { _, _ -> deliveries.clear(); saveData(); render() }.show()
+            }.show()
+    }
+
+    private fun rounded(color: Int, radius: Int = 18): android.graphics.drawable.GradientDrawable =
+        android.graphics.drawable.GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(radius).toFloat()
+        }
+
+    private fun sectionTitle(value: String, trailing: String? = null): LinearLayout {
+        val line = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val mark = TextView(this).apply {
-            text = "↗"
-            textSize = 28f
+        line.addView(label(value, 16f, navy, true), LinearLayout.LayoutParams(0, -2, 1f))
+        if (trailing != null) line.addView(label(trailing, 11f, muted))
+        return line
+    }
+
+    private fun modernButton(value: String, action: () -> Unit, primary: Boolean = false): TextView =
+        TextView(this).apply {
+            text = value
+            textSize = 13f
             gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            setBackgroundColor(cyan)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTextColor(if (primary) Color.WHITE else navy)
+            setPadding(dp(16), dp(13), dp(16), dp(13))
+            background = rounded(if (primary) blue else Color.rgb(232, 239, 246), 14)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { action() }
         }
-        header.addView(mark, LinearLayout.LayoutParams(dp(48), dp(48)))
-        val brand = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), 0, 0, 0)
-        }
-        brand.addView(label("ROTA FÁCIL", 21f, navy, true))
-        brand.addView(label("Organização inteligente de entregas", 12f, muted))
-        header.addView(brand)
-        root.addView(header)
-        val nav = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(12), 0, dp(8))
-        }
-        listOf("INÍCIO", "IMPORTAR", "ROTEIROS").forEach { tab ->
-            val b = TextView(this).apply {
-                text = tab
-                gravity = Gravity.CENTER
-                textSize = 11f
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-                setTextColor(if (page == tab) Color.WHITE else navy)
-                setPadding(dp(8), dp(12), dp(8), dp(12))
-                setBackgroundColor(if (page == tab) blue else Color.rgb(225, 233, 241))
-                setOnClickListener { page = tab; render() }
-            }
-            nav.addView(b, LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(5) })
-        }
-        root.addView(nav)
-        val scroll = ScrollView(this)
-        content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(8), 0, dp(18))
-        }
-        scroll.addView(content)
-        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        setContentView(root)
-        when (page) {
-            "DISTRIBUICAO" -> activeRoute?.let { selectedRoutePage(it) } ?: routesPage()
-            "IMPORTAR" -> importPage()
-            "ROTEIROS" -> routesPage()
-            else -> homePage()
-        }
+
+    private fun surface(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(14), dp(14), dp(14), dp(14))
+        background = rounded(Color.WHITE, 20)
+        elevation = dp(2).toFloat()
     }
 
     private fun panel(title: String, subtitle: String? = null) {
@@ -153,18 +337,330 @@ class MainActivity : Activity() {
         content.addView(box, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
     }
 
+    private fun stopKey(items: List<Delivery>): String {
+        val first = items.first()
+        return listOf(first.address.trim().lowercase(Locale.ROOT), first.number.trim().lowercase(Locale.ROOT), first.cep.trim()).joinToString("|")
+    }
+
+    private fun distanceLabel(meters: Float?): String {
+        if (meters == null || !meters.isFinite()) return "Distância pendente"
+        return if (meters < 1000f) "${Math.round(meters)} m em linha reta"
+        else String.format(Locale("pt", "BR"), "%.1f km em linha reta", meters / 1000f)
+    }
+
+    private fun refreshStopDistances() {
+        if (distanceLookupRunning) {
+            Toast.makeText(this, "Já estou calculando as distâncias.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!hasLocationPermission()) {
+            requestPermissions(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION), 734)
+            return
+        }
+        val origin = currentDeviceLocation()
+        if (origin == null) {
+            Toast.makeText(this, "Não consegui obter uma posição GPS recente. Ative o GPS e tente novamente.", Toast.LENGTH_LONG).show()
+            centerMapOnCurrentLocation()
+            return
+        }
+        val pendingGroups = deliveries.filter { !it.completed }.groupBy {
+            listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|")
+        }
+        if (pendingGroups.isEmpty()) {
+            Toast.makeText(this, "Não há paradas pendentes para calcular.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        distanceLookupRunning = true
+        Toast.makeText(this, "Calculando a proximidade das paradas…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val geocoder = android.location.Geocoder(this, Locale("pt", "BR"))
+            val cacheRaw = prefs.getString("stop_coordinates", "{}")
+            runCatching { JSONObject(cacheRaw ?: "{}") }.getOrNull()?.let { saved ->
+                saved.keys().forEach { key ->
+                    val point = saved.optJSONObject(key) ?: return@forEach
+                    if (point.has("lat") && point.has("lon")) stopCoordinates[key] = point.optDouble("lat") to point.optDouble("lon")
+                }
+            }
+            pendingGroups.forEach { (key, group) ->
+                if (stopCoordinates[key] == null) {
+                    val first = group.first()
+                    if (first.address.isBlank()) return@forEach
+                    val query = listOf(first.address, first.number, first.cep, "Brasil").filter { it.isNotBlank() }.joinToString(", ")
+                    val result = runCatching {
+                        @Suppress("DEPRECATION")
+                        geocoder.getFromLocationName(query, 1)?.firstOrNull()
+                    }.getOrNull()
+                    if (result != null) stopCoordinates[key] = result.latitude to result.longitude
+                }
+            }
+            stopDistances.clear()
+            pendingGroups.forEach { (key, _) ->
+                stopCoordinates[key]?.let { (lat, lon) ->
+                    val target = android.location.Location("geocoded-stop").apply { latitude = lat; longitude = lon }
+                    stopDistances[key] = origin.distanceTo(target)
+                }
+            }
+            val cacheJson = JSONObject()
+            stopCoordinates.forEach { (key, point) -> cacheJson.put(key, JSONObject().put("lat", point.first).put("lon", point.second)) }
+            prefs.edit().putString("stop_coordinates", cacheJson.toString()).apply()
+            runOnUiThread {
+                distanceLookupRunning = false
+                render()
+                val found = stopDistances.size
+                val missing = pendingGroups.size - found
+                Toast.makeText(this, "$found de ${pendingGroups.size} paradas localizadas" + (if (missing > 0) " • $missing sem endereço reconhecido" else ""), Toast.LENGTH_LONG).show()
+            }
+        }.start()
+    }
     private fun homePage() {
-        panel("Visão geral", "Seu dia de entregas em um só lugar.")
-        val stats = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        stats.addView(statCard("OBJETOS", deliveries.size.toString()), LinearLayout.LayoutParams(0, dp(88), 1f))
-        stats.addView(statCard("PARADAS", deliveries.map { it.address.lowercase(Locale.ROOT) }.distinct().size.toString()), LinearLayout.LayoutParams(0, dp(88), 1f).apply { marginStart = dp(8) })
-        stats.addView(statCard("ROTEIROS", routes.size.toString()), LinearLayout.LayoutParams(0, dp(88), 1f).apply { marginStart = dp(8) })
-        content.addView(stats, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
-        content.addView(button("＋  IMPORTAR LISTA EM PDF", { page = "ROTEIROS"; render() }, true))
-        content.addView(button("＋  NOVO ROTEIRO", { page = "ROTEIROS"; render(); addRoute() }))
-        panel("Lista do dia", if (deliveries.isEmpty()) "Nenhum arquivo importado ainda." else deliveries.size.toString() + " objetos carregados.")
-        deliveries.take(12).forEach { deliveryRow(it) }
-        if (deliveries.size > 12) content.addView(label("E mais " + (deliveries.size - 12) + " objetos…", 12f, muted))
+        val selected = routes.firstOrNull { it.id == selectedRouteId } ?: routes.firstOrNull()
+        if (selectedRouteId == null && selected != null) selectedRouteId = selected.id
+
+        // Cabeçalho compacto igual ao esboço aprovado: símbolo, marca e engrenagem.
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            background = rounded(navy, 0)
+            minimumHeight = dp(76)
+        }
+        val mark = ImageView(this).apply {
+            setImageResource(R.drawable.rota_facil_logo)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            contentDescription = "Logo Rota Fácil"
+        }
+        header.addView(mark, LinearLayout.LayoutParams(dp(54), dp(54)))
+        val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), 0, 0, 0) }
+        val brandLine = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        brandLine.addView(TextView(this).apply { text = "Rota "; textSize = 28f; setTextColor(Color.WHITE); setTypeface(typeface, android.graphics.Typeface.NORMAL) })
+        brandLine.addView(TextView(this).apply { text = "Fácil"; textSize = 28f; setTextColor(cyan); setTypeface(typeface, android.graphics.Typeface.BOLD) })
+        brand.addView(brandLine)
+        brand.addView(TextView(this).apply { text = "Entregas mais eficientes"; textSize = 13f; setTextColor(Color.WHITE) })
+        header.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(TextView(this).apply {
+            text = "⚙"
+            textSize = 27f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setPadding(dp(8), dp(5), dp(8), dp(5))
+            setOnClickListener { showSettingsDialog() }
+        })
+        content.addView(header, LinearLayout.LayoutParams(-1, dp(82)).apply { bottomMargin = dp(13) })
+
+        // Distrito selecionado + adicionar
+        val routeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(Color.WHITE, 18)
+            setPadding(dp(12), dp(5), dp(8), dp(5))
+            elevation = dp(1).toFloat()
+        }
+        val routeBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        routeBox.addView(label("Distrito / Rota", 13f, muted, true))
+        val spinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                if (routes.isEmpty()) listOf("Cadastre uma rota") else routes.map { it.name })
+            if (routes.isNotEmpty()) setSelection(routes.indexOfFirst { it.id == selectedRouteId }.coerceAtLeast(0))
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+                override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    if (position in routes.indices && selectedRouteId != routes[position].id) {
+                        saveData()
+                        selectedRouteId = routes[position].id
+                        loadDeliveriesForRoute(selectedRouteId)
+                        prefs.edit().putString("selected_route_id", selectedRouteId).apply()
+                        render()
+                    }
+                }
+            }
+        }
+        routeBox.addView(spinner, LinearLayout.LayoutParams(-1, dp(42)))
+        routeRow.addView(routeBox, LinearLayout.LayoutParams(0, -2, 1f))
+        routeRow.addView(View(this).apply { setBackgroundColor(Color.rgb(220, 226, 232)) },
+            LinearLayout.LayoutParams(dp(1), dp(54)).apply { leftMargin = dp(8); rightMargin = dp(8) })
+        routeRow.addView(modernButton("＋ Adicionar", { addRoute() }, false))
+        content.addView(routeRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+
+        // Duas entradas para a mesma lista: PDF ou texto copiado/colado.
+        val importRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val import = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            background = rounded(blue, 18)
+            setPadding(dp(10), dp(12), dp(8), dp(12))
+            isClickable = true
+            setOnClickListener {
+                val id = selectedRouteId
+                if (id == null) Toast.makeText(this@MainActivity, "Adicione um distrito primeiro.", Toast.LENGTH_LONG).show()
+                else choosePdf(id)
+            }
+        }
+        import.addView(label("▣", 28f, Color.WHITE, true))
+        val importText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), 0, 0, 0) }
+        importText.addView(label("Carregar PDF", 15f, Color.WHITE, true))
+        importText.addView(label("Ler arquivo", 11f, Color.WHITE))
+        import.addView(importText)
+        importRow.addView(import, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+
+        val paste = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            background = rounded(navy, 18)
+            setPadding(dp(10), dp(12), dp(8), dp(12))
+            isClickable = true
+            setOnClickListener {
+                if (selectedRouteId == null) Toast.makeText(this@MainActivity, "Adicione um distrito primeiro.", Toast.LENGTH_LONG).show()
+                else pasteDeliveriesDialog()
+            }
+        }
+        paste.addView(label("▤", 28f, cyan, true))
+        val pasteText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), 0, 0, 0) }
+        pasteText.addView(label("Colar lista", 15f, Color.WHITE, true))
+        pasteText.addView(label("Texto copiado", 11f, Color.WHITE))
+        paste.addView(pasteText)
+        importRow.addView(paste, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(6) })
+        content.addView(importRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
+
+        // Mapa incorporado em modo de incorporação, evitando abrir a aplicação
+        // web completa do Google Maps dentro do WebView (que causava erro).
+        val mapTitle = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(label("Mapa da rota", 18f, navy, true), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(modernButton(if (hasLocationPermission()) "◎ Minha localização" else "◎ Ativar localização", {
+                requestMapLocationPermission()
+            }), LinearLayout.LayoutParams(-2, -2))
+        }
+        content.addView(mapTitle)
+        val map = WebView(this).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.loadsImagesAutomatically = true
+            settings.setGeolocationEnabled(true)
+            settings.javaScriptCanOpenWindowsAutomatically = false
+            webViewClient = object : WebViewClient() {
+                override fun onReceivedError(view: WebView?, request: android.webkit.WebResourceRequest?, error: android.webkit.WebResourceError?) {
+                    super.onReceivedError(view, request, error)
+                    if (request?.isForMainFrame == true) {
+                        Toast.makeText(this@MainActivity, "Falha ao carregar o mapa. Verifique a conexão com a internet.", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+            webChromeClient = object : WebChromeClient() {
+                override fun onGeolocationPermissionsShowPrompt(origin: String?, callback: android.webkit.GeolocationPermissions.Callback?) {
+                    callback?.invoke(origin, hasLocationPermission(), false)
+                }
+            }
+            setBackgroundColor(Color.rgb(232, 239, 246))
+        }
+        mapWebView = map
+        val mapLocation = currentDeviceLocation()
+        if (mapLocation != null) {
+            loadMapEmbed(mapLocation.latitude, mapLocation.longitude, 15)
+        } else {
+            loadMapEmbed(-22.2819, -42.5311, 12)
+        }
+        val mapHeight = dp(270).coerceIn(dp(230), dp(310))
+        val mapFrame = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(Color.rgb(232, 239, 246), 20)
+            clipToOutline = true
+            elevation = dp(1).toFloat()
+            addView(map, LinearLayout.LayoutParams(-1, mapHeight))
+        }
+        content.addView(mapFrame, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
+
+        // Próximas paradas e atualização
+        val pending = deliveries.filter { !it.completed }
+        val grouped = pending.groupBy {
+            listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|")
+        }.values.sortedBy { group -> stopDistances[stopKey(group)] ?: Float.MAX_VALUE }
+        if (pending.isNotEmpty() && stopDistances.isEmpty() && !distanceLookupRunning) {
+            content.post { refreshStopDistances() }
+        }
+        val stopHeader = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        stopHeader.addView(label("⌖  Próximas Paradas", 19f, navy, true), LinearLayout.LayoutParams(0, -2, 1f))
+        stopHeader.addView(modernButton(if (distanceLookupRunning) "Calculando…" else "↻ Atualizar", { refreshStopDistances() }))
+        content.addView(stopHeader, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(5) })
+
+        if (grouped.isEmpty()) {
+            val empty = surface()
+            empty.gravity = Gravity.CENTER
+            empty.addView(label(if (deliveries.isEmpty()) "Sua rota começa aqui" else "Tudo entregue por hoje!", 15f, navy, true))
+            empty.addView(label(if (deliveries.isEmpty()) "Carregue a lista do distrito para visualizar as paradas." else "Nenhuma entrega pendente.", 11f, muted))
+            content.addView(empty)
+        } else {
+            grouped.take(3).forEachIndexed { index, group ->
+                val items = group.toList()
+                val first = items.first()
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(10), dp(9), dp(8), dp(9))
+                    background = rounded(Color.WHITE, 17)
+                    elevation = dp(1).toFloat()
+                }
+                card.addView(TextView(this).apply {
+                    text = (index + 1).toString()
+                    textSize = 17f
+                    gravity = Gravity.CENTER
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    setTextColor(Color.WHITE)
+                    background = rounded(blue, 50)
+                }, LinearLayout.LayoutParams(dp(38), dp(38)))
+                val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, dp(5), 0) }
+                val addressLabel = listOf(first.address.ifBlank { "Endereço para revisar" }, first.number)
+                    .filter { it.isNotBlank() }.joinToString(", ")
+                details.addView(label(addressLabel, 13f, navy, true))
+                details.addView(label("${first.cep}  •  ${items.size} ${if (items.size == 1) "objeto" else "objetos"}", 11f, muted))
+                val distance = stopDistances[stopKey(items)]
+                details.addView(label(distanceLabel(distance), 11f, if (distance != null) blue else muted, distance != null))
+                val codeLabel = if (items.size == 1) items.first().code else "${items.first().code} – ${items.last().code}"
+                details.addView(label(codeLabel, 9f, muted))
+                card.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
+                card.addView(modernButton("✓ Confirmar", {
+                    val route = selected
+                    if (route == null) Toast.makeText(this, "Selecione um distrito.", Toast.LENGTH_SHORT).show()
+                    else confirmStop(items, route)
+                }, true))
+                content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
+            }
+        }
+
+        content.addView(modernButton("☷   Ver Todas as Entregas     ›", { showAllStopsDialog(selected) }), 
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8); bottomMargin = dp(10) })
+    }
+
+    private fun showAllStopsDialog(route: RoutePlan?) {
+        val all = deliveries.groupBy {
+            listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|")
+        }.values
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+        }
+        all.forEachIndexed { index, group ->
+            val first = group.first()
+            val status = if (group.all { it.completed }) "CONCLUÍDA" else "PENDENTE"
+            body.addView(label("${index + 1}. ${first.address}, ${first.number}", 13f, navy, true))
+            body.addView(label("${group.size} objetos  ·  CEP ${first.cep}  ·  $status", 11f, muted))
+            body.addView(label(if (group.size == 1) group.first().code else group.joinToString("  ·  ") { it.code }, 10f, muted))
+            body.addView(View(this).apply { setBackgroundColor(Color.rgb(232, 237, 243)) },
+                LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(7); bottomMargin = dp(7) })
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Lista completa" + (route?.let { " · ${it.name}" } ?: ""))
+            .setView(ScrollView(this).apply { addView(body) })
+            .setPositiveButton("Fechar", null)
+            .show()
+    }
+
+    private fun confirmStop(items: List<Delivery>, route: RoutePlan) {
+        items.forEach { item -> confirmDelivery(item, route) }
+        render()
     }
 
     private fun statCard(title: String, value: String) = LinearLayout(this).apply {
@@ -208,15 +704,10 @@ class MainActivity : Activity() {
     }
 
     private fun selectedRoutePage(route: RoutePlan) {
-        page = "ROTEIROS"; render(); content.removeAllViews()
-        panel(route.name, "Selecione uma ação para este roteiro.")
-        content.addView(label("REFERÊNCIA INICIAL", 12f, blue, true))
-        content.addView(label(route.startStreet + ", " + route.startNumber + " • CEP " + route.startCep, 14f, ink))
-        content.addView(label("REFERÊNCIA FINAL", 12f, blue, true))
-        content.addView(label(route.endStreet + ", " + route.endNumber + " • CEP " + route.endCep, 14f, ink))
-        content.addView(button("📄  CARREGAR PDF", { choosePdf(route.id) }, true))
-        content.addView(button("▶  INICIAR DISTRIBUIÇÃO", { startDistribution(route) }, true))
-        content.addView(button("VOLTAR AOS ROTEIROS", { render() }))
+        // Selecionar/editar uma rota nunca troca a página: atualiza o painel principal.
+        selectedRouteId = route.id
+        activeRoute = route
+        render()
     }
 
     private fun addRoute(existing: RoutePlan? = null) {
@@ -233,7 +724,15 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle(if (existing == null) "Novo roteiro" else "Editar roteiro").setView(ScrollView(this).apply { addView(form) }).setNegativeButton("Cancelar", null).setPositiveButton("Salvar") { _, _ ->
             val v = listOf(name, ss, sc, sn, es, ec, en).map { it.text.toString().trim() }
             if (v.any { it.isBlank() }) Toast.makeText(this, "Preencha todos os campos.", Toast.LENGTH_LONG).show() else {
-                val item = RoutePlan(existing?.id ?: UUID.randomUUID().toString(), v[0], v[1], v[2], v[3], v[4], v[5], v[6]); routes.removeAll { it.id == item.id }; routes.add(item); selectedRouteId = item.id; saveData(); selectedRoutePage(item)
+                val item = RoutePlan(existing?.id ?: UUID.randomUUID().toString(), v[0], v[1], v[2], v[3], v[4], v[5], v[6])
+                saveData()
+                routes.removeAll { it.id == item.id }
+                routes.add(item)
+                selectedRouteId = item.id
+                if (existing == null) loadDeliveriesForRoute(item.id)
+                prefs.edit().putString("selected_route_id", item.id).apply()
+                saveData()
+                selectedRoutePage(item)
             }
         }.show()
     }
@@ -271,29 +770,12 @@ class MainActivity : Activity() {
     }
 
     private fun showDistribution(route: RoutePlan, loc: android.location.Location) {
-        page = "DISTRIBUICAO"; render(); content.removeAllViews()
-        panel("Distribuição • " + route.name, "Aprendizado GPS ativo enquanto o Rota Fácil estiver aberto. As posições são armazenadas localmente neste aparelho.")
-        content.addView(label("POSIÇÃO ATUAL", 12f, blue, true))
-        content.addView(label(String.format(Locale.US, "%.5f, %.5f", loc.latitude, loc.longitude), 15f, ink, true))
-        content.addView(label("REFERÊNCIA FINAL", 12f, blue, true))
-        content.addView(label(route.endStreet + ", " + route.endNumber + " • CEP " + route.endCep, 14f, ink))
-        val pending = deliveries.filter { !it.completed }
-        content.addView(label(pending.size.toString() + " objetos pendentes • " + pending.map { it.address.lowercase(Locale.ROOT) + "|" + it.number }.distinct().size + " endereços identificados", 13f, muted))
-        content.addView(label("PRÓXIMAS ENTREGAS DA LISTA", 12f, blue, true))
-        pending.forEachIndexed { index, item ->
-            val stop = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(10), dp(8), dp(10), dp(8))
-                setBackgroundColor(Color.WHITE)
-            }
-            stop.addView(label((index + 1).toString() + ". " + item.address.ifBlank { "Endereço não identificado" } + ", " + item.number + " • " + item.code, 13f, ink, true))
-            if (item.cep.isNotBlank()) stop.addView(label("CEP " + item.cep, 11f, muted))
-            stop.addView(button("CONFIRMAR ENTREGA", { confirmDelivery(item, route) }, true))
-            content.addView(stop, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
-        }
-        content.addView(button("ABRIR ROTA NO GOOGLE MAPS", { openGoogleRoute(route, loc) }, true))
-        content.addView(button("ATUALIZAR GPS / RECOMENDAÇÕES", { locateAndOpenMaps(route) }))
-        content.addView(button("ENCERRAR DISTRIBUIÇÃO", { stopGpsLearning(); activeRoute = null; selectedRoutePage(route) }))
+        // A distribuição permanece no dashboard; mapa e paradas são exibidos
+        // na página principal, sem abrir uma tela paralela.
+        activeRoute = route
+        selectedRouteId = route.id
+        saveGpsSample(route.id, loc)
+        render()
     }
 
     private fun confirmDelivery(item: Delivery, route: RoutePlan) {
@@ -348,6 +830,12 @@ class MainActivity : Activity() {
             val ok = grantResults.any { it == android.content.pm.PackageManager.PERMISSION_GRANTED }
             val route = routes.firstOrNull { it.id == startRouteId }
             if (ok && route != null) locateAndOpenMaps(route) else Toast.makeText(this, "Permissão de localização necessária.", Toast.LENGTH_LONG).show()
+        } else if (requestCode == 732) {
+            if (grantResults.any { it == android.content.pm.PackageManager.PERMISSION_GRANTED }) centerMapOnCurrentLocation()
+            else Toast.makeText(this, "Permita o acesso à localização para mostrar onde você está no mapa.", Toast.LENGTH_LONG).show()
+        } else if (requestCode == 734) {
+            if (grantResults.any { it == android.content.pm.PackageManager.PERMISSION_GRANTED }) refreshStopDistances()
+            else Toast.makeText(this, "Permita o acesso à localização para calcular a proximidade.", Toast.LENGTH_LONG).show()
         }
     }
     private fun deliveryRow(item: Delivery) {
@@ -361,6 +849,68 @@ class MainActivity : Activity() {
         val detail = listOf(item.number.takeIf { it.isNotBlank() }, item.cep.takeIf { it.isNotBlank() }).filterNotNull().joinToString(" • ")
         if (detail.isNotBlank()) row.addView(label(detail, 11f, muted))
         content.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
+    }
+
+    private fun pasteDeliveriesDialog() {
+        val routeId = selectedRouteId ?: return
+        val input = EditText(this).apply {
+            hint = "Cole aqui a lista copiada…\n\nAceita códigos de rastreio e linhas Endereço: com logradouro, número e CEP."
+            minLines = 8
+            maxLines = 16
+            gravity = Gravity.TOP or Gravity.START
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setTextIsSelectable(true)
+        }
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(4), dp(16), 0)
+            addView(label("Cole o conteúdo da lista. O texto será processado no distrito selecionado.", 13f, muted))
+            addView(ScrollView(this@MainActivity).apply { addView(input) },
+                LinearLayout.LayoutParams(-1, dp(230)))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Colar lista de entregas")
+            .setView(wrap)
+            .setNegativeButton("Cancelar", null)
+            .setNeutralButton("Limpar", null)
+            .setPositiveButton("Processar lista", null)
+            .create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val raw = input.text.toString().trim()
+                        if (raw.isBlank()) {
+                            input.error = "Cole o conteúdo da lista."
+                            return@setOnClickListener
+                        }
+                        val found = parseDeliveries(raw)
+                        if (found.isEmpty()) {
+                            AlertDialog.Builder(this)
+                                .setTitle("Não encontrei códigos de rastreio")
+                                .setMessage("Confira se o texto copiado contém códigos no formato AA123456789BR. Você pode copiar diretamente do relatório e tentar novamente.")
+                                .setPositiveButton("Voltar", null)
+                                .show()
+                            return@setOnClickListener
+                        }
+                        if (selectedRouteId != routeId) {
+                            Toast.makeText(this, "O distrito selecionado mudou. Selecione novamente e cole a lista.", Toast.LENGTH_LONG).show()
+                            dialog.dismiss()
+                            return@setOnClickListener
+                        }
+                        deliveries.clear()
+                        deliveries.addAll(found)
+                        selectedRouteId = routeId
+                        prefs.edit().putString("loaded_route_id", routeId).putString("selected_route_id", routeId).apply()
+                        saveData()
+                        dialog.dismiss()
+                        render()
+                        val addressed = found.count { it.address.isNotBlank() }
+                        Toast.makeText(this, "${found.size} objetos identificados • ${addressed} com endereço. Revise os que ficaram sem endereço.", Toast.LENGTH_LONG).show()
+                    }
+                    dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { input.text?.clear() }
+                }
+                dialog.show()
+            }
     }
 
     private fun choosePdf(routeId: String? = selectedRouteId) {
@@ -386,52 +936,234 @@ class MainActivity : Activity() {
         Toast.makeText(this, "Lendo PDF…", Toast.LENGTH_SHORT).show()
         Thread {
             val result = runCatching {
-                contentResolver.openInputStream(uri).use { input ->
-                    requireNotNull(input) { "Não foi possível abrir o arquivo." }
-                    PDDocument.load(input).use { PDFTextStripper().getText(it) }
+                val native = readPdfText(uri)
+                val nativeText = native.first
+                val pageCount = native.second
+                val codePattern = Regex("(?i)\\b[A-Z]{2}\\s*\\d{9}\\s*[A-Z]{2}\\b")
+                val nativeCodes = codePattern.findAll(nativeText).map {
+                    it.value.replace(Regex("\\s+"), "").uppercase(Locale.ROOT)
+                }.distinct().count()
+                val nativeFound = parseDeliveries(nativeText)
+                var selectedText = nativeText
+                var source = "texto do PDF"
+                var ocrText = ""
+                var ocrError = ""
+
+                // Aciona OCR quando o PDF não oferece códigos ou endereços utilizáveis.
+                if (nativeCodes == 0 || nativeFound.none { it.address.isNotBlank() }) {
+                    val ocrResult = runCatching { readPdfWithOcr(uri) }
+                    ocrResult.onSuccess { ocr ->
+                        ocrText = ocr.first
+                        val ocrFound = parseDeliveries(ocrText)
+                        val nativeScore = nativeFound.count { it.address.isNotBlank() } * 10 + nativeFound.size
+                        val ocrScore = ocrFound.count { it.address.isNotBlank() } * 10 + ocrFound.size
+                        if (ocrScore > nativeScore || nativeText.isBlank()) {
+                            selectedText = ocrText
+                            source = "OCR (leitura das páginas)"
+                        }
+                    }.onFailure {
+                        ocrError = it.message ?: "Não foi possível executar o OCR."
+                    }
                 }
+
+                PdfReadResult(selectedText, pageCount, source, nativeText, ocrText, ocrError)
             }
             runOnUiThread {
-                result.onSuccess { text ->
+                result.onSuccess { read ->
+                    val text = read.text
+                    val codePattern = Regex("(?i)\\b[A-Z]{2}\\s*\\d{9}\\s*[A-Z]{2}\\b")
+                    val extractedCodes = codePattern.findAll(text).map {
+                        it.value.replace(Regex("\\s+"), "").uppercase(Locale.ROOT)
+                    }.distinct().toList()
                     val found = parseDeliveries(text)
+                    if (found.isEmpty()) {
+                        val nativeCodes = codePattern.findAll(read.nativeText).count()
+                        val ocrCodes = codePattern.findAll(read.ocrText).count()
+                        val sample = text.take(900).ifBlank { "(nenhum texto foi reconhecido)" }
+                        AlertDialog.Builder(this)
+                            .setTitle("Ainda não foi possível reconhecer os objetos")
+                            .setMessage(
+                                "Páginas: " + read.pages +
+                                "\nTexto nativo: " + read.nativeText.length + " caracteres / " + nativeCodes + " códigos" +
+                                "\nOCR: " + read.ocrText.length + " caracteres / " + ocrCodes + " códigos" +
+                                (if (read.ocrError.isNotBlank()) "\nFalha no OCR: " + read.ocrError else "") +
+                                "\n\nAmostra da leitura escolhida:\n" + sample
+                            )
+                            .setPositiveButton("OK", null)
+                            .show()
+                        return@runOnUiThread
+                    }
+                    // A lista carregada fica associada ao distrito escolhido.
+                    // O fluxo retorna ao dashboard sem abrir telas intermediárias.
                     deliveries.clear()
                     deliveries.addAll(found)
                     prefs.edit().putString("loaded_route_id", importRouteId ?: "").apply()
+                    selectedRouteId = importRouteId
                     saveData()
-                    page = "ROTEIROS"
                     render()
-                    Toast.makeText(this, found.size.toString() + " objetos reconhecidos e vinculados ao roteiro. Agora inicie a distribuição.", Toast.LENGTH_LONG).show()
-                    val route = routes.firstOrNull { it.id == importRouteId }
-                    if (route != null) selectedRoutePage(route)
+                    Toast.makeText(this, found.size.toString() + " objetos reconhecidos; " + extractedCodes.size + " códigos • " + read.source, Toast.LENGTH_LONG).show()
                 }.onFailure {
-                    Toast.makeText(this, "Falha ao ler PDF: " + (it.message ?: "arquivo inválido"), Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "Falha ao ler PDF/OCR: " + (it.message ?: "arquivo inválido"), Toast.LENGTH_LONG).show()
                 }
             }
         }.start()
     }
 
-    private fun parseDeliveries(raw: String): List<Delivery> {
-        val lines = raw.replace('\u0000', ' ').lines().map { it.replace(Regex("\\s+"), " ").trim() }.filter { it.isNotBlank() }
-        val codePattern = Pattern.compile("\\b[A-Z]{2}\\d{9}[A-Z]{2}\\b", Pattern.CASE_INSENSITIVE)
-        val cepPattern = Regex("\\b\\d{5}[-.]?\\d{3}\\b")
-        val numberPattern = Regex("(?:,|\\s)\\s*(\\d{1,5}[A-Za-z]?)\\b")
-        val streetPattern = Regex("(?i)\\b(?:rua|r\\.|avenida|av\\.?|travessa|tv\\.?|alameda|estrada|rodovia|praça|praca|largo|beco)\\b")
-        val found = linkedMapOf<String, Delivery>()
-        lines.forEachIndexed { index, line ->
-            val matcher = codePattern.matcher(line)
-            while (matcher.find()) {
-                val code = matcher.group().uppercase(Locale.ROOT)
-                val context = ((index - 2).coerceAtLeast(0)..(index + 2).coerceAtMost(lines.lastIndex))
-                    .map { lines[it] }.distinct().joinToString(" ")
-                val cleaned = context.replace(codePattern.toRegex(), " ").replace(Regex("\\s+"), " ").trim()
-                val streetStart = streetPattern.find(cleaned)
-                var address = if (streetStart != null) cleaned.substring(streetStart.range.first).trim() else ""
-                val cep = cepPattern.find(cleaned)?.value ?: ""
-                if (cep.isNotBlank()) address = address.replace(cep, "").trim()
-                val number = numberPattern.find(address)?.groupValues?.getOrNull(1) ?: ""
-                if (number.isNotBlank()) address = address.replace(numberPattern, " ").replace(Regex("\\s+"), " ").trim().trim(',', '-', ' ')
-                found[code] = Delivery(UUID.randomUUID().toString(), code, address, number, cep)
+    private fun readPdfText(uri: Uri): Pair<String, Int> {
+        contentResolver.openInputStream(uri).use { input ->
+            requireNotNull(input) { "Não foi possível abrir o arquivo." }
+            PDDocument.load(input).use { document ->
+                return PDFTextStripper().getText(document) to document.numberOfPages
             }
+        }
+    }
+
+    private fun readPdfWithOcr(uri: Uri): Pair<String, Int> {
+        val descriptor = contentResolver.openFileDescriptor(uri, "r")
+            ?: throw IllegalStateException("Não foi possível abrir o PDF para OCR.")
+        descriptor.use { pfd: ParcelFileDescriptor ->
+            PdfRenderer(pfd).use { renderer ->
+                val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+                try {
+                    val output = StringBuilder()
+                    for (pageIndex in 0 until renderer.pageCount) {
+                        renderer.openPage(pageIndex).use { page ->
+                            // Renderiza em resolução suficiente para ler códigos e endereços.
+                            val scale = minOf(2.5f, 2200f / page.width.toFloat())
+                            val width = (page.width * scale).toInt().coerceAtLeast(1)
+                            val height = (page.height * scale).toInt().coerceAtLeast(1)
+                            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                            try {
+                                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                val visionText = Tasks.await(
+                                    recognizer.process(InputImage.fromBitmap(bitmap, 0))
+                                )
+                                output.append(visionText.text).append('\n')
+                            } finally {
+                                bitmap.recycle()
+                            }
+                        }
+                    }
+                    return output.toString() to renderer.pageCount
+                } finally {
+                    recognizer.close()
+                }
+            }
+        }
+    }
+
+    private fun parseDeliveries(raw: String): List<Delivery> {
+        // Nos relatórios ECT, um ou mais códigos podem anteceder uma única
+        // linha Endereço:. O endereço pode vir quebrado em linhas no PDF.
+        // O texto copiado do PDF ECT frequentemente quebra o código em linhas:
+        // "AP 819 054 532" + "BR". Junta apenas o padrão postal de 9 dígitos.
+        val normalizedRaw = raw.replace('\u0000', ' ')
+            .replace(
+                Regex("(?i)\\b([A-Z]{2})\\s*(\\d{3})\\s*(\\d{3})\\s*(\\d{3})\\s*(BR)\\b"),
+                "$1$2$3$4$5"
+            )
+        val lines = normalizedRaw.lines()
+            .map { it.replace(Regex("\\s+"), " ").trim() }
+            .filter { it.isNotBlank() }
+
+        val codePattern = Regex("(?i)\\b[A-Z]{2}\\s*\\d{9}\\s*[A-Z]{2}\\b")
+        val cepPattern = Regex("\\b\\d{5}[-.]?\\d{3}\\b")
+        val markerPattern = Regex("(?i)\\bendereço\\s*:")
+        val pendingCodes = linkedSetOf<String>()
+        val found = linkedMapOf<String, Delivery>()
+
+        // Formato copiado diretamente da tabela do SRO Web:
+        // |Objeto|Ordem|Endereço|CEP|AR|OD|MP|...
+        // Ignora o resumo de distritos/carteiros que aparece antes da tabela.
+        for (line in lines) {
+            if (!line.contains("|")) continue
+            val cells = line.trim().trim('|').split("|").map { it.trim() }
+            val code = cells.getOrNull(0)?.let { codePattern.find(it)?.value }
+                ?.replace(Regex("\\s+"), "")?.uppercase(Locale.ROOT)
+                ?: continue
+            val addressCell = cells.getOrNull(2).orEmpty()
+            if (addressCell.isBlank() || addressCell.equals("Endereço", true)) continue
+            val cep = cells.getOrNull(3)?.let { cepPattern.find(it)?.value }
+                ?.replace(".", "-").orEmpty()
+            val address = addressCell.replace(cepPattern, " ").trim()
+            val numberMatch = Regex(
+                "(?i)(?:[,;]\\s*|\\s+)(\\d{1,5}[A-Z]?|S\\s*/?\\s*N|N\\s*/?\\s*A)\\s*$"
+            ).find(address)
+            val number = numberMatch?.groupValues?.get(1)
+                ?.replace(Regex("\\s+"), "")?.uppercase(Locale.ROOT).orEmpty()
+            val street = if (numberMatch != null) {
+                address.substring(0, numberMatch.range.first).trim().trim(',', ';', '-', ' ')
+            } else address.trim()
+            found[code] = Delivery(UUID.randomUUID().toString(), code, street, number, cep)
+        }
+        // Quando há linhas da tabela, elas são a fonte dos objetos. Não tente
+        // interpretar os IDs numéricos do cabeçalho como códigos de entrega.
+        if (found.isNotEmpty()) return found.values.toList()
+
+        fun storeAddress(addressParts: List<String>) {
+            val addressLine = addressParts.joinToString(" ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            val cep = cepPattern.find(addressLine)?.value
+                ?.replace(".", "-")
+                .orEmpty()
+            var addressWithoutCep = addressLine
+                .replace(cepPattern, " ")
+                .replace(Regex("(?i)\\bCEP\\s*:?"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+                .trim(',', ';', '-', ' ')
+
+            val numberMatch = Regex(
+                "(?i)(?:[,;]\\s*|\\s+)(\\d{1,5}[A-Z]?|S\\s*/?\\s*N|N\\s*/?\\s*A)\\s*$"
+            ).find(addressWithoutCep)
+            val number = numberMatch?.groupValues?.get(1)
+                ?.replace(Regex("\\s+"), "")
+                ?.uppercase(Locale.ROOT)
+                .orEmpty()
+
+            if (numberMatch != null) {
+                addressWithoutCep = addressWithoutCep.substring(0, numberMatch.range.first)
+                    .trim().trim(',', ';', '-', ' ')
+            }
+
+            val street = addressWithoutCep.replace(Regex("\\s+"), " ").trim()
+            pendingCodes.forEach { code ->
+                found[code] = Delivery(UUID.randomUUID().toString(), code, street, number, cep)
+            }
+            pendingCodes.clear()
+        }
+
+        var index = 0
+        while (index < lines.size) {
+            val line = lines[index]
+            val marker = markerPattern.find(line)
+            codePattern.findAll(line).forEach {
+                pendingCodes.add(it.value.replace(Regex("\\s+"), "").uppercase(Locale.ROOT))
+            }
+
+            if (marker != null && pendingCodes.isNotEmpty()) {
+                val parts = mutableListOf(line.substring(marker.range.last + 1).trim())
+                var lookAhead = index + 1
+                // Captura CEP/número que o PDFTextStripper eventualmente
+                // posiciona na linha seguinte, sem atravessar o próximo bloco.
+                while (lookAhead < lines.size && lookAhead <= index + 2 && cepPattern.find(parts.joinToString(" ")) == null) {
+                    val next = lines[lookAhead]
+                    if (markerPattern.containsMatchIn(next) || codePattern.containsMatchIn(next)) break
+                    if (Regex("(?i)^(total|página|pagina|lista de objetos|objetos entregues)\\b").containsMatchIn(next)) break
+                    parts.add(next)
+                    lookAhead++
+                }
+                storeAddress(parts)
+                index = lookAhead
+                continue
+            }
+            index++
+        }
+
+        // Códigos sem endereço continuam na lista para correção manual.
+        pendingCodes.forEach { code ->
+            found[code] = Delivery(UUID.randomUUID().toString(), code, "", "", "")
         }
         return found.values.toList()
     }
@@ -486,18 +1218,34 @@ class MainActivity : Activity() {
         deliveries.forEach { d.put(JSONObject().put("id", it.id).put("code", it.code).put("address", it.address).put("number", it.number).put("cep", it.cep).put("completed", it.completed)) }
         val s = JSONArray()
         segments.forEach { s.put(JSONObject().put("id", it.id).put("route", it.route).put("cep", it.cep).put("street", it.street).put("first", it.first).put("last", it.last).put("direction", it.direction).put("parity", it.parity)) }
-        prefs.edit().putString("routes", r.toString()).putString("deliveries", d.toString()).putString("segments", s.toString()).apply()
+        val editor = prefs.edit()
+            .putString("routes", r.toString())
+            .putString("deliveries", d.toString())
+            .putString("segments", s.toString())
+        selectedRouteId?.let { editor.putString("deliveries_route_$it", d.toString()).putString("selected_route_id", it) }
+        editor.apply()
+    }
+
+    private fun loadDeliveriesForRoute(routeId: String?) {
+        deliveries.clear()
+        if (routeId.isNullOrBlank()) return
+        val legacyRoute = prefs.getString("loaded_route_id", null)
+        val raw = prefs.getString("deliveries_route_$routeId",
+            if (legacyRoute == routeId) prefs.getString("deliveries", "[]") else "[]")
+        val data = JSONArray(raw)
+        for (i in 0 until data.length()) {
+            val o = data.getJSONObject(i)
+            deliveries.add(Delivery(o.getString("id"), o.getString("code"), o.optString("address"), o.optString("number"), o.optString("cep"), o.optBoolean("completed")))
+        }
     }
 
     private fun loadData() {
         runCatching {
             val r = JSONArray(prefs.getString("routes", "[]"))
             for (i in 0 until r.length()) { val o = r.getJSONObject(i); routes.add(RoutePlan(o.getString("id"), o.getString("name"), o.getString("startStreet"), o.getString("startCep"), o.getString("startNumber"), o.getString("endStreet"), o.getString("endCep"), o.getString("endNumber"))) }
-            val d = JSONArray(prefs.getString("deliveries", "[]"))
-            for (i in 0 until d.length()) {
-                val o = d.getJSONObject(i)
-                deliveries.add(Delivery(o.getString("id"), o.getString("code"), o.optString("address"), o.optString("number"), o.optString("cep"), o.optBoolean("completed")))
-            }
+            selectedRouteId = prefs.getString("selected_route_id", prefs.getString("loaded_route_id", null))
+            if (selectedRouteId == null) selectedRouteId = routes.firstOrNull()?.id
+            loadDeliveriesForRoute(selectedRouteId)
             val s = JSONArray(prefs.getString("segments", "[]"))
             for (i in 0 until s.length()) {
                 val o = s.getJSONObject(i)
