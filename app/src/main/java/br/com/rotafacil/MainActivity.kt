@@ -51,6 +51,7 @@ data class RouteSegment(
     val parity: String
 )
 data class RoutePlan(val id: String, val name: String, val startStreet: String, val startCep: String, val startNumber: String, val endStreet: String, val endCep: String, val endNumber: String)
+data class FixedStop(val id: String, val routeId: String, val name: String, val address: String, val number: String, val cep: String, val time: String)
 
 class MainActivity : Activity() {
     private val navy = Color.rgb(8, 43, 75)
@@ -66,6 +67,7 @@ class MainActivity : Activity() {
     private val deliveries = mutableListOf<Delivery>()
     private val segments = mutableListOf<RouteSegment>()
     private val routes = mutableListOf<RoutePlan>()
+    private val fixedStops = mutableListOf<FixedStop>()
     private var selectedRouteId: String? = null
     private var importRouteId: String? = null
     private var startRouteId: String? = null
@@ -331,10 +333,58 @@ class MainActivity : Activity() {
 
     private fun showSettingsDialog() {
         AlertDialog.Builder(this).setTitle("Configurações")
-            .setItems(arrayOf("Gerenciar rotas", "Limpar lista diária")) { _, which ->
-                if (which == 0) routesPageDialog()
-                else AlertDialog.Builder(this).setMessage("Limpar os objetos importados?").setNegativeButton("Cancelar", null)
-                    .setPositiveButton("Limpar") { _, _ -> deliveries.clear(); saveData(); render() }.show()
+            .setItems(arrayOf("Gerenciar rotas", "Paradas fixas diárias", "Liberar novo carregamento", "Finalizar rota e apagar lista atual")) { _, which ->
+                when (which) { 0 -> routesPageDialog(); 1 -> manageFixedStops(); 2 -> chooseNewLoad(); 3 -> finishCurrentRoute() }
+            }.show()
+    }
+
+
+    private fun chooseNewLoad() {
+        val routeId = selectedRouteId ?: run { Toast.makeText(this, "Selecione um roteiro primeiro.", Toast.LENGTH_LONG).show(); return }
+        AlertDialog.Builder(this).setTitle("Liberar novo carregamento")
+            .setMessage("A nova importação substituirá a lista atual. O histórico e as coordenadas GPS serão preservados.")
+            .setItems(arrayOf("Carregar PDF", "Colar lista")) { _, which -> if (which == 0) choosePdf(routeId) else pasteDeliveriesDialog() }
+            .setNegativeButton("Cancelar", null).show()
+    }
+
+    private fun finishCurrentRoute() {
+        AlertDialog.Builder(this).setTitle("Finalizar rota")
+            .setMessage("Apagar a lista atual e liberar uma nova importação? O histórico de entregas e os pontos GPS aprendidos não serão apagados.")
+            .setNegativeButton("Cancelar", null).setPositiveButton("Finalizar e limpar") { _, _ ->
+                deliveries.clear(); stopDistances.clear(); stopOrder.clear()
+                prefs.edit().remove("loaded_route_id").apply()
+                saveData(); render()
+                Toast.makeText(this, "Rota finalizada. Carregue uma nova lista.", Toast.LENGTH_LONG).show()
+            }.show()
+    }
+
+    private fun manageFixedStops() {
+        val current = fixedStops.filter { it.routeId == selectedRouteId }.sortedBy { it.time }
+        val entries = current.map { "${it.time} • ${it.name}" }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("Paradas fixas diárias").setItems(entries) { _, which ->
+            val item = current[which]
+            AlertDialog.Builder(this).setTitle(item.name).setItems(arrayOf("Editar", "Excluir")) { _, action ->
+                if (action == 0) editFixedStop(item) else AlertDialog.Builder(this).setMessage("Excluir esta parada recorrente?")
+                    .setNegativeButton("Cancelar", null).setPositiveButton("Excluir") { _, _ -> fixedStops.removeAll { it.id == item.id }; saveData(); render() }.show()
+            }.show()
+        }.setPositiveButton("＋ Adicionar") { _, _ -> editFixedStop(null) }.setNegativeButton("Fechar", null).show()
+    }
+
+    private fun editFixedStop(existing: FixedStop?) {
+        val name = EditText(this).apply { hint = "Nome do ponto"; setText(existing?.name ?: "") }
+        val address = EditText(this).apply { hint = "Logradouro"; setText(existing?.address ?: "") }
+        val number = EditText(this).apply { hint = "Número"; setText(existing?.number ?: "") }
+        val cep = EditText(this).apply { hint = "CEP"; setText(existing?.cep ?: ""); inputType = 2 }
+        val time = EditText(this).apply { hint = "Horário de chegada (HH:MM)"; setText(existing?.time ?: "08:00") }
+        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(6), dp(18), 0); addView(name); addView(address); addView(number); addView(cep); addView(label("HORÁRIO DE CHEGADA", 11f, blue, true)); addView(time) }
+        AlertDialog.Builder(this).setTitle(if (existing == null) "Nova parada fixa" else "Editar parada fixa").setView(form)
+            .setNegativeButton("Cancelar", null).setPositiveButton("Salvar") { _, _ ->
+                val t = time.text.toString().trim()
+                if (name.text.isBlank() || address.text.isBlank() || number.text.isBlank() || !Regex("^(?:[01][0-9]|2[0-3]):[0-5][0-9]$").matches(t)) {
+                    Toast.makeText(this, "Informe nome, endereço, número e horário válido (HH:MM).", Toast.LENGTH_LONG).show(); return@setPositiveButton
+                }
+                val item = FixedStop(existing?.id ?: UUID.randomUUID().toString(), selectedRouteId.orEmpty(), name.text.toString().trim(), address.text.toString().trim(), number.text.toString().trim(), cep.text.toString().trim(), t)
+                fixedStops.removeAll { it.id == item.id }; fixedStops.add(item); saveData(); render()
             }.show()
     }
 
@@ -734,13 +784,16 @@ class MainActivity : Activity() {
             showReportsDialog()
         }
         shortcut("⌖＋", "Adicionar\nParada", navy) {
-            val options = arrayOf("Carregar PDF", "Colar lista", "Adicionar distrito / rota")
+            val options = arrayOf("Carregar PDF", "Colar lista", "Adicionar distrito / rota", "Gerenciar paradas fixas", "Liberar novo carregamento", "Finalizar rota e apagar lista atual")
             AlertDialog.Builder(this).setTitle("Adicionar parada")
                 .setItems(options) { _, which ->
                     when (which) {
                         0 -> if (selectedRouteId == null) addRoute() else choosePdf(selectedRouteId)
                         1 -> if (selectedRouteId == null) addRoute() else pasteDeliveriesDialog()
                         2 -> addRoute()
+                        3 -> manageFixedStops()
+                        4 -> chooseNewLoad()
+                        5 -> finishCurrentRoute()
                     }
                 }.show()
         }
@@ -790,6 +843,13 @@ class MainActivity : Activity() {
                         gravity = Gravity.CENTER
                     }
                     actions.addView(modernButton("▶ Navegar", { navigateToStop(group) }), LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+                    actions.addView(modernButton("✕ Excluir", {
+                        AlertDialog.Builder(this).setMessage("Excluir esta parada e seus objetos somente da lista atual? O histórico GPS será preservado.")
+                            .setNegativeButton("Cancelar", null).setPositiveButton("Excluir") { _, _ ->
+                                val ids = group.map { it.id }.toSet(); deliveries.removeAll { it.id in ids }
+                                saveData(); dialog.dismiss(); render()
+                            }.show()
+                    }), LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
                     actions.addView(modernButton("✓ Confirmar", {
                         val selectedRoute = route
                         if (selectedRoute == null) {
@@ -1383,10 +1443,13 @@ class MainActivity : Activity() {
         deliveries.forEach { d.put(JSONObject().put("id", it.id).put("code", it.code).put("address", it.address).put("number", it.number).put("cep", it.cep).put("completed", it.completed)) }
         val s = JSONArray()
         segments.forEach { s.put(JSONObject().put("id", it.id).put("route", it.route).put("cep", it.cep).put("street", it.street).put("first", it.first).put("last", it.last).put("direction", it.direction).put("parity", it.parity)) }
+        val f = JSONArray()
+        fixedStops.forEach { f.put(JSONObject().put("id", it.id).put("routeId", it.routeId).put("name", it.name).put("address", it.address).put("number", it.number).put("cep", it.cep).put("time", it.time)) }
         val editor = prefs.edit()
             .putString("routes", r.toString())
             .putString("deliveries", d.toString())
             .putString("segments", s.toString())
+            .putString("fixed_stops", f.toString())
         selectedRouteId?.let { editor.putString("deliveries_route_$it", d.toString()).putString("selected_route_id", it) }
         editor.apply()
     }
@@ -1411,6 +1474,8 @@ class MainActivity : Activity() {
             selectedRouteId = prefs.getString("selected_route_id", prefs.getString("loaded_route_id", null))
             if (selectedRouteId == null) selectedRouteId = routes.firstOrNull()?.id
             loadDeliveriesForRoute(selectedRouteId)
+            val f = JSONArray(prefs.getString("fixed_stops", "[]"))
+            for (i in 0 until f.length()) { val o = f.getJSONObject(i); fixedStops.add(FixedStop(o.getString("id"), o.optString("routeId"), o.getString("name"), o.getString("address"), o.getString("number"), o.optString("cep"), o.getString("time"))) }
             val s = JSONArray(prefs.getString("segments", "[]"))
             for (i in 0 until s.length()) {
                 val o = s.getJSONObject(i)
