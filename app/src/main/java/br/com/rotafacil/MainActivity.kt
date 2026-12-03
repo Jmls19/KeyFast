@@ -69,6 +69,9 @@ class MainActivity : Activity() {
     private var startRouteId: String? = null
     private var activeRoute: RoutePlan? = null
     private val prefs by lazy { getSharedPreferences("rota_facil_data", MODE_PRIVATE) }
+    private val stopCoordinates = mutableMapOf<String, Pair<Double, Double>>()
+    private val stopDistances = mutableMapOf<String, Float>()
+    @Volatile private var distanceLookupRunning = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -334,6 +337,81 @@ class MainActivity : Activity() {
         content.addView(box, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
     }
 
+    private fun stopKey(items: List<Delivery>): String {
+        val first = items.first()
+        return listOf(first.address.trim().lowercase(Locale.ROOT), first.number.trim().lowercase(Locale.ROOT), first.cep.trim()).joinToString("|")
+    }
+
+    private fun distanceLabel(meters: Float?): String {
+        if (meters == null || !meters.isFinite()) return "Distância pendente"
+        return if (meters < 1000f) "${Math.round(meters)} m em linha reta"
+        else String.format(Locale("pt", "BR"), "%.1f km em linha reta", meters / 1000f)
+    }
+
+    private fun refreshStopDistances() {
+        if (distanceLookupRunning) {
+            Toast.makeText(this, "Já estou calculando as distâncias.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!hasLocationPermission()) {
+            requestPermissions(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION), 734)
+            return
+        }
+        val origin = currentDeviceLocation()
+        if (origin == null) {
+            Toast.makeText(this, "Não consegui obter uma posição GPS recente. Ative o GPS e tente novamente.", Toast.LENGTH_LONG).show()
+            centerMapOnCurrentLocation()
+            return
+        }
+        val pendingGroups = deliveries.filter { !it.completed }.groupBy {
+            listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|")
+        }
+        if (pendingGroups.isEmpty()) {
+            Toast.makeText(this, "Não há paradas pendentes para calcular.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        distanceLookupRunning = true
+        Toast.makeText(this, "Calculando a proximidade das paradas…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val geocoder = android.location.Geocoder(this, Locale("pt", "BR"))
+            val cacheRaw = prefs.getString("stop_coordinates", "{}")
+            runCatching { JSONObject(cacheRaw ?: "{}") }.getOrNull()?.let { saved ->
+                saved.keys().forEach { key ->
+                    val point = saved.optJSONObject(key) ?: return@forEach
+                    if (point.has("lat") && point.has("lon")) stopCoordinates[key] = point.optDouble("lat") to point.optDouble("lon")
+                }
+            }
+            pendingGroups.forEach { (key, group) ->
+                if (stopCoordinates[key] == null) {
+                    val first = group.first()
+                    if (first.address.isBlank()) return@forEach
+                    val query = listOf(first.address, first.number, first.cep, "Brasil").filter { it.isNotBlank() }.joinToString(", ")
+                    val result = runCatching {
+                        @Suppress("DEPRECATION")
+                        geocoder.getFromLocationName(query, 1)?.firstOrNull()
+                    }.getOrNull()
+                    if (result != null) stopCoordinates[key] = result.latitude to result.longitude
+                }
+            }
+            stopDistances.clear()
+            pendingGroups.forEach { (key, _) ->
+                stopCoordinates[key]?.let { (lat, lon) ->
+                    val target = android.location.Location("geocoded-stop").apply { latitude = lat; longitude = lon }
+                    stopDistances[key] = origin.distanceTo(target)
+                }
+            }
+            val cacheJson = JSONObject()
+            stopCoordinates.forEach { (key, point) -> cacheJson.put(key, JSONObject().put("lat", point.first).put("lon", point.second)) }
+            prefs.edit().putString("stop_coordinates", cacheJson.toString()).apply()
+            runOnUiThread {
+                distanceLookupRunning = false
+                render()
+                val found = stopDistances.size
+                val missing = pendingGroups.size - found
+                Toast.makeText(this, "$found de ${pendingGroups.size} paradas localizadas" + (if (missing > 0) " • $missing sem endereço reconhecido" else ""), Toast.LENGTH_LONG).show()
+            }
+        }.start()
+    }
     private fun homePage() {
         val selected = routes.firstOrNull { it.id == selectedRouteId } ?: routes.firstOrNull()
         if (selectedRouteId == null && selected != null) selectedRouteId = selected.id
@@ -499,19 +577,13 @@ class MainActivity : Activity() {
         val pending = deliveries.filter { !it.completed }
         val grouped = pending.groupBy {
             listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|")
-        }.values.toList()
+        }.values.sortedBy { group -> stopDistances[stopKey(group)] ?: Float.MAX_VALUE }
+        if (pending.isNotEmpty() && stopDistances.isEmpty() && !distanceLookupRunning) {
+            content.post { refreshStopDistances() }
+        }
         val stopHeader = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         stopHeader.addView(label("⌖  Próximas Paradas", 19f, navy, true), LinearLayout.LayoutParams(0, -2, 1f))
-        stopHeader.addView(modernButton("↻ Atualizar", {
-            selected?.let { route ->
-                if (android.os.Build.VERSION.SDK_INT >= 23 &&
-                    checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED &&
-                    checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                    startRouteId = route.id
-                    requestPermissions(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION), 731)
-                } else startDistribution(route)
-            } ?: Toast.makeText(this, "Selecione um distrito.", Toast.LENGTH_SHORT).show()
-        }))
+        stopHeader.addView(modernButton(if (distanceLookupRunning) "Calculando…" else "↻ Atualizar", { refreshStopDistances() }))
         content.addView(stopHeader, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(5) })
 
         if (grouped.isEmpty()) {
@@ -544,6 +616,8 @@ class MainActivity : Activity() {
                     .filter { it.isNotBlank() }.joinToString(", ")
                 details.addView(label(addressLabel, 13f, navy, true))
                 details.addView(label("${first.cep}  •  ${items.size} ${if (items.size == 1) "objeto" else "objetos"}", 11f, muted))
+                val distance = stopDistances[stopKey(items)]
+                details.addView(label(distanceLabel(distance), 11f, if (distance != null) blue else muted, distance != null))
                 val codeLabel = if (items.size == 1) items.first().code else "${items.first().code} – ${items.last().code}"
                 details.addView(label(codeLabel, 9f, muted))
                 card.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
@@ -759,6 +833,9 @@ class MainActivity : Activity() {
         } else if (requestCode == 732) {
             if (grantResults.any { it == android.content.pm.PackageManager.PERMISSION_GRANTED }) centerMapOnCurrentLocation()
             else Toast.makeText(this, "Permita o acesso à localização para mostrar onde você está no mapa.", Toast.LENGTH_LONG).show()
+        } else if (requestCode == 734) {
+            if (grantResults.any { it == android.content.pm.PackageManager.PERMISSION_GRANTED }) refreshStopDistances()
+            else Toast.makeText(this, "Permita o acesso à localização para calcular a proximidade.", Toast.LENGTH_LONG).show()
         }
     }
     private fun deliveryRow(item: Delivery) {
