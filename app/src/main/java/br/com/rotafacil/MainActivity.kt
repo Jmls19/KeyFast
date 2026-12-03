@@ -818,7 +818,9 @@ class MainActivity : Activity() {
             .create()
 
         fun populateList() {
-            val all = deliveries.groupBy {
+            // A lista completa funciona como painel de pendências: entregas confirmadas
+            // permanecem no histórico/GPS, mas deixam de aparecer aqui.
+            val all = deliveries.filter { !it.completed }.groupBy {
                 listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|")
             }.values
             val body = LinearLayout(this).apply {
@@ -864,7 +866,10 @@ class MainActivity : Activity() {
                 }
                 body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
             }
-            if (all.isEmpty()) body.addView(label("Nenhuma entrega nesta lista.", 13f, muted))
+            if (all.isEmpty()) {
+                val message = if (deliveries.isNotEmpty() && deliveries.all { it.completed }) "Todas as entregas foram confirmadas. Lista concluída!" else "Nenhuma entrega pendente nesta lista."
+                body.addView(label(message, 13f, muted))
+            }
             dialog.setView(ScrollView(this).apply {
                 isFillViewport = true
                 addView(body)
