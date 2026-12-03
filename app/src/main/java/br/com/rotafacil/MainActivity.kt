@@ -25,6 +25,8 @@ import com.tom_roush.pdfbox.text.PDFTextStripper
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.UUID
 import java.util.regex.Pattern
 
@@ -71,6 +73,7 @@ class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("rota_facil_data", MODE_PRIVATE) }
     private val stopCoordinates = mutableMapOf<String, Pair<Double, Double>>()
     private val stopDistances = mutableMapOf<String, Float>()
+    private val stopOrder = mutableMapOf<String, Int>()
     @Volatile private var distanceLookupRunning = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -344,13 +347,13 @@ class MainActivity : Activity() {
 
     private fun distanceLabel(meters: Float?): String {
         if (meters == null || !meters.isFinite()) return "Distância pendente"
-        return if (meters < 1000f) "${Math.round(meters)} m em linha reta"
-        else String.format(Locale("pt", "BR"), "%.1f km em linha reta", meters / 1000f)
+        return if (meters < 1000f) "${Math.round(meters)} m pela rua"
+        else String.format(Locale("pt", "BR"), "%.1f km pela rua", meters / 1000f)
     }
 
     private fun refreshStopDistances() {
         if (distanceLookupRunning) {
-            Toast.makeText(this, "Já estou calculando as distâncias.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Já estou calculando a rota.", Toast.LENGTH_SHORT).show()
             return
         }
         if (!hasLocationPermission()) {
@@ -370,45 +373,102 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Não há paradas pendentes para calcular.", Toast.LENGTH_SHORT).show()
             return
         }
+        if (pendingGroups.size > 99) {
+            Toast.makeText(this, "Esta versão calcula até 99 paradas por atualização. Divida a lista para continuar.", Toast.LENGTH_LONG).show()
+            return
+        }
         distanceLookupRunning = true
-        Toast.makeText(this, "Calculando a proximidade das paradas…", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Calculando trajetos de carro e respeitando mão e contramão…", Toast.LENGTH_LONG).show()
         Thread {
-            val geocoder = android.location.Geocoder(this, Locale("pt", "BR"))
-            val cacheRaw = prefs.getString("stop_coordinates", "{}")
-            runCatching { JSONObject(cacheRaw ?: "{}") }.getOrNull()?.let { saved ->
-                saved.keys().forEach { key ->
-                    val point = saved.optJSONObject(key) ?: return@forEach
-                    if (point.has("lat") && point.has("lon")) stopCoordinates[key] = point.optDouble("lat") to point.optDouble("lon")
+            try {
+                val geocoder = android.location.Geocoder(this, Locale("pt", "BR"))
+                val cacheRaw = prefs.getString("stop_coordinates", "{}")
+                runCatching { JSONObject(cacheRaw ?: "{}") }.getOrNull()?.let { saved ->
+                    saved.keys().forEach { key ->
+                        val point = saved.optJSONObject(key) ?: return@forEach
+                        if (point.has("lat") && point.has("lon")) stopCoordinates[key] = point.optDouble("lat") to point.optDouble("lon")
+                    }
                 }
-            }
-            pendingGroups.forEach { (key, group) ->
-                if (stopCoordinates[key] == null) {
-                    val first = group.first()
-                    if (first.address.isBlank()) return@forEach
-                    val query = listOf(first.address, first.number, first.cep, "Brasil").filter { it.isNotBlank() }.joinToString(", ")
-                    val result = runCatching {
-                        @Suppress("DEPRECATION")
-                        geocoder.getFromLocationName(query, 1)?.firstOrNull()
-                    }.getOrNull()
-                    if (result != null) stopCoordinates[key] = result.latitude to result.longitude
+                pendingGroups.forEach { (key, group) ->
+                    if (stopCoordinates[key] == null) {
+                        val first = group.first()
+                        if (first.address.isBlank()) return@forEach
+                        val query = listOf(first.address, first.number, first.cep, "Brasil").filter { it.isNotBlank() }.joinToString(", ")
+                        val result = runCatching {
+                            @Suppress("DEPRECATION")
+                            geocoder.getFromLocationName(query, 1)?.firstOrNull()
+                        }.getOrNull()
+                        if (result != null) stopCoordinates[key] = result.latitude to result.longitude
+                    }
                 }
-            }
-            stopDistances.clear()
-            pendingGroups.forEach { (key, _) ->
-                stopCoordinates[key]?.let { (lat, lon) ->
-                    val target = android.location.Location("geocoded-stop").apply { latitude = lat; longitude = lon }
-                    stopDistances[key] = origin.distanceTo(target)
+
+                val located = pendingGroups.keys.filter { stopCoordinates[it] != null }
+                if (located.isEmpty()) throw IllegalStateException("Nenhum endereço foi localizado para montar a rota.")
+                val coordinatePairs = mutableListOf<Pair<Double, Double>>()
+                coordinatePairs.add(origin.latitude to origin.longitude)
+                located.forEach { key -> coordinatePairs.add(stopCoordinates.getValue(key)) }
+
+                // OSRM usa a rede viária do OpenStreetMap e o perfil driving:
+                // segmentos de mão única e restrições de circulação entram no cálculo.
+                val coordinatePath = coordinatePairs.joinToString(";") { (lat, lon) -> "$lon,$lat" }
+                val endpoint = URL("https://router.project-osrm.org/table/v1/driving/$coordinatePath?annotations=duration,distance")
+                val connection = (endpoint.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 15000
+                    readTimeout = 25000
+                    setRequestProperty("User-Agent", "RotaFacil-Android/1.0")
                 }
-            }
-            val cacheJson = JSONObject()
-            stopCoordinates.forEach { (key, point) -> cacheJson.put(key, JSONObject().put("lat", point.first).put("lon", point.second)) }
-            prefs.edit().putString("stop_coordinates", cacheJson.toString()).apply()
-            runOnUiThread {
-                distanceLookupRunning = false
-                render()
-                val found = stopDistances.size
-                val missing = pendingGroups.size - found
-                Toast.makeText(this, "$found de ${pendingGroups.size} paradas localizadas" + (if (missing > 0) " • $missing sem endereço reconhecido" else ""), Toast.LENGTH_LONG).show()
+                val response = try {
+                    val status = connection.responseCode
+                    if (status !in 200..299) throw IllegalStateException("O serviço de rotas respondeu com erro ($status).")
+                    connection.inputStream.bufferedReader().use { it.readText() }
+                } finally {
+                    connection.disconnect()
+                }
+                val matrix = JSONObject(response)
+                if (matrix.optString("code") != "Ok") throw IllegalStateException("Não foi possível calcular os trajetos pelas ruas.")
+                val durations = matrix.optJSONArray("durations") ?: throw IllegalStateException("O serviço não retornou os tempos de percurso.")
+                val distances = matrix.optJSONArray("distances") ?: throw IllegalStateException("O serviço não retornou as distâncias pelas ruas.")
+
+                stopDistances.clear()
+                stopOrder.clear()
+                val remaining = located.indices.toMutableSet()
+                var currentIndex = 0
+                var order = 0
+                while (remaining.isNotEmpty()) {
+                    val durationRow = durations.optJSONArray(currentIndex) ?: break
+                    val distanceRow = distances.optJSONArray(currentIndex) ?: break
+                    val next = remaining.minByOrNull { idx -> durationRow.optDouble(idx + 1, Double.POSITIVE_INFINITY) } ?: break
+                    val seconds = durationRow.optDouble(next + 1, Double.POSITIVE_INFINITY)
+                    val meters = distanceRow.optDouble(next + 1, Double.NaN)
+                    val key = located[next]
+                    if (seconds.isFinite() && meters.isFinite()) {
+                        stopOrder[key] = order++
+                        stopDistances[key] = meters.toFloat()
+                    }
+                    remaining.remove(next)
+                    currentIndex = next + 1
+                }
+                remaining.forEach { idx -> stopOrder[located[idx]] = order++ }
+
+                val cacheJson = JSONObject()
+                stopCoordinates.forEach { (key, point) -> cacheJson.put(key, JSONObject().put("lat", point.first).put("lon", point.second)) }
+                prefs.edit().putString("stop_coordinates", cacheJson.toString()).apply()
+                runOnUiThread {
+                    distanceLookupRunning = false
+                    render()
+                    val found = stopDistances.size
+                    val missing = pendingGroups.size - located.size
+                    Toast.makeText(this, "$found paradas ordenadas por trajeto de carro" +
+                        (if (missing > 0) " • $missing sem endereço reconhecido" else "") +
+                        " • mão e contramão consideradas", Toast.LENGTH_LONG).show()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    distanceLookupRunning = false
+                    Toast.makeText(this, "Não consegui calcular a rota pelas ruas: " + (error.message ?: "erro de conexão") + ". Confira a internet e tente novamente.", Toast.LENGTH_LONG).show()
+                    render()
+                }
             }
         }.start()
     }
@@ -577,7 +637,7 @@ class MainActivity : Activity() {
         val pending = deliveries.filter { !it.completed }
         val grouped = pending.groupBy {
             listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|")
-        }.values.sortedBy { group -> stopDistances[stopKey(group)] ?: Float.MAX_VALUE }
+        }.values.sortedBy { group -> stopOrder[stopKey(group)] ?: Int.MAX_VALUE }
         if (pending.isNotEmpty() && stopDistances.isEmpty() && !distanceLookupRunning) {
             content.post { refreshStopDistances() }
         }
