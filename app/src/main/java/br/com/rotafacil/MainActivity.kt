@@ -335,6 +335,9 @@ class MainActivity : Activity() {
         if (names.isEmpty()) { addRoute(); return }
         AlertDialog.Builder(this).setTitle("Rotas cadastradas").setItems(names) { _, which ->
             selectedRouteId = routes[which].id
+            loadDeliveriesForRoute(selectedRouteId)
+            stopDistances.clear(); stopOrder.clear()
+            activeRoute = routes[which]
             render()
         }.setPositiveButton("＋ Adicionar rota") { _, _ -> addRoute() }
             .setNegativeButton("Fechar", null).show()
@@ -558,8 +561,8 @@ class MainActivity : Activity() {
 
     private fun distanceLabel(meters: Float?): String {
         if (meters == null || !meters.isFinite()) return "Distância pendente"
-        return if (meters < 1000f) "${Math.round(meters)} m pela rua"
-        else String.format(Locale("pt", "BR"), "%.1f km pela rua", meters / 1000f)
+        return if (meters < 1000f) "${Math.round(meters)} m"
+        else String.format(Locale("pt", "BR"), "%.1f km", meters / 1000f)
     }
 
     private fun refreshStopDistances() {
@@ -1001,7 +1004,7 @@ class MainActivity : Activity() {
             listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|")
         }.values.sortedBy { group -> stopOrder[stopKey(group)] ?: Int.MAX_VALUE }
         val fixedForRoute = fixedStops.filter { it.routeId == selected?.id && !isFixedStopConfirmed(it) }.sortedWith(compareBy<FixedStop> { stopOrder["fixed:" + it.id] ?: Int.MAX_VALUE }.thenBy { it.startTime })
-        if (pending.isNotEmpty() && stopDistances.isEmpty() && !distanceLookupRunning) {
+        if ((grouped.isNotEmpty() || fixedForRoute.isNotEmpty()) && stopDistances.isEmpty() && !distanceLookupRunning) {
             content.post { refreshStopDistances() }
         }
 
@@ -1070,7 +1073,7 @@ class MainActivity : Activity() {
                         confirmFixed.background = rounded(Color.rgb(16, 164, 55), 12)
                         actions.addView(confirmFixed, LinearLayout.LayoutParams(dp(50), dp(50)))
                         card.addView(actions)
-                        content.addView(card, LinearLayout.LayoutParams(-1, dp(60)).apply { bottomMargin = dp(3) })
+                        content.addView(card, LinearLayout.LayoutParams(-1, dp(72)).apply { bottomMargin = dp(7) })
                     }
                     is List<*> -> {
                         val items = item.filterIsInstance<Delivery>()
@@ -1100,7 +1103,7 @@ class MainActivity : Activity() {
                             details.addView(label(address, 15f, Color.BLACK, true).apply { setPadding(0, 0, 0, 0); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
                             details.addView(label("📍  " + distanceLabel(stopDistances[stopKey(items)]), 12f, blue, true).apply { setPadding(0, 0, 0, 0) })
                             details.addView(label("▥  " + first.cep + "  •  " + items.size + " " + if (items.size == 1) "objeto" else "objetos", 11f, ink).apply { setPadding(0, 0, 0, 0) })
-                            details.addView(label("▣  " + items.joinToString(" · ") { it.code }, 10f, muted).apply { setPadding(0, 0, 0, 0); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+                            details.addView(label("▣  " + items.joinToString(" · ") { it.code }, 10f, muted).apply { setPadding(0, 0, 0, 0); maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
                             card.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
                             val actions = LinearLayout(this).apply {
                                 orientation = LinearLayout.HORIZONTAL
@@ -1118,7 +1121,7 @@ class MainActivity : Activity() {
                             card.addView(View(this).apply { setBackgroundColor(Color.rgb(220, 228, 240)) },
                                 LinearLayout.LayoutParams(dp(1), dp(42)).apply { rightMargin = dp(3) })
                             card.addView(actions)
-                            content.addView(card, LinearLayout.LayoutParams(-1, dp(64)).apply { bottomMargin = dp(3) })
+                            content.addView(card, LinearLayout.LayoutParams(-1, dp(82)).apply { bottomMargin = dp(7) })
                         }
                     }
                 }
@@ -1326,6 +1329,8 @@ class MainActivity : Activity() {
     private fun selectedRoutePage(route: RoutePlan) {
         // Selecionar/editar uma rota nunca troca a página: atualiza o painel principal.
         selectedRouteId = route.id
+        loadDeliveriesForRoute(route.id)
+        stopDistances.clear(); stopOrder.clear()
         activeRoute = route
         render()
     }
