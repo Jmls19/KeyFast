@@ -686,7 +686,7 @@ class MainActivity : Activity() {
             background = rounded(navy, 16)
         }
         stopHeader.addView(label("⌖  Próximas Paradas", 19f, Color.WHITE, true), LinearLayout.LayoutParams(0, -2, 1f))
-        stopHeader.addView(label("${minOf(3, grouped.size)} de ${grouped.size}", 14f, Color.WHITE, true))
+        stopHeader.addView(label("${minOf(6, grouped.size)} de ${grouped.size}", 14f, Color.WHITE, true))
         stopHeader.addView(TextView(this).apply {
             text = if (distanceLookupRunning) "…" else "⟳"
             textSize = 27f
@@ -704,7 +704,7 @@ class MainActivity : Activity() {
             empty.addView(label(if (deliveries.isEmpty()) "Adicione uma rota e carregue sua lista de entregas." else "Nenhuma entrega pendente.", 12f, muted))
             content.addView(empty, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         } else {
-            grouped.take(3).forEachIndexed { index, group ->
+            grouped.take(6).forEachIndexed { index, group ->
                 val items = group.toList()
                 val first = items.first()
                 val card = LinearLayout(this).apply {
