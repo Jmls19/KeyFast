@@ -143,42 +143,69 @@ class MainActivity : Activity() {
         }.getOrNull()
     }
 
+    private fun hasLocationPermission(): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < 23) return true
+        return checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED ||
+            checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+
     private fun requestMapLocationPermission() {
-        if (android.os.Build.VERSION.SDK_INT >= 23 &&
-            checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED &&
-            checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+        if (!hasLocationPermission()) {
             requestPermissions(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION), 732)
-        } else centerMapOnCurrentLocation()
+            return
+        }
+        val manager = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
+        val enabled = runCatching {
+            manager.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) ||
+                manager.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER)
+        }.getOrDefault(false)
+        if (!enabled) {
+            AlertDialog.Builder(this)
+                .setTitle("Ativar localização")
+                .setMessage("Ative a localização do aparelho para mostrar sua posição no mapa e atualizar as distâncias.")
+                .setNegativeButton("Agora não", null)
+                .setPositiveButton("Ativar") { _, _ ->
+                    runCatching { startActivity(Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+                }.show()
+            return
+        }
+        centerMapOnCurrentLocation()
+    }
+
+    private fun loadMapAt(location: android.location.Location) {
+        val url = "https://maps.google.com/maps?q=${location.latitude},${location.longitude}&z=16&output=embed"
+        mapWebView?.post { mapWebView?.loadUrl(url) }
+        Toast.makeText(this, "Mapa centralizado na sua posição.", Toast.LENGTH_SHORT).show()
     }
 
     private fun centerMapOnCurrentLocation() {
-        val loc = currentDeviceLocation()
-        if (loc == null) {
-            val fine = android.os.Build.VERSION.SDK_INT < 23 ||
-                checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
-            val coarse = android.os.Build.VERSION.SDK_INT < 23 ||
-                checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
-            if (!fine && !coarse) {
-                requestMapLocationPermission()
-                return
-            }
-            val manager = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
-            val provider = if (manager.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER))
-                android.location.LocationManager.GPS_PROVIDER else android.location.LocationManager.NETWORK_PROVIDER
-            Toast.makeText(this, "Obtendo sua localização…", Toast.LENGTH_LONG).show()
-            runCatching {
-                manager.requestSingleUpdate(provider, { fresh ->
-                    val url = "https://www.google.com/maps/@${fresh.latitude},${fresh.longitude},17z"
-                    mapWebView?.post { mapWebView?.loadUrl(url) }
-                }, mainLooper)
-            }.onFailure {
-                Toast.makeText(this, "Não foi possível obter o GPS. Verifique se a localização está ativada.", Toast.LENGTH_LONG).show()
-            }
+        if (!hasLocationPermission()) {
+            requestMapLocationPermission()
             return
         }
-        val url = "https://www.google.com/maps/@${loc.latitude},${loc.longitude},17z"
-        mapWebView?.loadUrl(url)
-        Toast.makeText(this, "Mapa centralizado na sua posição atual.", Toast.LENGTH_SHORT).show()
+        val manager = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
+        val loc = currentDeviceLocation()
+        if (loc != null) {
+            loadMapAt(loc)
+            return
+        }
+        val provider = runCatching {
+            when {
+                manager.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) -> android.location.LocationManager.GPS_PROVIDER
+                manager.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER) -> android.location.LocationManager.NETWORK_PROVIDER
+                else -> null
+            }
+        }.getOrNull()
+        if (provider == null) {
+            requestMapLocationPermission()
+            return
+        }
+        Toast.makeText(this, "Obtendo sua posição GPS…", Toast.LENGTH_LONG).show()
+        runCatching {
+            manager.requestSingleUpdate(provider, { fresh -> loadMapAt(fresh) }, mainLooper)
+        }.onFailure {
+            Toast.makeText(this, "Não foi possível obter a posição. Confira as permissões e o GPS do aparelho.", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun bottomNavigation(): LinearLayout {
@@ -299,7 +326,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(10), dp(10), dp(10), dp(10))
             background = rounded(navy, 0)
-            minimumHeight = dp(88)
+            minimumHeight = dp(76)
         }
         val mark = TextView(this).apply {
             text = "⊕"
@@ -323,7 +350,7 @@ class MainActivity : Activity() {
             setPadding(dp(8), dp(5), dp(8), dp(5))
             setOnClickListener { showSettingsDialog() }
         })
-        content.addView(header, LinearLayout.LayoutParams(-1, dp(94)).apply { bottomMargin = dp(13) })
+        content.addView(header, LinearLayout.LayoutParams(-1, dp(82)).apply { bottomMargin = dp(13) })
 
         // Distrito selecionado + adicionar
         val routeRow = LinearLayout(this).apply {
@@ -402,12 +429,15 @@ class MainActivity : Activity() {
         importRow.addView(paste, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(6) })
         content.addView(importRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
 
-        // Mapa incorporado; altura responsiva próxima de metade da área de conteúdo
+        // Mapa incorporado em modo de incorporação, evitando abrir a aplicação
+        // web completa do Google Maps dentro do WebView (que causava erro).
         val mapTitle = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(label("Mapa da rota", 18f, navy, true), LinearLayout.LayoutParams(0, -2, 1f))
-            addView(modernButton("◎ Minha localização", { centerMapOnCurrentLocation() }))
+            addView(modernButton(if (hasLocationPermission()) "◎ Minha localização" else "◎ Ativar localização") {
+                requestMapLocationPermission()
+            }, LinearLayout.LayoutParams(-2, -2))
         }
         content.addView(mapTitle)
         val map = WebView(this).apply {
@@ -415,34 +445,39 @@ class MainActivity : Activity() {
             settings.domStorageEnabled = true
             settings.loadsImagesAutomatically = true
             settings.setGeolocationEnabled(true)
-            webViewClient = WebViewClient()
-            webChromeClient = object : WebChromeClient() {
-                override fun onGeolocationPermissionsShowPrompt(origin: String?, callback: android.webkit.GeolocationPermissions.Callback?) {
-                    callback?.invoke(origin, true, false)
+            settings.javaScriptCanOpenWindowsAutomatically = false
+            webViewClient = object : WebViewClient() {
+                override fun onReceivedError(view: WebView?, request: android.webkit.WebResourceRequest?, error: android.webkit.WebResourceError?) {
+                    super.onReceivedError(view, request, error)
+                    if (request?.isForMainFrame == true) {
+                        Toast.makeText(this@MainActivity, "Falha ao carregar o mapa. Verifique a conexão com a internet.", Toast.LENGTH_LONG).show()
+                    }
                 }
             }
-            setBackgroundColor(Color.rgb(226, 234, 242))
+            webChromeClient = object : WebChromeClient() {
+                override fun onGeolocationPermissionsShowPrompt(origin: String?, callback: android.webkit.GeolocationPermissions.Callback?) {
+                    callback?.invoke(origin, hasLocationPermission(), false)
+                }
+            }
+            setBackgroundColor(Color.rgb(232, 239, 246))
         }
         mapWebView = map
-        // O Maps é aberto como site completo no WebView para habilitar o ponto azul
-        // de localização do próprio Google Maps, não apenas um pin de endereço.
         val mapLocation = currentDeviceLocation()
         val mapUrl = if (mapLocation != null) {
-            "https://www.google.com/maps/@${mapLocation.latitude},${mapLocation.longitude},16z"
+            "https://maps.google.com/maps?q=${mapLocation.latitude},${mapLocation.longitude}&z=15&output=embed"
         } else {
-            "https://www.google.com/maps/@-22.2816,-42.5311,14z"
+            "https://maps.google.com/maps?q=Nova%20Friburgo%2C%20RJ&z=12&output=embed"
         }
         map.loadUrl(mapUrl)
-        if (mapLocation == null) requestMapLocationPermission()
-        val mapHeight = (resources.displayMetrics.heightPixels * 0.34f).toInt().coerceIn(dp(220), dp(340))
+        val mapHeight = dp(270).coerceIn(dp(230), dp(310))
         val mapFrame = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(Color.rgb(226, 234, 242), 20)
+            background = rounded(Color.rgb(232, 239, 246), 20)
             clipToOutline = true
             elevation = dp(1).toFloat()
             addView(map, LinearLayout.LayoutParams(-1, mapHeight))
         }
-        content.addView(mapFrame, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
+        content.addView(mapFrame, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
 
         // Próximas paradas e atualização
         val pending = deliveries.filter { !it.completed }
@@ -489,9 +524,12 @@ class MainActivity : Activity() {
                     background = rounded(blue, 50)
                 }, LinearLayout.LayoutParams(dp(38), dp(38)))
                 val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, dp(5), 0) }
-                details.addView(label("${first.address.ifBlank { "Endereço para revisar" }}, ${first.number}", 13f, navy, true))
-                details.addView(label("${first.cep}  •  ${items.size} objetos", 11f, muted))
-                details.addView(label("${items.first().code} – ${items.last().code}", 9f, muted))
+                val addressLabel = listOf(first.address.ifBlank { "Endereço para revisar" }, first.number)
+                    .filter { it.isNotBlank() }.joinToString(", ")
+                details.addView(label(addressLabel, 13f, navy, true))
+                details.addView(label("${first.cep}  •  ${items.size} ${if (items.size == 1) "objeto" else "objetos"}", 11f, muted))
+                val codeLabel = if (items.size == 1) items.first().code else "${items.first().code} – ${items.last().code}"
+                details.addView(label(codeLabel, 9f, muted))
                 card.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
                 card.addView(modernButton("✓ Confirmar", {
                     val route = selected
@@ -519,7 +557,7 @@ class MainActivity : Activity() {
             val status = if (group.all { it.completed }) "CONCLUÍDA" else "PENDENTE"
             body.addView(label("${index + 1}. ${first.address}, ${first.number}", 13f, navy, true))
             body.addView(label("${group.size} objetos  ·  CEP ${first.cep}  ·  $status", 11f, muted))
-            body.addView(label(group.joinToString("  ·  ") { it.code }, 10f, muted))
+            body.addView(label(if (group.size == 1) group.first().code else group.joinToString("  ·  ") { it.code }, 10f, muted))
             body.addView(View(this).apply { setBackgroundColor(Color.rgb(232, 237, 243)) },
                 LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(7); bottomMargin = dp(7) })
         }
