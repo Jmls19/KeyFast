@@ -438,7 +438,36 @@ class MainActivity : Activity() {
                 while (remaining.isNotEmpty()) {
                     val durationRow = durations.optJSONArray(currentIndex) ?: break
                     val distanceRow = distances.optJSONArray(currentIndex) ?: break
-                    val next = remaining.minByOrNull { idx -> durationRow.optDouble(idx + 1, Double.POSITIVE_INFINITY) } ?: break
+                    val candidates = remaining.map { idx -> idx to durationRow.optDouble(idx + 1, Double.POSITIVE_INFINITY) }
+                        .filter { it.second.isFinite() }
+                    if (candidates.isEmpty()) break
+                    val fastest = candidates.minOf { it.second }
+                    // Aprendizado conservador: só influencia quando os trajetos têm
+                    // duração semelhante (até 15% do mais rápido). A sequência média
+                    // realmente confirmada em dias anteriores desempata as opções.
+                    val routeForLearning = selectedRouteId.orEmpty()
+                    val confirmationsForLearning = runCatching {
+                        JSONArray(prefs.getString("delivery_confirmations", "[]"))
+                    }.getOrDefault(JSONArray())
+                    val learnedRanks = mutableMapOf<String, Double>()
+                    val rankBuckets = mutableMapOf<String, MutableList<Double>>()
+                    for (i in 0 until confirmationsForLearning.length()) {
+                        val record = confirmationsForLearning.optJSONObject(i) ?: continue
+                        if (record.optString("routeId") != routeForLearning ||
+                            record.optString("stopKey").isBlank() ||
+                            !record.has("sequenceIndex")) continue
+                        rankBuckets.getOrPut(record.optString("stopKey")) { mutableListOf() }
+                            .add(record.optDouble("sequenceIndex", Double.NaN))
+                    }
+                    rankBuckets.forEach { (key, values) ->
+                        val valid = values.filter { it.isFinite() }
+                        if (valid.isNotEmpty()) learnedRanks[key] = valid.average()
+                    }
+                    val eligible = candidates.filter { it.second <= fastest * 1.15 }
+                    val next = eligible.minWithOrNull(compareBy<Pair<Int, Double>>(
+                        { pair -> learnedRanks[located[pair.first]]?.let { kotlin.math.abs(it - order.toDouble()) } ?: Double.POSITIVE_INFINITY },
+                        { it.second }
+                    ))?.first ?: candidates.minByOrNull { it.second }!!.first
                     val seconds = durationRow.optDouble(next + 1, Double.POSITIVE_INFINITY)
                     val meters = distanceRow.optDouble(next + 1, Double.NaN)
                     val key = located[next]
@@ -695,27 +724,54 @@ class MainActivity : Activity() {
     }
 
     private fun showAllStopsDialog(route: RoutePlan?) {
-        val all = deliveries.groupBy {
-            listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|")
-        }.values
-        val body = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(8), dp(16), dp(8))
-        }
-        all.forEachIndexed { index, group ->
-            val first = group.first()
-            val status = if (group.all { it.completed }) "CONCLUÍDA" else "PENDENTE"
-            body.addView(label("${index + 1}. ${first.address}, ${first.number}", 13f, navy, true))
-            body.addView(label("${group.size} objetos  ·  CEP ${first.cep}  ·  $status", 11f, muted))
-            body.addView(label(if (group.size == 1) group.first().code else group.joinToString("  ·  ") { it.code }, 10f, muted))
-            body.addView(View(this).apply { setBackgroundColor(Color.rgb(232, 237, 243)) },
-                LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(7); bottomMargin = dp(7) })
-        }
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle("Lista completa" + (route?.let { " · ${it.name}" } ?: ""))
-            .setView(ScrollView(this).apply { addView(body) })
             .setPositiveButton("Fechar", null)
-            .show()
+            .create()
+
+        fun populateList() {
+            val all = deliveries.groupBy {
+                listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|")
+            }.values
+            val body = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(16), dp(8), dp(16), dp(8))
+            }
+            all.forEachIndexed { index, group ->
+                val first = group.first()
+                val completed = group.all { it.completed }
+                val status = if (completed) "CONCLUÍDA" else "PENDENTE"
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(10), dp(9), dp(10), dp(9))
+                    background = rounded(Color.WHITE, 14)
+                }
+                card.addView(label("${index + 1}. ${listOf(first.address.ifBlank { "Endereço não identificado" }, first.number).filter { it.isNotBlank() }.joinToString(", ")}", 13f, navy, true))
+                card.addView(label("${group.size} objetos  ·  CEP ${first.cep}  ·  $status", 11f, if (completed) Color.rgb(30, 130, 80) else muted, true))
+                card.addView(label(group.joinToString("  ·  ") { it.code }, 10f, muted))
+                if (!completed) {
+                    val action = modernButton("✓ Confirmar esta parada", {
+                        val selectedRoute = route
+                        if (selectedRoute == null) {
+                            Toast.makeText(this, "Selecione um distrito para registrar a confirmação.", Toast.LENGTH_SHORT).show()
+                        } else {
+                            dialog.dismiss()
+                            confirmStop(group, selectedRoute)
+                            showAllStopsDialog(selectedRoute)
+                        }
+                    }, true)
+                    card.addView(action, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
+                }
+                body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+            }
+            if (all.isEmpty()) body.addView(label("Nenhuma entrega nesta lista.", 13f, muted))
+            dialog.setView(ScrollView(this).apply {
+                isFillViewport = true
+                addView(body)
+            })
+        }
+        populateList()
+        dialog.show()
     }
 
     private fun confirmStop(items: List<Delivery>, route: RoutePlan) {
@@ -850,10 +906,19 @@ class MainActivity : Activity() {
             return
         }
         val confirmations = JSONArray(prefs.getString("delivery_confirmations", "[]"))
+        val key = listOf(item.address.trim().lowercase(Locale.ROOT), item.number.trim().lowercase(Locale.ROOT), item.cep.trim()).joinToString("|")
+        val today = java.text.SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(java.util.Date())
+        val todayStops = (0 until confirmations.length()).mapNotNull { i -> confirmations.optJSONObject(i) }
+            .filter { it.optString("routeId") == route.id && it.optString("dayKey") == today }
+            .map { it.optString("stopKey") }.filter { it.isNotBlank() }.distinct()
+        val learnedSequence = todayStops.size
         confirmations.put(JSONObject()
             .put("deliveryId", item.id)
             .put("routeId", route.id)
             .put("routeName", route.name)
+            .put("stopKey", key)
+            .put("dayKey", today)
+            .put("sequenceIndex", todayStops.indexOf(key).takeIf { it >= 0 } ?: learnedSequence)
             .put("code", item.code)
             .put("address", item.address)
             .put("number", item.number)
