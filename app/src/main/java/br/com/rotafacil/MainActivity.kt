@@ -924,8 +924,14 @@ class MainActivity : Activity() {
     private fun parseDeliveries(raw: String): List<Delivery> {
         // Nos relatórios ECT, um ou mais códigos podem anteceder uma única
         // linha Endereço:. O endereço pode vir quebrado em linhas no PDF.
-        val lines = raw.replace('\u0000', ' ')
-            .lines()
+        // O texto copiado do PDF ECT frequentemente quebra o código em linhas:
+        // "AP 819 054 532" + "BR". Junta apenas o padrão postal de 9 dígitos.
+        val normalizedRaw = raw.replace('\u0000', ' ')
+            .replace(
+                Regex("(?i)\\b([A-Z]{2})\\s*(\\d{3})\\s*(\\d{3})\\s*(\\d{3})\\s*(BR)\\b"),
+                "$1$2$3$4$5"
+            )
+        val lines = normalizedRaw.lines()
             .map { it.replace(Regex("\\s+"), " ").trim() }
             .filter { it.isNotBlank() }
 
