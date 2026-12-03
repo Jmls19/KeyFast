@@ -521,51 +521,84 @@ class MainActivity : Activity() {
 
     private fun refreshStopDistances() {
         if (distanceLookupRunning) {
-            Toast.makeText(this, "Já estou calculando a rota.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Já estou recalculando a rota.", Toast.LENGTH_SHORT).show()
             return
         }
-        if (!hasLocationPermission()) {
-            requestPermissions(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION), 734)
+        val route = routes.firstOrNull { it.id == selectedRouteId } ?: routes.firstOrNull()
+        if (route == null) {
+            Toast.makeText(this, "Cadastre ou selecione um roteiro primeiro.", Toast.LENGTH_LONG).show()
             return
         }
-        val origin = currentDeviceLocation()
-        if (origin == null) {
+
+        val pendingGroups = deliveries.filter { !it.completed }.groupBy {
+            listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|")
+        }
+        val pendingFixed = fixedStops.filter { it.routeId == route.id && !isFixedStopConfirmed(it) }
+        if (pendingGroups.isEmpty() && pendingFixed.isEmpty()) {
+            Toast.makeText(this, "Não há paradas pendentes para calcular.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val useInitialReference = stopOrder.isEmpty() && route.startStreet.isNotBlank()
+        val gpsOrigin = if (useInitialReference) null else {
+            if (!hasLocationPermission()) {
+                requestPermissions(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION), 734)
+                return
+            }
+            currentDeviceLocation()
+        }
+        if (!useInitialReference && gpsOrigin == null) {
             Toast.makeText(this, "Não consegui obter uma posição GPS recente. Ative o GPS e tente novamente.", Toast.LENGTH_LONG).show()
             centerMapOnCurrentLocation()
             return
         }
-        val pendingGroups = deliveries.filter { !it.completed }.groupBy {
-            listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|")
-        }
-        if (pendingGroups.isEmpty()) {
-            Toast.makeText(this, "Não há paradas pendentes para calcular.", Toast.LENGTH_SHORT).show()
+
+        if (pendingGroups.size + pendingFixed.size > 98) {
+            Toast.makeText(this, "O serviço de rotas aceita até 98 paradas por cálculo nesta versão. Reduza a lista para continuar.", Toast.LENGTH_LONG).show()
             return
         }
-        if (pendingGroups.size > 99) {
-            Toast.makeText(this, "Esta versão calcula até 99 paradas por atualização. Divida a lista para continuar.", Toast.LENGTH_LONG).show()
-            return
-        }
+
         distanceLookupRunning = true
-        Toast.makeText(this, "Calculando trajetos de carro e respeitando mão e contramão…", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "Calculando a sequência completa, os horários e o retorno final…", Toast.LENGTH_LONG).show()
         Thread {
             try {
                 val geocoder = android.location.Geocoder(this, Locale("pt", "BR"))
-                val cacheRaw = prefs.getString("stop_coordinates", "{}")
-                runCatching { JSONObject(cacheRaw ?: "{}") }.getOrNull()?.let { saved ->
+                runCatching { JSONObject(prefs.getString("stop_coordinates", "{}") ?: "{}") }.getOrNull()?.let { saved ->
                     saved.keys().forEach { key ->
                         val point = saved.optJSONObject(key) ?: return@forEach
-                        if (point.has("lat") && point.has("lon")) stopCoordinates[key] = point.optDouble("lat") to point.optDouble("lon")
+                        if (point.has("lat") && point.has("lon")) {
+                            stopCoordinates[key] = point.optDouble("lat") to point.optDouble("lon")
+                        }
                     }
                 }
-                // Coordenadas reais de entregas anteriores têm prioridade sobre o geocodificador.
-                // Só usamos amostras com precisão razoável e do roteiro selecionado.
-                val confirmationsForCoordinates = runCatching {
+
+                val confirmations = runCatching {
                     JSONArray(prefs.getString("delivery_confirmations", "[]"))
                 }.getOrDefault(JSONArray())
+
+                fun normalizeAddressPart(value: String): String =
+                    java.text.Normalizer.normalize(value.trim().lowercase(Locale.ROOT), java.text.Normalizer.Form.NFD)
+                        .replace(Regex("\\p{Mn}+"), "")
+                        .replace(Regex("[^a-z0-9]+"), " ")
+                        .trim()
+
+                fun geocode(key: String, address: String, number: String, cep: String): Pair<Double, Double>? {
+                    stopCoordinates[key]?.let { return it }
+                    if (address.isBlank()) return null
+                    val query = listOf(address, number, cep, "Brasil").filter { it.isNotBlank() }.joinToString(", ")
+                    val result = runCatching {
+                        @Suppress("DEPRECATION")
+                        geocoder.getFromLocationName(query, 1)?.firstOrNull()
+                    }.getOrNull() ?: return null
+                    val point = result.latitude to result.longitude
+                    stopCoordinates[key] = point
+                    return point
+                }
+
                 val coordinateSamples = mutableMapOf<String, MutableList<Triple<Double, Double, Double>>>()
-                for (i in 0 until confirmationsForCoordinates.length()) {
-                    val record = confirmationsForCoordinates.optJSONObject(i) ?: continue
-                    if (record.optString("routeId") != selectedRouteId.orEmpty()) continue
+                for (i in 0 until confirmations.length()) {
+                    val record = confirmations.optJSONObject(i) ?: continue
+                    if (record.optString("routeId") != route.id) continue
                     val key = record.optString("stopKey")
                     val lat = record.optDouble("latitude", Double.NaN)
                     val lon = record.optDouble("longitude", Double.NaN)
@@ -575,7 +608,6 @@ class MainActivity : Activity() {
                     coordinateSamples.getOrPut(key) { mutableListOf() }.add(Triple(lat, lon, accuracy))
                 }
                 coordinateSamples.forEach { (key, samples) ->
-                    // Média ponderada: medições mais precisas têm maior influência.
                     val weights = samples.map { 1.0 / (it.third.coerceAtLeast(5.0) * it.third.coerceAtLeast(5.0)) }
                     val totalWeight = weights.sum()
                     if (totalWeight > 0.0) {
@@ -584,24 +616,16 @@ class MainActivity : Activity() {
                         stopCoordinates[key] = latitude to longitude
                     }
                 }
-                fun normalizeAddressPart(value: String): String =
-                    java.text.Normalizer.normalize(value.trim().lowercase(Locale.ROOT), java.text.Normalizer.Form.NFD)
-                        .replace(Regex("\\p{Mn}+"), "")
-                        .replace(Regex("[^a-z0-9]+"), " ")
-                        .trim()
 
-                // Se o geocodificador não reconhecer o endereço atual, reaproveita
-                // coordenadas GPS confirmadas anteriormente para o mesmo logradouro/CEP.
-                // Primeiro tenta o mesmo número; se não houver, usa a referência do logradouro.
                 pendingGroups.forEach { (key, group) ->
                     if (stopCoordinates[key] == null) {
                         val first = group.first()
                         val street = normalizeAddressPart(first.address)
                         val number = normalizeAddressPart(first.number)
                         val cep = normalizeAddressPart(first.cep)
-                        val historical = (0 until confirmationsForCoordinates.length()).mapNotNull { i ->
-                            val record = confirmationsForCoordinates.optJSONObject(i) ?: return@mapNotNull null
-                            if (record.optString("routeId") != selectedRouteId.orEmpty()) return@mapNotNull null
+                        val historical = (0 until confirmations.length()).mapNotNull { i ->
+                            val record = confirmations.optJSONObject(i) ?: return@mapNotNull null
+                            if (record.optString("routeId") != route.id) return@mapNotNull null
                             val lat = record.optDouble("latitude", Double.NaN)
                             val lon = record.optDouble("longitude", Double.NaN)
                             val accuracy = record.optDouble("accuracy", Double.POSITIVE_INFINITY)
@@ -616,40 +640,67 @@ class MainActivity : Activity() {
                             Triple(if (number.isNotBlank() && number == oldNumber) 0 else 1, lat to lon, accuracy)
                         }.sortedWith(compareBy<Triple<Int, Pair<Double, Double>, Double>> { it.first }.thenBy { it.third })
                             .firstOrNull()
-                        if (historical != null) {
-                            stopCoordinates[key] = historical.second
-                            return@forEach
-                        }
-
-                        if (first.address.isBlank()) return@forEach
-                        val query = listOf(first.address, first.number, first.cep, "Brasil").filter { it.isNotBlank() }.joinToString(", ")
-                        val result = runCatching {
-                            @Suppress("DEPRECATION")
-                            geocoder.getFromLocationName(query, 1)?.firstOrNull()
-                        }.getOrNull()
-                        if (result != null) stopCoordinates[key] = result.latitude to result.longitude
+                        if (historical != null) stopCoordinates[key] = historical.second
+                        else geocode(key, first.address, first.number, first.cep)
                     }
                 }
 
-                val located = pendingGroups.keys.filter { stopCoordinates[it] != null }
-                if (located.isEmpty()) throw IllegalStateException("Nenhum endereço foi localizado para montar a rota.")
-                val coordinatePairs = mutableListOf<Pair<Double, Double>>()
-                coordinatePairs.add(origin.latitude to origin.longitude)
-                located.forEach { key -> coordinatePairs.add(stopCoordinates.getValue(key)) }
+                pendingFixed.forEach { fixed ->
+                    val key = "fixed:" + fixed.id
+                    if (stopCoordinates[key] == null) {
+                        val history = runCatching { JSONArray(prefs.getString("fixed_stop_confirmations", "[]")) }.getOrDefault(JSONArray())
+                        for (i in history.length() - 1 downTo 0) {
+                            val record = history.optJSONObject(i) ?: continue
+                            if (record.optString("fixedStopId") != fixed.id || record.optString("routeId") != route.id) continue
+                            val lat = record.optDouble("latitude", Double.NaN)
+                            val lon = record.optDouble("longitude", Double.NaN)
+                            if (lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0) {
+                                stopCoordinates[key] = lat to lon
+                                break
+                            }
+                        }
+                    }
+                    if (stopCoordinates[key] == null) geocode(key, fixed.address, fixed.number, fixed.cep)
+                }
 
-                // OSRM usa a rede viária do OpenStreetMap e o perfil driving:
-                // segmentos de mão única e restrições de circulação entram no cálculo.
-                val coordinatePath = coordinatePairs.joinToString(";") { (lat, lon) -> "$lon,$lat" }
-                val endpoint = URL("https://router.project-osrm.org/table/v1/driving/$coordinatePath?annotations=duration,distance")
+                val endKey = "route-end:" + route.id
+                val endPoint = geocode(endKey, route.endStreet, route.endNumber, route.endCep)
+                    ?: throw IllegalStateException("Não consegui localizar a referência final cadastrada. Confira o endereço e o CEP.")
+                val originPoint = if (useInitialReference) {
+                    geocode("route-start:" + route.id, route.startStreet, route.startNumber, route.startCep)
+                        ?: throw IllegalStateException("Não consegui localizar a referência inicial cadastrada. Confira o endereço e o CEP.")
+                } else {
+                    gpsOrigin!!.latitude to gpsOrigin.longitude
+                }
+
+                data class RouteNode(val key: String, val point: Pair<Double, Double>, val fixed: FixedStop?)
+                val nodes = mutableListOf<RouteNode>()
+                pendingGroups.forEach { (key, group) ->
+                    val point = stopCoordinates[key] ?: return@forEach
+                    nodes.add(RouteNode(key, point, null))
+                }
+                pendingFixed.forEach { fixed ->
+                    val key = "fixed:" + fixed.id
+                    val point = stopCoordinates[key] ?: return@forEach
+                    nodes.add(RouteNode(key, point, fixed))
+                }
+                if (nodes.size + 2 > 100) throw IllegalStateException("Há pontos demais para uma única matriz de trajetos. Divida a lista.")
+                
+                val allPoints = mutableListOf<Pair<Double, Double>>()
+                allPoints.add(originPoint)
+                nodes.forEach { allPoints.add(it.point) }
+                allPoints.add(endPoint)
+                val coordinatePath = allPoints.joinToString(";") { (lat, lon) -> lon.toString() + "," + lat.toString() }
+                val endpoint = URL("https://router.project-osrm.org/table/v1/driving/" + coordinatePath + "?annotations=duration,distance")
                 val connection = (endpoint.openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 15000
-                    readTimeout = 25000
+                    readTimeout = 30000
                     setRequestProperty("User-Agent", "RotaFacil-Android/1.0")
                 }
                 val response = try {
                     val status = connection.responseCode
-                    if (status !in 200..299) throw IllegalStateException("O serviço de rotas respondeu com erro ($status).")
+                    if (status !in 200..299) throw IllegalStateException("O serviço de rotas respondeu com erro (" + status + ").")
                     connection.inputStream.bufferedReader().use { it.readText() }
                 } finally {
                     connection.disconnect()
@@ -659,72 +710,168 @@ class MainActivity : Activity() {
                 val durations = matrix.optJSONArray("durations") ?: throw IllegalStateException("O serviço não retornou os tempos de percurso.")
                 val distances = matrix.optJSONArray("distances") ?: throw IllegalStateException("O serviço não retornou as distâncias pelas ruas.")
 
-                stopDistances.clear()
-                stopOrder.clear()
-                val remaining = located.indices.toMutableSet()
+                val now = java.util.Calendar.getInstance()
+                val startMinute = now.get(java.util.Calendar.HOUR_OF_DAY) * 60.0 +
+                    now.get(java.util.Calendar.MINUTE) + now.get(java.util.Calendar.SECOND) / 60.0
+
+                fun parseClock(value: String, fallback: Int): Int {
+                    val parts = value.split(":")
+                    if (parts.size != 2) return fallback
+                    val hour = parts[0].toIntOrNull() ?: return fallback
+                    val minute = parts[1].toIntOrNull() ?: return fallback
+                    if (hour !in 0..23 || minute !in 0..59) return fallback
+                    return hour * 60 + minute
+                }
+
+                data class RouteScore(val cost: Double, val elapsed: Double, val travel: Double, val waiting: Double, val late: Double)
+                fun evaluate(order: List<Int>): RouteScore {
+                    var clock = startMinute
+                    var elapsed = 0.0
+                    var travel = 0.0
+                    var waiting = 0.0
+                    var late = 0.0
+                    var current = 0
+                    order.forEach { nodeIndex ->
+                        val target = nodeIndex + 1
+                        val row = durations.optJSONArray(current) ?: return RouteScore(Double.POSITIVE_INFINITY, elapsed, travel, waiting, late)
+                        val seconds = row.optDouble(target, Double.NaN)
+                        if (!seconds.isFinite()) return RouteScore(Double.POSITIVE_INFINITY, elapsed, travel, waiting, late)
+                        val minutes = seconds / 60.0
+                        travel += minutes
+                        elapsed += minutes
+                        clock += minutes
+                        val fixed = nodes[nodeIndex].fixed
+                        if (fixed != null) {
+                            val windowStart = parseClock(fixed.startTime, 0).toDouble()
+                            val windowEnd = parseClock(fixed.endTime, 1439).toDouble()
+                            if (clock < windowStart) {
+                                val wait = windowStart - clock
+                                waiting += wait
+                                elapsed += wait
+                                clock += wait
+                            }
+                            if (clock > windowEnd) late += clock - windowEnd
+                            elapsed += 10.0
+                            clock += 10.0
+                        } else {
+                            elapsed += 5.0
+                            clock += 5.0
+                        }
+                        current = target
+                    }
+                    val finalRow = durations.optJSONArray(current) ?: return RouteScore(Double.POSITIVE_INFINITY, elapsed, travel, waiting, late)
+                    val finalSeconds = finalRow.optDouble(nodes.size + 1, Double.NaN)
+                    if (!finalSeconds.isFinite()) return RouteScore(Double.POSITIVE_INFINITY, elapsed, travel, waiting, late)
+                    val finalMinutes = finalSeconds / 60.0
+                    travel += finalMinutes
+                    elapsed += finalMinutes
+                    val cost = elapsed + late * 1000.0
+                    return RouteScore(cost, elapsed, travel, waiting, late)
+                }
+
+                // Começa pelo deslocamento viário mais vantajoso, mas penaliza chegar
+                // cedo demais a um compromisso quando há entregas disponíveis no caminho.
+                val remaining = nodes.indices.toMutableSet()
+                val order = mutableListOf<Int>()
                 var currentIndex = 0
-                var order = 0
+                var clockEstimate = startMinute
                 while (remaining.isNotEmpty()) {
-                    val durationRow = durations.optJSONArray(currentIndex) ?: break
-                    val distanceRow = distances.optJSONArray(currentIndex) ?: break
-                    val candidates = remaining.map { idx -> idx to durationRow.optDouble(idx + 1, Double.POSITIVE_INFINITY) }
-                        .filter { it.second.isFinite() }
-                    if (candidates.isEmpty()) break
-                    val fastest = candidates.minOf { it.second }
-                    // Aprendizado conservador: só influencia quando os trajetos têm
-                    // duração semelhante (até 15% do mais rápido). A sequência média
-                    // realmente confirmada em dias anteriores desempata as opções.
-                    val routeForLearning = selectedRouteId.orEmpty()
-                    val confirmationsForLearning = runCatching {
-                        JSONArray(prefs.getString("delivery_confirmations", "[]"))
-                    }.getOrDefault(JSONArray())
-                    val learnedRanks = mutableMapOf<String, Double>()
-                    val rankBuckets = mutableMapOf<String, MutableList<Double>>()
-                    for (i in 0 until confirmationsForLearning.length()) {
-                        val record = confirmationsForLearning.optJSONObject(i) ?: continue
-                        if (record.optString("routeId") != routeForLearning ||
-                            record.optString("stopKey").isBlank() ||
-                            !record.has("sequenceIndex")) continue
-                        rankBuckets.getOrPut(record.optString("stopKey")) { mutableListOf() }
-                            .add(record.optDouble("sequenceIndex", Double.NaN))
+                    val row = durations.optJSONArray(currentIndex) ?: break
+                    val candidateScores = remaining.mapNotNull { idx ->
+                        val seconds = row.optDouble(idx + 1, Double.NaN)
+                        if (!seconds.isFinite()) return@mapNotNull null
+                        val travelMinutes = seconds / 60.0
+                        val fixed = nodes[idx].fixed
+                        var score = travelMinutes
+                        if (fixed != null) {
+                            val start = parseClock(fixed.startTime, 0).toDouble()
+                            val end = parseClock(fixed.endTime, 1439).toDouble()
+                            score += (start - (clockEstimate + travelMinutes)).coerceAtLeast(0.0) * 0.75
+                            score += (clockEstimate + travelMinutes - end).coerceAtLeast(0.0) * 1000.0
+                        }
+                        idx to score
                     }
-                    rankBuckets.forEach { (key, values) ->
-                        val valid = values.filter { it.isFinite() }
-                        if (valid.isNotEmpty()) learnedRanks[key] = valid.average()
-                    }
-                    val eligible = candidates.filter { it.second <= fastest * 1.15 }
-                    val next = eligible.minWithOrNull(compareBy<Pair<Int, Double>>(
-                        { pair -> learnedRanks[located[pair.first]]?.let { kotlin.math.abs(it - order.toDouble()) } ?: Double.POSITIVE_INFINITY },
-                        { it.second }
-                    ))?.first ?: candidates.minByOrNull { it.second }!!.first
-                    val seconds = durationRow.optDouble(next + 1, Double.POSITIVE_INFINITY)
-                    val meters = distanceRow.optDouble(next + 1, Double.NaN)
-                    val key = located[next]
-                    if (seconds.isFinite() && meters.isFinite()) {
-                        stopOrder[key] = order++
-                        stopDistances[key] = meters.toFloat()
-                    }
+                    val next = candidateScores.minByOrNull { it.second }?.first ?: break
+                    val travelMinutes = row.optDouble(next + 1, 0.0) / 60.0
+                    clockEstimate += travelMinutes
+                    val fixed = nodes[next].fixed
+                    if (fixed != null) {
+                        clockEstimate = maxOf(clockEstimate, parseClock(fixed.startTime, 0).toDouble()) + 10.0
+                    } else clockEstimate += 5.0
+                    order.add(next)
                     remaining.remove(next)
                     currentIndex = next + 1
                 }
-                remaining.forEach { idx -> stopOrder[located[idx]] = order++ }
+                remaining.forEach { order.add(it) }
+
+                // Busca melhorias por troca de trechos (2-opt). A matriz é dirigida:
+                // cada sentido é avaliado novamente, respeitando ruas de mão única.
+                var bestScore = evaluate(order)
+                var improved = true
+                var passes = 0
+                while (improved && passes < 5 && order.size >= 3) {
+                    improved = false
+                    passes++
+                    var bestOrder: List<Int>? = null
+                    var candidateBest = bestScore
+                    for (i in 0 until order.size - 1) {
+                        for (j in i + 1 until order.size) {
+                            val candidate = order.toMutableList()
+                            candidate.subList(i, j + 1).reverse()
+                            val score = evaluate(candidate)
+                            if (score.cost + 0.01 < candidateBest.cost) {
+                                candidateBest = score
+                                bestOrder = candidate
+                            }
+                        }
+                    }
+                    if (bestOrder != null) {
+                        order.clear()
+                        order.addAll(bestOrder)
+                        bestScore = candidateBest
+                        improved = true
+                    }
+                }
+                bestScore = evaluate(order)
+
+                stopDistances.clear()
+                stopOrder.clear()
+                var matrixCurrent = 0
+                order.forEachIndexed { sequence, nodeIndex ->
+                    val target = nodeIndex + 1
+                    val row = distances.optJSONArray(matrixCurrent)
+                    val meters = row?.optDouble(target, Double.NaN) ?: Double.NaN
+                    val node = nodes[nodeIndex]
+                    stopOrder[node.key] = sequence
+                    if (meters.isFinite()) stopDistances[node.key] = meters.toFloat()
+                    matrixCurrent = target
+                }
 
                 val cacheJson = JSONObject()
-                stopCoordinates.forEach { (key, point) -> cacheJson.put(key, JSONObject().put("lat", point.first).put("lon", point.second)) }
+                stopCoordinates.forEach { (key, point) ->
+                    cacheJson.put(key, JSONObject().put("lat", point.first).put("lon", point.second))
+                }
                 prefs.edit().putString("stop_coordinates", cacheJson.toString()).apply()
+
                 runOnUiThread {
                     distanceLookupRunning = false
                     render()
-                    val found = stopDistances.size
-                    val missing = pendingGroups.size - located.size
-                    Toast.makeText(this, "$found paradas ordenadas por trajeto de carro" +
-                        (if (missing > 0) " • $missing sem endereço reconhecido" else "") +
-                        " • mão e contramão consideradas", Toast.LENGTH_LONG).show()
+                    val deliveryCount = order.count { nodes[it].fixed == null }
+                    val fixedCount = order.count { nodes[it].fixed != null }
+                    val hours = (bestScore.elapsed / 60.0).toInt()
+                    val minutes = (bestScore.elapsed % 60.0).toInt()
+                    val overCapacity = bestScore.elapsed > 300.0
+                    val warning = if (bestScore.late > 0.5) " • conflito de janela: " + bestScore.late.toInt() + " min" else ""
+                    Toast.makeText(this,
+                        deliveryCount.toString() + " entregas + " + fixedCount + " pontos fixos • percurso estimado " +
+                            hours + "h" + minutes.toString().padStart(2, '0') + " • deslocamento " +
+                            bestScore.travel.toInt() + " min" + (if (overCapacity) " • acima de 5h" else "") + warning,
+                        Toast.LENGTH_LONG).show()
                 }
             } catch (error: Exception) {
                 runOnUiThread {
                     distanceLookupRunning = false
-                    Toast.makeText(this, "Não consegui calcular a rota pelas ruas: " + (error.message ?: "erro de conexão") + ". Confira a internet e tente novamente.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "Não consegui recalcular a rota: " + (error.message ?: "erro de conexão") + ". Confira os endereços e a internet.", Toast.LENGTH_LONG).show()
                     render()
                 }
             }
@@ -1431,8 +1578,7 @@ class MainActivity : Activity() {
                                 val visionText = Tasks.await(
                                     recognizer.process(InputImage.fromBitmap(bitmap, 0))
                                 )
-                                output.append(visionText.text).append('
-')
+                                output.append(visionText.text).append('\n')
                             } finally {
                                 bitmap.recycle()
                             }
