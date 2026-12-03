@@ -198,6 +198,21 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun navigateToFixedStop(stop: FixedStop) {
+        val destination = listOf(stop.address, stop.number, stop.cep, "Brasil")
+            .filter { it.isNotBlank() }.joinToString(", ")
+        if (stop.address.isBlank()) {
+            Toast.makeText(this, "Esta parada fixa está sem endereço.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val uri = Uri.parse("google.navigation:q=" + Uri.encode(destination) + "&mode=d")
+        val intent = Intent(Intent.ACTION_VIEW, uri)
+        if (intent.resolveActivity(packageManager) != null) startActivity(intent)
+        else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(
+            "https://www.google.com/maps/dir/?api=1&destination=" + Uri.encode(destination) + "&travelmode=driving"
+        )))
+    }
+
     private fun navigateToNextStop() {
         val nextGroup = deliveries.filter { !it.completed }.groupBy {
             listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|")
@@ -380,7 +395,7 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle(if (existing == null) "Nova parada fixa" else "Editar parada fixa").setView(form)
             .setNegativeButton("Cancelar", null).setPositiveButton("Salvar") { _, _ ->
                 val t = time.text.toString().trim()
-                if (name.text.isBlank() || address.text.isBlank() || number.text.isBlank() || !Regex("^(?:[01][0-9]|2[0-3]):[0-5][0-9]$").matches(t)) {
+                if (selectedRouteId.isNullOrBlank()) { Toast.makeText(this, "Selecione um roteiro antes de cadastrar uma parada fixa.", Toast.LENGTH_LONG).show(); return@setPositiveButton }\n                if (name.text.isBlank() || address.text.isBlank() || number.text.isBlank() || !Regex("^(?:[01][0-9]|2[0-3]):[0-5][0-9]$").matches(t)) {
                     Toast.makeText(this, "Informe nome, endereço, número e horário válido (HH:MM).", Toast.LENGTH_LONG).show(); return@setPositiveButton
                 }
                 val item = FixedStop(existing?.id ?: UUID.randomUUID().toString(), selectedRouteId.orEmpty(), name.text.toString().trim(), address.text.toString().trim(), number.text.toString().trim(), cep.text.toString().trim(), t)
@@ -698,7 +713,7 @@ class MainActivity : Activity() {
         })
         content.addView(stopHeader, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
 
-        if (grouped.isEmpty()) {
+        if (grouped.isEmpty() && fixedForRoute.isEmpty()) {
             val empty = surface()
             empty.gravity = Gravity.CENTER
             empty.addView(label(if (deliveries.isEmpty()) "Sua rota começa aqui" else "Tudo entregue por hoje!", 16f, navy, true))
@@ -844,6 +859,22 @@ class MainActivity : Activity() {
             val body = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(16), dp(8), dp(16), dp(8))
+            }
+            val routeFixed = fixedStops.filter { it.routeId == route?.id }.sortedBy { it.time }
+            routeFixed.forEachIndexed { index, stop ->
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL; setPadding(dp(9), dp(7), dp(9), dp(7))
+                    background = rounded(Color.rgb(255, 249, 232), 12)
+                }
+                card.addView(label("${index + 1}. PARADA FIXA • ${stop.name}", 12f, navy, true))
+                card.addView(label("${stop.time} • ${stop.address}, ${stop.number} • CEP ${stop.cep}", 10f, ink))
+                val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+                actions.addView(modernButton("➤ Navegar", { navigateToFixedStop(stop) }, true),
+                    LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
+                actions.addView(modernButton("Editar", { dialog.dismiss(); editFixedStop(stop) }),
+                    LinearLayout.LayoutParams(0, -2, 1f))
+                card.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
+                body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
             }
             all.forEachIndexed { index, group ->
                 val first = group.first()
