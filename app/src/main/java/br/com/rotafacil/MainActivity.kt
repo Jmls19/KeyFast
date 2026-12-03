@@ -347,7 +347,7 @@ class MainActivity : Activity() {
             .setPositiveButton("Fechar", null).show()
     }
 
-    private fun showStyledMenu(title: String, options: List<String>, onSelect: (Int) -> Unit, footer: String? = null, onFooter: (() -> Unit)? = null) {
+    private fun showStyledMenu(title: String, options: List<String>, footer: String? = null, onFooter: (() -> Unit)? = null, onSelect: (Int) -> Unit) {
         val dialog = android.app.Dialog(this)
         val outer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -414,16 +414,16 @@ class MainActivity : Activity() {
         val current = fixedStops.filter { it.routeId == selectedRouteId }.sortedBy { it.startTime }
         val entries = current.map { "${it.startTime}–${it.endTime} • ${it.name}" }.toTypedArray()
         if (current.isEmpty()) {
-            showStyledMenu("Paradas fixas diárias", emptyList(), {}, "＋ Adicionar") { editFixedStop(null) }
+            showStyledMenu("Paradas fixas diárias", emptyList(), "＋ Adicionar", { editFixedStop(null) }) { }
         } else {
-            showStyledMenu("Paradas fixas diárias", entries.toList(), { which ->
+            showStyledMenu("Paradas fixas diárias", entries.toList(), "＋ Adicionar", { editFixedStop(null) }) { which ->
                 val item = current[which]
                 showStyledMenu(item.name, listOf("Editar", "Excluir")) { action ->
                     if (action == 0) editFixedStop(item)
                     else AlertDialog.Builder(this).setMessage("Excluir esta parada recorrente?")
                         .setNegativeButton("Cancelar", null).setPositiveButton("Excluir") { _, _ -> fixedStops.removeAll { it.id == item.id }; saveData(); render() }.show()
                 }
-            }, "＋ Adicionar") { editFixedStop(null) }
+            }
         }
     }
 
