@@ -154,8 +154,26 @@ class MainActivity : Activity() {
     private fun centerMapOnCurrentLocation() {
         val loc = currentDeviceLocation()
         if (loc == null) {
-            Toast.makeText(this, "Ative a localização do aparelho e conceda a permissão ao Rota Fácil.", Toast.LENGTH_LONG).show()
-            requestMapLocationPermission()
+            val fine = android.os.Build.VERSION.SDK_INT < 23 ||
+                checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            val coarse = android.os.Build.VERSION.SDK_INT < 23 ||
+                checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (!fine && !coarse) {
+                requestMapLocationPermission()
+                return
+            }
+            val manager = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
+            val provider = if (manager.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER))
+                android.location.LocationManager.GPS_PROVIDER else android.location.LocationManager.NETWORK_PROVIDER
+            Toast.makeText(this, "Obtendo sua localização…", Toast.LENGTH_LONG).show()
+            runCatching {
+                manager.requestSingleUpdate(provider, { fresh ->
+                    val url = "https://www.google.com/maps/@${fresh.latitude},${fresh.longitude},17z"
+                    mapWebView?.post { mapWebView?.loadUrl(url) }
+                }, mainLooper)
+            }.onFailure {
+                Toast.makeText(this, "Não foi possível obter o GPS. Verifique se a localização está ativada.", Toast.LENGTH_LONG).show()
+            }
             return
         }
         val url = "https://www.google.com/maps/@${loc.latitude},${loc.longitude},17z"
