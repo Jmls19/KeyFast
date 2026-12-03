@@ -550,15 +550,10 @@ class MainActivity : Activity() {
     }
 
     private fun selectedRoutePage(route: RoutePlan) {
-        page = "ROTEIROS"; render(); content.removeAllViews()
-        panel(route.name, "Selecione uma ação para este roteiro.")
-        content.addView(label("REFERÊNCIA INICIAL", 12f, blue, true))
-        content.addView(label(route.startStreet + ", " + route.startNumber + " • CEP " + route.startCep, 14f, ink))
-        content.addView(label("REFERÊNCIA FINAL", 12f, blue, true))
-        content.addView(label(route.endStreet + ", " + route.endNumber + " • CEP " + route.endCep, 14f, ink))
-        content.addView(button("📄  CARREGAR PDF", { choosePdf(route.id) }, true))
-        content.addView(button("▶  INICIAR DISTRIBUIÇÃO", { startDistribution(route) }, true))
-        content.addView(button("VOLTAR AOS ROTEIROS", { render() }))
+        // Selecionar/editar uma rota nunca troca a página: atualiza o painel principal.
+        selectedRouteId = route.id
+        activeRoute = route
+        render()
     }
 
     private fun addRoute(existing: RoutePlan? = null) {
@@ -613,29 +608,12 @@ class MainActivity : Activity() {
     }
 
     private fun showDistribution(route: RoutePlan, loc: android.location.Location) {
-        page = "DISTRIBUICAO"; render(); content.removeAllViews()
-        panel("Distribuição • " + route.name, "Aprendizado GPS ativo enquanto o Rota Fácil estiver aberto. As posições são armazenadas localmente neste aparelho.")
-        content.addView(label("POSIÇÃO ATUAL", 12f, blue, true))
-        content.addView(label(String.format(Locale.US, "%.5f, %.5f", loc.latitude, loc.longitude), 15f, ink, true))
-        content.addView(label("REFERÊNCIA FINAL", 12f, blue, true))
-        content.addView(label(route.endStreet + ", " + route.endNumber + " • CEP " + route.endCep, 14f, ink))
-        val pending = deliveries.filter { !it.completed }
-        content.addView(label(pending.size.toString() + " objetos pendentes • " + pending.map { it.address.lowercase(Locale.ROOT) + "|" + it.number }.distinct().size + " endereços identificados", 13f, muted))
-        content.addView(label("PRÓXIMAS ENTREGAS DA LISTA", 12f, blue, true))
-        pending.forEachIndexed { index, item ->
-            val stop = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(10), dp(8), dp(10), dp(8))
-                setBackgroundColor(Color.WHITE)
-            }
-            stop.addView(label((index + 1).toString() + ". " + item.address.ifBlank { "Endereço não identificado" } + ", " + item.number + " • " + item.code, 13f, ink, true))
-            if (item.cep.isNotBlank()) stop.addView(label("CEP " + item.cep, 11f, muted))
-            stop.addView(button("CONFIRMAR ENTREGA", { confirmDelivery(item, route) }, true))
-            content.addView(stop, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
-        }
-        content.addView(button("ABRIR ROTA NO GOOGLE MAPS", { openGoogleRoute(route, loc) }, true))
-        content.addView(button("ATUALIZAR GPS / RECOMENDAÇÕES", { locateAndOpenMaps(route) }))
-        content.addView(button("ENCERRAR DISTRIBUIÇÃO", { stopGpsLearning(); activeRoute = null; selectedRoutePage(route) }))
+        // A distribuição permanece no dashboard; mapa e paradas são exibidos
+        // na página principal, sem abrir uma tela paralela.
+        activeRoute = route
+        selectedRouteId = route.id
+        saveGpsSample(route.id, loc)
+        render()
     }
 
     private fun confirmDelivery(item: Delivery, route: RoutePlan) {
@@ -788,15 +766,15 @@ class MainActivity : Activity() {
                             .show()
                         return@runOnUiThread
                     }
+                    // A lista carregada fica associada ao distrito escolhido.
+                    // O fluxo retorna ao dashboard sem abrir telas intermediárias.
                     deliveries.clear()
                     deliveries.addAll(found)
                     prefs.edit().putString("loaded_route_id", importRouteId ?: "").apply()
+                    selectedRouteId = importRouteId
                     saveData()
-                    page = "ROTEIROS"
                     render()
                     Toast.makeText(this, found.size.toString() + " objetos reconhecidos; " + extractedCodes.size + " códigos • " + read.source, Toast.LENGTH_LONG).show()
-                    val route = routes.firstOrNull { it.id == importRouteId }
-                    if (route != null) selectedRoutePage(route)
                 }.onFailure {
                     Toast.makeText(this, "Falha ao ler PDF/OCR: " + (it.message ?: "arquivo inválido"), Toast.LENGTH_LONG).show()
                 }
