@@ -446,11 +446,13 @@ Pendentes: $pending")
         val address = EditText(this).apply { hint = "Logradouro"; setText(existing?.address ?: "") }
         val number = EditText(this).apply { hint = "Número"; setText(existing?.number ?: "") }
         val cep = EditText(this).apply { hint = "CEP"; setText(existing?.cep ?: ""); inputType = 2 }
-        val startTime = EditText(this).apply { hint = "Início da janela (HH:MM)"; setText(existing?.startTime ?: "08:00"); inputType = .time }\n        val endTime = EditText(this).apply { hint = "Fim da janela (HH:MM)"; setText(existing?.endTime ?: "09:00"); inputType = android.text.InputType.TYPE_CLASS_DATETIME or android.text.InputType.TYPE_DATETIME_VARIATION_TIME }
+        val startTime = EditText(this).apply { hint = "Início da janela (HH:MM)"; setText(existing?.startTime ?: "08:00"); inputType = android.text.InputType.TYPE_CLASS_DATETIME or android.text.InputType.TYPE_DATETIME_VARIATION_TIME }
+        val endTime = EditText(this).apply { hint = "Fim da janela (HH:MM)"; setText(existing?.endTime ?: "09:00"); inputType = android.text.InputType.TYPE_CLASS_DATETIME or android.text.InputType.TYPE_DATETIME_VARIATION_TIME }
         val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(6), dp(18), 0); addView(name); addView(address); addView(number); addView(cep); addView(label("JANELA DE ATENDIMENTO", 11f, blue, true)); addView(startTime); addView(endTime) }
         AlertDialog.Builder(this).setTitle(if (existing == null) "Nova parada fixa" else "Editar parada fixa").setView(form)
             .setNegativeButton("Cancelar", null).setPositiveButton("Salvar") { _, _ ->
-                val start = startTime.text.toString().trim()\n                val end = endTime.text.toString().trim()
+                val start = startTime.text.toString().trim()
+                val end = endTime.text.toString().trim()
                 if (selectedRouteId.isNullOrBlank()) { Toast.makeText(this, "Selecione um roteiro antes de cadastrar uma parada fixa.", Toast.LENGTH_LONG).show(); return@setPositiveButton }
                 if (name.text.isBlank() || address.text.isBlank() || number.text.isBlank() || (!Regex("^(?:[01][0-9]|2[0-3]):[0-5][0-9]$").matches(start) || !Regex("^(?:[01][0-9]|2[0-3]):[0-5][0-9]$").matches(end) || start >= end)) {
                     Toast.makeText(this, "Informe nome, endereço, número e uma janela válida (início antes do fim).", Toast.LENGTH_LONG).show(); return@setPositiveButton
@@ -747,7 +749,7 @@ Pendentes: $pending")
         val grouped = pending.groupBy {
             listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|")
         }.values.sortedBy { group -> stopOrder[stopKey(group)] ?: Int.MAX_VALUE }
-        val fixedForRoute = fixedStops.filter { it.routeId == selected?.id }.sortedBy { it.time }
+        val fixedForRoute = fixedStops.filter { it.routeId == selected?.id && !isFixedStopConfirmed(it) }.sortedBy { it.startTime }
         if (pending.isNotEmpty() && stopDistances.isEmpty() && !distanceLookupRunning) {
             content.post { refreshStopDistances() }
         }
@@ -811,9 +813,11 @@ Pendentes: $pending")
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER
                 }
-                actions.addView(modernButton("➤\nNavegar", { navigateToStop(items) }, true),
+                actions.addView(modernButton("➤
+Navegar", { navigateToStop(items) }, true),
                     LinearLayout.LayoutParams(dp(55), dp(48)).apply { rightMargin = dp(3) })
-                val confirm = modernButton("✓\nConfirmar", {
+                val confirm = modernButton("✓
+Confirmar", {
                     val route = selected
                     if (route == null) Toast.makeText(this, "Selecione uma rota.", Toast.LENGTH_SHORT).show()
                     else confirmStop(items, route)
@@ -840,7 +844,16 @@ Pendentes: $pending")
             details.addView(label("${stop.startTime}–${stop.endTime} • ${stop.name}", 10f, navy, true))
             details.addView(label("${stop.address}, ${stop.number} • CEP ${stop.cep}", 9f, ink))
             card.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
-            card.addView(modernButton("➤", { navigateToFixedStop(stop) }, true), LinearLayout.LayoutParams(dp(42), dp(32)))
+            val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+            actions.addView(modernButton("➤", { navigateToFixedStop(stop) }, true), LinearLayout.LayoutParams(dp(38), dp(32)).apply { rightMargin = dp(3) })
+            val confirmFixed = modernButton("✓", {
+                val route = selected
+                if (route == null) Toast.makeText(this, "Selecione um roteiro.", Toast.LENGTH_SHORT).show()
+                else confirmFixedStop(stop, route)
+            }, true)
+            confirmFixed.background = rounded(Color.rgb(16, 164, 55), 12)
+            actions.addView(confirmFixed, LinearLayout.LayoutParams(dp(38), dp(32)))
+            card.addView(actions)
             content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(3) })
         }
 
@@ -929,6 +942,16 @@ Parada", navy) {
                 card.addView(label("${stop.startTime}–${stop.endTime} • ${stop.address}, ${stop.number} • CEP ${stop.cep}", 10f, ink))
                 val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
                 actions.addView(modernButton("➤ Navegar", { navigateToFixedStop(stop) }, true),
+                    LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
+                actions.addView(modernButton("✓ Confirmar", {
+                    val selectedRoute = route
+                    if (selectedRoute == null) Toast.makeText(this, "Selecione um roteiro.", Toast.LENGTH_SHORT).show()
+                    else {
+                        dialog.dismiss()
+                        confirmFixedStop(stop, selectedRoute)
+                        showAllStopsDialog(selectedRoute)
+                    }
+                }, true).apply { background = rounded(Color.rgb(16, 164, 55), 12) },
                     LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
                 actions.addView(modernButton("Editar", { dialog.dismiss(); editFixedStop(stop) }),
                     LinearLayout.LayoutParams(0, -2, 1f))
