@@ -935,6 +935,34 @@ class MainActivity : Activity() {
         val pendingCodes = linkedSetOf<String>()
         val found = linkedMapOf<String, Delivery>()
 
+        // Formato copiado diretamente da tabela do SRO Web:
+        // |Objeto|Ordem|Endereço|CEP|AR|OD|MP|...
+        // Ignora o resumo de distritos/carteiros que aparece antes da tabela.
+        for (line in lines) {
+            if (!line.contains("|")) continue
+            val cells = line.trim().trim('|').split("|").map { it.trim() }
+            val code = cells.getOrNull(0)?.let { codePattern.find(it)?.value }
+                ?.replace(Regex("\\s+"), "")?.uppercase(Locale.ROOT)
+                ?: continue
+            val addressCell = cells.getOrNull(2).orEmpty()
+            if (addressCell.isBlank() || addressCell.equals("Endereço", true)) continue
+            val cep = cells.getOrNull(3)?.let { cepPattern.find(it)?.value }
+                ?.replace(".", "-").orEmpty()
+            val address = addressCell.replace(cepPattern, " ").trim()
+            val numberMatch = Regex(
+                "(?i)(?:[,;]\\s*|\\s+)(\\d{1,5}[A-Z]?|S\\s*/?\\s*N|N\\s*/?\\s*A)\\s*$"
+            ).find(address)
+            val number = numberMatch?.groupValues?.get(1)
+                ?.replace(Regex("\\s+"), "")?.uppercase(Locale.ROOT).orEmpty()
+            val street = if (numberMatch != null) {
+                address.substring(0, numberMatch.range.first).trim().trim(',', ';', '-', ' ')
+            } else address.trim()
+            found[code] = Delivery(UUID.randomUUID().toString(), code, street, number, cep)
+        }
+        // Quando há linhas da tabela, elas são a fonte dos objetos. Não tente
+        // interpretar os IDs numéricos do cabeçalho como códigos de entrega.
+        if (found.isNotEmpty()) return found.values.toList()
+
         fun storeAddress(addressParts: List<String>) {
             val addressLine = addressParts.joinToString(" ")
                 .replace(Regex("\\s+"), " ")
