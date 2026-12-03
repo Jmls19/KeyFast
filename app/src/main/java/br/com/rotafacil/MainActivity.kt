@@ -969,7 +969,7 @@ class MainActivity : Activity() {
                 centerMapOnCurrentLocation()
                 refreshStopDistances()
             } else requestMapLocationPermission()
-        }, true), LinearLayout.LayoutParams(dp(96), dp(34)))
+        }, true).apply { setPadding(dp(5), dp(3), dp(5), dp(3)) }, LinearLayout.LayoutParams(dp(96), dp(34)))
         if (hasLocationPermission()) {
             val lastLocation = currentDeviceLocation()
             if (lastLocation != null) {
@@ -1116,7 +1116,7 @@ class MainActivity : Activity() {
                             card.addView(View(this).apply { setBackgroundColor(Color.rgb(220, 228, 240)) },
                                 LinearLayout.LayoutParams(dp(1), dp(42)).apply { rightMargin = dp(3) })
                             card.addView(actions)
-                            content.addView(card, LinearLayout.LayoutParams(-1, dp(76)).apply { bottomMargin = dp(4) })
+                            content.addView(card, LinearLayout.LayoutParams(-1, dp(64)).apply { bottomMargin = dp(3) })
                         }
                     }
                 }
@@ -1125,7 +1125,7 @@ class MainActivity : Activity() {
 
         content.addView(modernButton("☷   Ver Lista Completa (${grouped.size + fixedForRoute.size} paradas)     ›", {
             showAllStopsDialog(selected)
-        }), LinearLayout.LayoutParams(-1, dp(34)).apply { topMargin = dp(1); bottomMargin = dp(4) })
+        }).apply { setPadding(dp(12), dp(5), dp(12), dp(5)) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(1); bottomMargin = dp(4) })
 
         val shortcuts = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1140,10 +1140,10 @@ class MainActivity : Activity() {
                 isClickable = true
                 isFocusable = true
                 setOnClickListener { action() }
-                addView(label(icon, 20f, Color.WHITE, true).apply { gravity = Gravity.CENTER })
-                addView(label(title, 9f, Color.WHITE, true).apply { gravity = Gravity.CENTER })
+                addView(label(icon, 20f, Color.WHITE, true).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, 0) })
+                addView(label(title, 9f, Color.WHITE, true).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, 0) })
             }
-            shortcuts.addView(tile, LinearLayout.LayoutParams(0, dp(56), 1f).apply {
+            shortcuts.addView(tile, LinearLayout.LayoutParams(0, dp(64), 1f).apply {
                 leftMargin = dp(3); rightMargin = dp(3)
             })
         }
