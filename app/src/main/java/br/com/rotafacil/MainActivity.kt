@@ -178,6 +178,25 @@ class MainActivity : Activity() {
         centerMapOnCurrentLocation()
     }
 
+    private fun navigateToStop(items: List<Delivery>) {
+        val first = items.firstOrNull() ?: return
+        if (first.address.isBlank()) {
+            Toast.makeText(this, "Esta parada está sem endereço. Corrija o cadastro antes de navegar.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val destination = listOf(first.address, first.number, first.cep, "Brasil")
+            .filter { it.isNotBlank() }.joinToString(", ")
+        val navigationUri = Uri.parse("google.navigation:q=" + Uri.encode(destination) + "&mode=d")
+        val navigationIntent = Intent(Intent.ACTION_VIEW, navigationUri)
+        if (navigationIntent.resolveActivity(packageManager) != null) {
+            startActivity(navigationIntent)
+        } else {
+            val mapsUrl = Uri.parse("https://www.google.com/maps/dir/?api=1&destination=" +
+                Uri.encode(destination) + "&travelmode=driving")
+            startActivity(Intent(Intent.ACTION_VIEW, mapsUrl))
+        }
+    }
+
     private fun navigateToNextStop() {
         val nextGroup = deliveries.filter { !it.completed }.groupBy {
             listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|")
@@ -767,11 +786,17 @@ class MainActivity : Activity() {
                 val codeLabel = if (items.size == 1) items.first().code else "${items.first().code} – ${items.last().code}"
                 details.addView(label(codeLabel, 9f, muted))
                 card.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
-                card.addView(modernButton("✓ Confirmar", {
+                val actions = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER
+                }
+                actions.addView(modernButton("▶", { navigateToStop(items) }), LinearLayout.LayoutParams(dp(46), dp(46)).apply { rightMargin = dp(5) })
+                actions.addView(modernButton("✓", {
                     val route = selected
                     if (route == null) Toast.makeText(this, "Selecione um distrito.", Toast.LENGTH_SHORT).show()
                     else confirmStop(items, route)
-                }, true))
+                }, true), LinearLayout.LayoutParams(dp(46), dp(46)))
+                card.addView(actions)
                 content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
             }
         }
@@ -807,7 +832,12 @@ class MainActivity : Activity() {
                 card.addView(label("${group.size} objetos  ·  CEP ${first.cep}  ·  $status", 11f, if (completed) Color.rgb(30, 130, 80) else muted, true))
                 card.addView(label(group.joinToString("  ·  ") { it.code }, 10f, muted))
                 if (!completed) {
-                    val action = modernButton("✓ Confirmar esta parada", {
+                    val actions = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER
+                    }
+                    actions.addView(modernButton("▶ Navegar", { navigateToStop(group) }), LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+                    actions.addView(modernButton("✓ Confirmar", {
                         val selectedRoute = route
                         if (selectedRoute == null) {
                             Toast.makeText(this, "Selecione um distrito para registrar a confirmação.", Toast.LENGTH_SHORT).show()
@@ -816,8 +846,8 @@ class MainActivity : Activity() {
                             confirmStop(group, selectedRoute)
                             showAllStopsDialog(selectedRoute)
                         }
-                    }, true)
-                    card.addView(action, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
+                    }, true), LinearLayout.LayoutParams(0, -2, 1f))
+                    card.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
                 }
                 body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
             }
