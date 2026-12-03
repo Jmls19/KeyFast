@@ -916,12 +916,41 @@ class MainActivity : Activity() {
         }
         locationPanel.addView(label("●", 20f, navy, true), LinearLayout.LayoutParams(dp(46), -2))
         val locationText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        locationText.addView(label("Localização", 12f, ink, true))
-        locationText.addView(label(if (hasLocationPermission()) "GPS ativo" else "Ativar GPS", 10f, navy))
+        locationText.addView(label("Minha localização", 12f, ink, true))
+        val currentAddress = label(
+            if (hasLocationPermission()) "Obtendo endereço…" else "Toque em Atualizar para ativar o GPS",
+            10f, navy
+        )
+        locationText.addView(currentAddress)
         locationPanel.addView(locationText, LinearLayout.LayoutParams(0, -2, 1f))
         locationPanel.addView(modernButton("➤  Atualizar", {
-            if (hasLocationPermission()) refreshStopDistances() else requestMapLocationPermission()
+            if (hasLocationPermission()) {
+                centerMapOnCurrentLocation()
+                refreshStopDistances()
+            } else requestMapLocationPermission()
         }, true), LinearLayout.LayoutParams(dp(96), dp(34)))
+        if (hasLocationPermission()) {
+            val lastLocation = currentDeviceLocation()
+            if (lastLocation != null) {
+                Thread {
+                    val address = runCatching {
+                        @Suppress("DEPRECATION")
+                        android.location.Geocoder(this, Locale("pt", "BR"))
+                            .getFromLocation(lastLocation.latitude, lastLocation.longitude, 1)
+                            ?.firstOrNull()?.let { result ->
+                                listOfNotNull(result.thoroughfare, result.subThoroughfare)
+                                    .filter { it.isNotBlank() }.joinToString(", ")
+                                    .ifBlank { result.getAddressLine(0).orEmpty() }
+                            }
+                    }.getOrNull().orEmpty()
+                    runOnUiThread {
+                        currentAddress.text = address.ifBlank { "GPS ativo • endereço indisponível" }
+                    }
+                }.start()
+            } else {
+                currentAddress.text = "GPS ativo • toque em Atualizar"
+            }
+        }
         content.addView(locationPanel, LinearLayout.LayoutParams(-1, dp(46)).apply { bottomMargin = dp(5) })
 
         val pending = deliveries.filter { !it.completed }
