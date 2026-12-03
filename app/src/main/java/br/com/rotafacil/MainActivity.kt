@@ -417,6 +417,33 @@ class MainActivity : Activity() {
                         if (point.has("lat") && point.has("lon")) stopCoordinates[key] = point.optDouble("lat") to point.optDouble("lon")
                     }
                 }
+                // Coordenadas reais de entregas anteriores têm prioridade sobre o geocodificador.
+                // Só usamos amostras com precisão razoável e do roteiro selecionado.
+                val confirmationsForCoordinates = runCatching {
+                    JSONArray(prefs.getString("delivery_confirmations", "[]"))
+                }.getOrDefault(JSONArray())
+                val coordinateSamples = mutableMapOf<String, MutableList<Triple<Double, Double, Double>>>()
+                for (i in 0 until confirmationsForCoordinates.length()) {
+                    val record = confirmationsForCoordinates.optJSONObject(i) ?: continue
+                    if (record.optString("routeId") != selectedRouteId.orEmpty()) continue
+                    val key = record.optString("stopKey")
+                    val lat = record.optDouble("latitude", Double.NaN)
+                    val lon = record.optDouble("longitude", Double.NaN)
+                    val accuracy = record.optDouble("accuracy", Double.POSITIVE_INFINITY)
+                    if (key.isBlank() || !lat.isFinite() || !lon.isFinite() ||
+                        lat !in -90.0..90.0 || lon !in -180.0..180.0 || accuracy > 50.0) continue
+                    coordinateSamples.getOrPut(key) { mutableListOf() }.add(Triple(lat, lon, accuracy))
+                }
+                coordinateSamples.forEach { (key, samples) ->
+                    // Média ponderada: medições mais precisas têm maior influência.
+                    val weights = samples.map { 1.0 / (it.third.coerceAtLeast(5.0) * it.third.coerceAtLeast(5.0)) }
+                    val totalWeight = weights.sum()
+                    if (totalWeight > 0.0) {
+                        val latitude = samples.indices.sumOf { samples[it].first * weights[it] } / totalWeight
+                        val longitude = samples.indices.sumOf { samples[it].second * weights[it] } / totalWeight
+                        stopCoordinates[key] = latitude to longitude
+                    }
+                }
                 pendingGroups.forEach { (key, group) ->
                     if (stopCoordinates[key] == null) {
                         val first = group.first()
