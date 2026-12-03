@@ -918,8 +918,7 @@ class MainActivity : Activity() {
         shortcut("▥", "Estatísticas", navy) {
             showReportsDialog()
         }
-        shortcut("⌖＋", "Adicionar
-Parada", navy) {
+        shortcut("⌖＋", "Adicionar\nParada", navy) {
             val options = arrayOf("Carregar PDF", "Colar lista", "Adicionar distrito / rota", "Gerenciar paradas fixas", "Liberar novo carregamento", "Finalizar rota e apagar lista atual")
             AlertDialog.Builder(this).setTitle("Adicionar parada")
                 .setItems(options) { _, which ->
@@ -1248,9 +1247,7 @@ Parada", navy) {
     private fun pasteDeliveriesDialog() {
         val routeId = selectedRouteId ?: return
         val input = EditText(this).apply {
-            hint = "Cole aqui a lista copiada…
-
-Aceita códigos de rastreio e linhas Endereço: com logradouro, número e CEP."
+            hint = "Cole aqui a lista copiada…\n\nAceita códigos de rastreio e linhas Endereço: com logradouro, número e CEP."
             minLines = 8
             maxLines = 16
             gravity = Gravity.TOP or Gravity.START
@@ -1380,16 +1377,10 @@ Aceita códigos de rastreio e linhas Endereço: com logradouro, número e CEP."
                             .setTitle("Ainda não foi possível reconhecer os objetos")
                             .setMessage(
                                 "Páginas: " + read.pages +
-                                "
-Texto nativo: " + read.nativeText.length + " caracteres / " + nativeCodes + " códigos" +
-                                "
-OCR: " + read.ocrText.length + " caracteres / " + ocrCodes + " códigos" +
-                                (if (read.ocrError.isNotBlank()) "
-Falha no OCR: " + read.ocrError else "") +
-                                "
-
-Amostra da leitura escolhida:
-" + sample
+                                "\nTexto nativo: " + read.nativeText.length + " caracteres / " + nativeCodes + " códigos" +
+                                "\nOCR: " + read.ocrText.length + " caracteres / " + ocrCodes + " códigos" +
+                                (if (read.ocrError.isNotBlank()) "\nFalha no OCR: " + read.ocrError else "") +
+                                "\n\nAmostra da leitura escolhida:\n" + sample
                             )
                             .setPositiveButton("OK", null)
                             .show()
