@@ -13,6 +13,7 @@ import android.view.Gravity
 import android.view.View
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.WebChromeClient
 import android.widget.*
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
@@ -57,6 +58,8 @@ class MainActivity : Activity() {
     private val muted = Color.rgb(104, 119, 135)
     private lateinit var root: LinearLayout
     private lateinit var content: LinearLayout
+    private var mapWebView: WebView? = null
+    private var mapLocationListener: android.location.LocationListener? = null
     private var page = "INÍCIO"
     private val deliveries = mutableListOf<Delivery>()
     private val segments = mutableListOf<RouteSegment>()
@@ -128,6 +131,38 @@ class MainActivity : Activity() {
         homePage()
     }
 
+    private fun currentDeviceLocation(): android.location.Location? {
+        if (android.os.Build.VERSION.SDK_INT >= 23 &&
+            checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED &&
+            checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED) return null
+        val manager = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
+        return runCatching {
+            manager.getProviders(true).mapNotNull { provider ->
+                runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
+            }.maxByOrNull { it.time }
+        }.getOrNull()
+    }
+
+    private fun requestMapLocationPermission() {
+        if (android.os.Build.VERSION.SDK_INT >= 23 &&
+            checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED &&
+            checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION), 732)
+        } else centerMapOnCurrentLocation()
+    }
+
+    private fun centerMapOnCurrentLocation() {
+        val loc = currentDeviceLocation()
+        if (loc == null) {
+            Toast.makeText(this, "Ative a localização do aparelho e conceda a permissão ao Rota Fácil.", Toast.LENGTH_LONG).show()
+            requestMapLocationPermission()
+            return
+        }
+        val url = "https://www.google.com/maps/@${loc.latitude},${loc.longitude},17z"
+        mapWebView?.loadUrl(url)
+        Toast.makeText(this, "Mapa centralizado na sua posição atual.", Toast.LENGTH_SHORT).show()
+    }
+
     private fun bottomNavigation(): LinearLayout {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -135,7 +170,7 @@ class MainActivity : Activity() {
             setBackgroundColor(navy)
             setPadding(dp(5), dp(5), dp(5), dp(4))
         }
-        val items = listOf("⌖" to "Mapa", "⌘" to "Rotas", "▤" to "Histórico", "▥" to "Relatórios", "⚙" to "Configurações")
+        val items = listOf("⊕" to "Mapa", "⌘" to "Rotas", "▤" to "Histórico", "▥" to "Relatórios", "⚙" to "Configurações")
         items.forEachIndexed { index, pair ->
             val active = index == 0
             val cell = LinearLayout(this).apply {
@@ -152,8 +187,8 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            cell.addView(label(pair.first, 24f, if (active) cyan else Color.WHITE, true).apply { gravity = Gravity.CENTER })
-            cell.addView(label(pair.second, 10f, if (active) cyan else Color.WHITE, true).apply { gravity = Gravity.CENTER })
+            cell.addView(label(pair.first, 21f, if (active) cyan else Color.WHITE, true).apply { gravity = Gravity.CENTER })
+            cell.addView(label(pair.second, 9f, if (active) cyan else Color.WHITE, true).apply { gravity = Gravity.CENTER })
             bar.addView(cell, LinearLayout.LayoutParams(0, -1, 1f))
             if (index < items.lastIndex) bar.addView(View(this).apply { setBackgroundColor(Color.rgb(93, 125, 151)) },
                 LinearLayout.LayoutParams(dp(1), dp(42)).apply { gravity = Gravity.CENTER_VERTICAL })
@@ -240,26 +275,27 @@ class MainActivity : Activity() {
         val selected = routes.firstOrNull { it.id == selectedRouteId } ?: routes.firstOrNull()
         if (selectedRouteId == null && selected != null) selectedRouteId = selected.id
 
-        // Cabeçalho azul-marinho, com marca e destaque amarelo
+        // Cabeçalho compacto igual ao esboço aprovado: símbolo, marca e engrenagem.
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(16), dp(4), dp(18))
+            setPadding(dp(10), dp(10), dp(10), dp(10))
             background = rounded(navy, 0)
+            minimumHeight = dp(88)
         }
         val mark = TextView(this).apply {
-            text = "⌖"
-            textSize = 39f
+            text = "⊕"
+            textSize = 42f
             gravity = Gravity.CENTER
             setTextColor(cyan)
         }
-        header.addView(mark, LinearLayout.LayoutParams(dp(58), dp(60)))
-        val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), 0, 0, 0) }
+        header.addView(mark, LinearLayout.LayoutParams(dp(58), dp(62)))
+        val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), 0, 0, 0) }
         val brandLine = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        brandLine.addView(label("Rota ", 29f, Color.WHITE, true))
-        brandLine.addView(label("Fácil", 29f, cyan, true))
+        brandLine.addView(TextView(this).apply { text = "Rota "; textSize = 28f; setTextColor(Color.WHITE); setTypeface(typeface, android.graphics.Typeface.NORMAL) })
+        brandLine.addView(TextView(this).apply { text = "Fácil"; textSize = 28f; setTextColor(cyan); setTypeface(typeface, android.graphics.Typeface.BOLD) })
         brand.addView(brandLine)
-        brand.addView(label("Entregas mais eficientes", 13f, Color.WHITE))
+        brand.addView(TextView(this).apply { text = "Entregas mais eficientes"; textSize = 13f; setTextColor(Color.WHITE) })
         header.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
         header.addView(TextView(this).apply {
             text = "⚙"
@@ -269,7 +305,7 @@ class MainActivity : Activity() {
             setPadding(dp(8), dp(5), dp(8), dp(5))
             setOnClickListener { showSettingsDialog() }
         })
-        content.addView(header, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(13) })
+        content.addView(header, LinearLayout.LayoutParams(-1, dp(94)).apply { bottomMargin = dp(13) })
 
         // Distrito selecionado + adicionar
         val routeRow = LinearLayout(this).apply {
@@ -323,36 +359,37 @@ class MainActivity : Activity() {
         content.addView(import, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
 
         // Mapa incorporado; altura responsiva próxima de metade da área de conteúdo
-        val mapTitle = sectionTitle("Mapa da rota", "GPS")
+        val mapTitle = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(label("Mapa da rota", 18f, navy, true), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(modernButton("◎ Minha localização", { centerMapOnCurrentLocation() }))
+        }
         content.addView(mapTitle)
         val map = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.loadsImagesAutomatically = true
+            settings.setGeolocationEnabled(true)
             webViewClient = WebViewClient()
+            webChromeClient = object : WebChromeClient() {
+                override fun onGeolocationPermissionsShowPrompt(origin: String?, callback: android.webkit.GeolocationPermissions.Callback?) {
+                    callback?.invoke(origin, true, false)
+                }
+            }
             setBackgroundColor(Color.rgb(226, 234, 242))
         }
-        val mapQuery = selected?.let { "${it.startStreet}, ${it.startNumber}, ${it.startCep}, Nova Friburgo, RJ, Brasil" }
-            ?: "Nova Friburgo, RJ, Brasil"
-        // O endpoint output=embed precisa ser carregado dentro de um iframe.
-        // Carregá-lo diretamente no WebView provoca a mensagem de erro do Google Maps.
-        val mapUrl = "https://www.google.com/maps?q=" + Uri.encode(mapQuery) + "&output=embed"
-        val mapHtml = """
-            <!DOCTYPE html>
-            <html>
-              <head>
-                <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
-                <style>
-                  html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; background:#e2eaf2; }
-                  iframe { border:0; width:100%; height:100%; display:block; }
-                </style>
-              </head>
-              <body>
-                <iframe src="$mapUrl" allowfullscreen loading="eager" referrerpolicy="no-referrer-when-downgrade"></iframe>
-              </body>
-            </html>
-        """.trimIndent()
-        map.loadDataWithBaseURL("https://www.google.com/", mapHtml, "text/html", "UTF-8", null)
+        mapWebView = map
+        // O Maps é aberto como site completo no WebView para habilitar o ponto azul
+        // de localização do próprio Google Maps, não apenas um pin de endereço.
+        val mapLocation = currentDeviceLocation()
+        val mapUrl = if (mapLocation != null) {
+            "https://www.google.com/maps/@${mapLocation.latitude},${mapLocation.longitude},16z"
+        } else {
+            "https://www.google.com/maps/@-22.2816,-42.5311,14z"
+        }
+        map.loadUrl(mapUrl)
+        if (mapLocation == null) requestMapLocationPermission()
         val mapHeight = (resources.displayMetrics.heightPixels * 0.34f).toInt().coerceIn(dp(220), dp(340))
         val mapFrame = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -635,6 +672,9 @@ class MainActivity : Activity() {
             val ok = grantResults.any { it == android.content.pm.PackageManager.PERMISSION_GRANTED }
             val route = routes.firstOrNull { it.id == startRouteId }
             if (ok && route != null) locateAndOpenMaps(route) else Toast.makeText(this, "Permissão de localização necessária.", Toast.LENGTH_LONG).show()
+        } else if (requestCode == 732) {
+            if (grantResults.any { it == android.content.pm.PackageManager.PERMISSION_GRANTED }) centerMapOnCurrentLocation()
+            else Toast.makeText(this, "Permita o acesso à localização para mostrar onde você está no mapa.", Toast.LENGTH_LONG).show()
         }
     }
     private fun deliveryRow(item: Delivery) {
