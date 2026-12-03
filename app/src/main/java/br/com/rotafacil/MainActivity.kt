@@ -951,88 +951,107 @@ class MainActivity : Activity() {
         })
         content.addView(stopHeader, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
 
-        val deliveryDisplayLimit = (6 - fixedForRoute.size.coerceAtMost(6)).coerceAtLeast(0)
-        if (grouped.isEmpty() && fixedForRoute.isEmpty()) {
+        val routeEntries = mutableListOf<Pair<Int, Any>>()
+        grouped.forEach { group -> routeEntries.add((stopOrder[stopKey(group)] ?: Int.MAX_VALUE) to group) }
+        fixedForRoute.forEach { stop -> routeEntries.add((stopOrder["fixed:" + stop.id] ?: Int.MAX_VALUE) to stop) }
+        val visibleRouteEntries = routeEntries.sortedBy { it.first }.take(6)
+        if (visibleRouteEntries.isEmpty()) {
             val empty = surface()
             empty.gravity = Gravity.CENTER
             empty.addView(label(if (deliveries.isEmpty()) "Sua rota começa aqui" else "Tudo entregue por hoje!", 16f, navy, true))
-            empty.addView(label(if (deliveries.isEmpty()) "Adicione uma rota e carregue sua lista de entregas." else "Nenhuma entrega pendente.", 12f, muted))
+            empty.addView(label(if (deliveries.isEmpty()) "Adicione uma rota e carregue sua lista de entregas." else "Nenhuma entrega ou ponto fixo pendente.", 12f, muted))
             content.addView(empty, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         } else {
-            grouped.take(deliveryDisplayLimit).forEachIndexed { index, group ->
-                val items = group.toList()
-                val first = items.first()
-                val card = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(6), dp(4), dp(5), dp(4))
-                    background = rounded(Color.WHITE, 17)
-                    elevation = dp(1).toFloat()
+            visibleRouteEntries.forEachIndexed { index, entry ->
+                when (val item = entry.second) {
+                    is FixedStop -> {
+                        val stop = item
+                        val card = LinearLayout(this).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                            setPadding(dp(6), dp(4), dp(5), dp(4))
+                            background = rounded(Color.rgb(255, 249, 232), 12)
+                        }
+                        card.addView(TextView(this).apply {
+                            text = (index + 1).toString()
+                            textSize = 12f
+                            gravity = Gravity.CENTER
+                            setTypeface(typeface, android.graphics.Typeface.BOLD)
+                            setTextColor(Color.WHITE)
+                            background = rounded(Color.rgb(176, 117, 24), 40)
+                        }, LinearLayout.LayoutParams(dp(27), dp(27)))
+                        val details = LinearLayout(this).apply {
+                            orientation = LinearLayout.VERTICAL
+                            setPadding(dp(8), 0, dp(4), 0)
+                        }
+                        details.addView(label(stop.startTime + "–" + stop.endTime + " • " + stop.address + ", " + stop.number, 10f, navy, true))
+                        details.addView(label("Ponto fixo: " + stop.name, 9f, ink))
+                        details.addView(label(distanceLabel(stopDistances["fixed:" + stop.id]), 9f, blue, true))
+                        if (stop.cep.isNotBlank()) details.addView(label("CEP " + stop.cep, 8f, muted))
+                        card.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
+                        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+                        actions.addView(modernButton("➤", { navigateToFixedStop(stop) }, true), LinearLayout.LayoutParams(dp(38), dp(32)).apply { rightMargin = dp(3) })
+                        val confirmFixed = modernButton("✓", {
+                            val route = selected
+                            if (route == null) Toast.makeText(this, "Selecione um roteiro.", Toast.LENGTH_SHORT).show()
+                            else confirmFixedStop(stop, route)
+                        }, true)
+                        confirmFixed.background = rounded(Color.rgb(16, 164, 55), 12)
+                        actions.addView(confirmFixed, LinearLayout.LayoutParams(dp(38), dp(32)))
+                        card.addView(actions)
+                        content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+                    }
+                    is List<*> -> {
+                        val items = item.filterIsInstance<Delivery>()
+                        if (items.isNotEmpty()) {
+                            val first = items.first()
+                            val card = LinearLayout(this).apply {
+                                orientation = LinearLayout.HORIZONTAL
+                                gravity = Gravity.CENTER_VERTICAL
+                                setPadding(dp(6), dp(4), dp(5), dp(4))
+                                background = rounded(Color.WHITE, 17)
+                                elevation = dp(1).toFloat()
+                            }
+                            card.addView(TextView(this).apply {
+                                text = (index + 1).toString()
+                                textSize = 13f
+                                gravity = Gravity.CENTER
+                                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                                setTextColor(Color.WHITE)
+                                background = rounded(navy, 50)
+                            }, LinearLayout.LayoutParams(dp(27), dp(27)))
+                            val details = LinearLayout(this).apply {
+                                orientation = LinearLayout.VERTICAL
+                                setPadding(dp(9), 0, dp(5), 0)
+                            }
+                            val address = listOf(first.address.ifBlank { "Endereço para revisar" }, first.number)
+                                .filter { it.isNotBlank() }.joinToString(", ")
+                            details.addView(label(address, 11f, Color.BLACK, true))
+                            details.addView(label(distanceLabel(stopDistances[stopKey(items)]), 10f, blue, true))
+                            details.addView(label(first.cep + " • " + items.size + " " + if (items.size == 1) "objeto" else "objetos", 9f, ink))
+                            details.addView(label(items.joinToString(" · ") { it.code }, 8f, muted))
+                            card.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
+                            val actions = LinearLayout(this).apply {
+                                orientation = LinearLayout.HORIZONTAL
+                                gravity = Gravity.CENTER
+                            }
+                            actions.addView(modernButton("➤\nNavegar", { navigateToStop(items) }, true),
+                                LinearLayout.LayoutParams(dp(55), dp(48)).apply { rightMargin = dp(3) })
+                            val confirm = modernButton("✓\nConfirmar", {
+                                val route = selected
+                                if (route == null) Toast.makeText(this, "Selecione uma rota.", Toast.LENGTH_SHORT).show()
+                                else confirmStop(items, route)
+                            }, true)
+                            confirm.background = rounded(Color.rgb(16, 164, 55), 14)
+                            actions.addView(confirm, LinearLayout.LayoutParams(dp(58), dp(48)))
+                            card.addView(View(this).apply { setBackgroundColor(Color.rgb(220, 228, 240)) },
+                                LinearLayout.LayoutParams(dp(1), dp(46)).apply { rightMargin = dp(4) })
+                            card.addView(actions)
+                            content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+                        }
+                    }
                 }
-                card.addView(TextView(this).apply {
-                    text = (index + 1).toString()
-                    textSize = 13f
-                    gravity = Gravity.CENTER
-                    setTypeface(typeface, android.graphics.Typeface.BOLD)
-                    setTextColor(Color.WHITE)
-                    background = rounded(navy, 50)
-                }, LinearLayout.LayoutParams(dp(27), dp(27)))
-                val details = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dp(9), 0, dp(5), 0)
-                }
-                val address = listOf(first.address.ifBlank { "Endereço para revisar" }, first.number)
-                    .filter { it.isNotBlank() }.joinToString(", ")
-                details.addView(label(address, 11f, Color.BLACK, true))
-                details.addView(label(distanceLabel(stopDistances[stopKey(items)]), 10f, blue, true))
-                details.addView(label("${first.cep} • ${items.size} ${if (items.size == 1) "objeto" else "objetos"}", 9f, ink))
-                details.addView(label(items.joinToString(" · ") { it.code }, 8f, muted))
-                card.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
-                val actions = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER
-                }
-                actions.addView(modernButton("➤\nNavegar", { navigateToStop(items) }, true),
-                    LinearLayout.LayoutParams(dp(55), dp(48)).apply { rightMargin = dp(3) })
-                val confirm = modernButton("✓\nConfirmar", {
-                    val route = selected
-                    if (route == null) Toast.makeText(this, "Selecione uma rota.", Toast.LENGTH_SHORT).show()
-                    else confirmStop(items, route)
-                }, true)
-                confirm.background = rounded(Color.rgb(16, 164, 55), 14)
-                actions.addView(confirm, LinearLayout.LayoutParams(dp(58), dp(48)))
-                card.addView(View(this).apply { setBackgroundColor(Color.rgb(220, 228, 240)) },
-                    LinearLayout.LayoutParams(dp(1), dp(46)).apply { rightMargin = dp(4) })
-                card.addView(actions)
-                content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
             }
-        }
-
-        fixedForRoute.take(6 - deliveryDisplayLimit).forEach { stop ->
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(6), dp(4), dp(5), dp(4)); background = rounded(Color.rgb(255, 249, 232), 12)
-            }
-            card.addView(label("F", 11f, Color.WHITE, true).apply {
-                gravity = Gravity.CENTER; background = rounded(Color.rgb(176, 117, 24), 40)
-                setPadding(dp(7), dp(3), dp(7), dp(3))
-            })
-            val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), 0, dp(4), 0) }
-            details.addView(label("${stop.startTime}–${stop.endTime} • ${stop.address}, ${stop.number}", 10f, navy, true))
-            details.addView(label("Ponto fixo: ${stop.name}", 9f, ink))
-            if (stop.cep.isNotBlank()) details.addView(label("CEP ${stop.cep}", 8f, muted))
-            card.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
-            val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-            actions.addView(modernButton("➤", { navigateToFixedStop(stop) }, true), LinearLayout.LayoutParams(dp(38), dp(32)).apply { rightMargin = dp(3) })
-            val confirmFixed = modernButton("✓", {
-                val route = selected
-                if (route == null) Toast.makeText(this, "Selecione um roteiro.", Toast.LENGTH_SHORT).show()
-                else confirmFixedStop(stop, route)
-            }, true)
-            confirmFixed.background = rounded(Color.rgb(16, 164, 55), 12)
-            actions.addView(confirmFixed, LinearLayout.LayoutParams(dp(38), dp(32)))
-            card.addView(actions)
-            content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(3) })
         }
 
         content.addView(modernButton("☷   Ver Lista Completa (${grouped.size + fixedForRoute.size} paradas)     ›", {
