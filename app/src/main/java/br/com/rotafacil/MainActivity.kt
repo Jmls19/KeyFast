@@ -720,7 +720,7 @@ class MainActivity : Activity() {
             empty.addView(label(if (deliveries.isEmpty()) "Adicione uma rota e carregue sua lista de entregas." else "Nenhuma entrega pendente.", 12f, muted))
             content.addView(empty, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         } else {
-            grouped.take((6 - fixedForRoute.size).coerceAtLeast(0)).forEachIndexed { index, group ->
+            val deliveryDisplayLimit = (6 - fixedForRoute.size.coerceAtMost(6)).coerceAtLeast(0)\n        grouped.take(deliveryDisplayLimit).forEachIndexed { index, group ->
                 val items = group.toList()
                 val first = items.first()
                 val card = LinearLayout(this).apply {
@@ -769,7 +769,7 @@ class MainActivity : Activity() {
             }
         }
 
-        fixedForRoute.take((6 - grouped.size.coerceAtMost(6)).coerceAtLeast(0)).forEach { stop ->
+        fixedForRoute.take(6 - deliveryDisplayLimit).forEach { stop ->
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(6), dp(4), dp(5), dp(4)); background = rounded(Color.rgb(255, 249, 232), 12)
@@ -786,7 +786,7 @@ class MainActivity : Activity() {
             content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(3) })
         }
 
-        content.addView(modernButton("☷   Ver Lista Completa (${grouped.size} paradas)     ›", {
+        content.addView(modernButton("☷   Ver Lista Completa (${grouped.size + fixedForRoute.size} paradas)     ›", {
             showAllStopsDialog(selected)
         }), LinearLayout.LayoutParams(-1, dp(34)).apply { topMargin = dp(3); bottomMargin = dp(4) })
 
@@ -839,7 +839,7 @@ class MainActivity : Activity() {
             setPadding(dp(7), dp(4), dp(7), dp(4))
             background = rounded(Color.rgb(231, 238, 255), 16)
             addView(label("✓", 22f, navy, true))
-            addView(label("  Rota: ${grouped.size} paradas", 10f, ink, true))
+            addView(label("  Rota: ${grouped.size + fixedForRoute.size} paradas", 10f, ink, true))
         }
         content.addView(summary, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
     }
