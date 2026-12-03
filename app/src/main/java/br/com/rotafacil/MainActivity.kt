@@ -342,7 +342,9 @@ class MainActivity : Activity() {
         val done = deliveries.count { it.completed }
         val pending = deliveries.size - done
         AlertDialog.Builder(this).setTitle("Relatório do dia")
-            .setMessage("Objetos importados: ${deliveries.size}\\nEntregues: $done\\nPendentes: $pending")
+            .setMessage("Objetos importados: ${deliveries.size}\
+Entregues: $done\
+Pendentes: $pending")
             .setPositiveButton("Fechar", null).show()
     }
 
@@ -395,7 +397,8 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle(if (existing == null) "Nova parada fixa" else "Editar parada fixa").setView(form)
             .setNegativeButton("Cancelar", null).setPositiveButton("Salvar") { _, _ ->
                 val t = time.text.toString().trim()
-                if (selectedRouteId.isNullOrBlank()) { Toast.makeText(this, "Selecione um roteiro antes de cadastrar uma parada fixa.", Toast.LENGTH_LONG).show(); return@setPositiveButton }\n                if (name.text.isBlank() || address.text.isBlank() || number.text.isBlank() || !Regex("^(?:[01][0-9]|2[0-3]):[0-5][0-9]$").matches(t)) {
+                if (selectedRouteId.isNullOrBlank()) { Toast.makeText(this, "Selecione um roteiro antes de cadastrar uma parada fixa.", Toast.LENGTH_LONG).show(); return@setPositiveButton }
+                if (name.text.isBlank() || address.text.isBlank() || number.text.isBlank() || !Regex("^(?:[01][0-9]|2[0-3]):[0-5][0-9]$").matches(t)) {
                     Toast.makeText(this, "Informe nome, endereço, número e horário válido (HH:MM).", Toast.LENGTH_LONG).show(); return@setPositiveButton
                 }
                 val item = FixedStop(existing?.id ?: UUID.randomUUID().toString(), selectedRouteId.orEmpty(), name.text.toString().trim(), address.text.toString().trim(), number.text.toString().trim(), cep.text.toString().trim(), t)
@@ -720,7 +723,8 @@ class MainActivity : Activity() {
             empty.addView(label(if (deliveries.isEmpty()) "Adicione uma rota e carregue sua lista de entregas." else "Nenhuma entrega pendente.", 12f, muted))
             content.addView(empty, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         } else {
-            val deliveryDisplayLimit = (6 - fixedForRoute.size.coerceAtMost(6)).coerceAtLeast(0)\n        grouped.take(deliveryDisplayLimit).forEachIndexed { index, group ->
+            val deliveryDisplayLimit = (6 - fixedForRoute.size.coerceAtMost(6)).coerceAtLeast(0)
+        grouped.take(deliveryDisplayLimit).forEachIndexed { index, group ->
                 val items = group.toList()
                 val first = items.first()
                 val card = LinearLayout(this).apply {
@@ -753,9 +757,11 @@ class MainActivity : Activity() {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER
                 }
-                actions.addView(modernButton("➤\nNavegar", { navigateToStop(items) }, true),
+                actions.addView(modernButton("➤
+Navegar", { navigateToStop(items) }, true),
                     LinearLayout.LayoutParams(dp(55), dp(48)).apply { rightMargin = dp(3) })
-                val confirm = modernButton("✓\nConfirmar", {
+                val confirm = modernButton("✓
+Confirmar", {
                     val route = selected
                     if (route == null) Toast.makeText(this, "Selecione uma rota.", Toast.LENGTH_SHORT).show()
                     else confirmStop(items, route)
@@ -816,7 +822,8 @@ class MainActivity : Activity() {
         shortcut("▥", "Estatísticas", navy) {
             showReportsDialog()
         }
-        shortcut("⌖＋", "Adicionar\nParada", navy) {
+        shortcut("⌖＋", "Adicionar
+Parada", navy) {
             val options = arrayOf("Carregar PDF", "Colar lista", "Adicionar distrito / rota", "Gerenciar paradas fixas", "Liberar novo carregamento", "Finalizar rota e apagar lista atual")
             AlertDialog.Builder(this).setTitle("Adicionar parada")
                 .setItems(options) { _, which ->
@@ -1133,7 +1140,9 @@ class MainActivity : Activity() {
     private fun pasteDeliveriesDialog() {
         val routeId = selectedRouteId ?: return
         val input = EditText(this).apply {
-            hint = "Cole aqui a lista copiada…\n\nAceita códigos de rastreio e linhas Endereço: com logradouro, número e CEP."
+            hint = "Cole aqui a lista copiada…
+
+Aceita códigos de rastreio e linhas Endereço: com logradouro, número e CEP."
             minLines = 8
             maxLines = 16
             gravity = Gravity.TOP or Gravity.START
@@ -1263,10 +1272,16 @@ class MainActivity : Activity() {
                             .setTitle("Ainda não foi possível reconhecer os objetos")
                             .setMessage(
                                 "Páginas: " + read.pages +
-                                "\nTexto nativo: " + read.nativeText.length + " caracteres / " + nativeCodes + " códigos" +
-                                "\nOCR: " + read.ocrText.length + " caracteres / " + ocrCodes + " códigos" +
-                                (if (read.ocrError.isNotBlank()) "\nFalha no OCR: " + read.ocrError else "") +
-                                "\n\nAmostra da leitura escolhida:\n" + sample
+                                "
+Texto nativo: " + read.nativeText.length + " caracteres / " + nativeCodes + " códigos" +
+                                "
+OCR: " + read.ocrText.length + " caracteres / " + ocrCodes + " códigos" +
+                                (if (read.ocrError.isNotBlank()) "
+Falha no OCR: " + read.ocrError else "") +
+                                "
+
+Amostra da leitura escolhida:
+" + sample
                             )
                             .setPositiveButton("OK", null)
                             .show()
@@ -1317,7 +1332,8 @@ class MainActivity : Activity() {
                                 val visionText = Tasks.await(
                                     recognizer.process(InputImage.fromBitmap(bitmap, 0))
                                 )
-                                output.append(visionText.text).append('\n')
+                                output.append(visionText.text).append('
+')
                             } finally {
                                 bitmap.recycle()
                             }
