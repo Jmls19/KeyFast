@@ -906,7 +906,7 @@ class MainActivity : Activity() {
                 setPadding(dp(8), dp(4), dp(6), dp(4))
                 setOnClickListener { showSettingsDialog() }
             })
-        }, LinearLayout.LayoutParams(-1, dp(52)).apply { bottomMargin = dp(5) })
+        }, LinearLayout.LayoutParams(-1, dp(56)).apply { bottomMargin = dp(5) })
 
         val locationPanel = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -922,7 +922,7 @@ class MainActivity : Activity() {
         locationPanel.addView(modernButton("➤  Atualizar", {
             if (hasLocationPermission()) refreshStopDistances() else requestMapLocationPermission()
         }, true), LinearLayout.LayoutParams(dp(96), dp(34)))
-        content.addView(locationPanel, LinearLayout.LayoutParams(-1, dp(44)).apply { bottomMargin = dp(5) })
+        content.addView(locationPanel, LinearLayout.LayoutParams(-1, dp(46)).apply { bottomMargin = dp(5) })
 
         val pending = deliveries.filter { !it.completed }
         val grouped = pending.groupBy {
@@ -940,7 +940,7 @@ class MainActivity : Activity() {
             background = rounded(navy, 16)
         }
         stopHeader.addView(label("⌖ Próximas paradas", 14f, Color.WHITE, true), LinearLayout.LayoutParams(0, -2, 1f))
-        stopHeader.addView(label("${minOf(6, grouped.size + fixedForRoute.size)} de ${grouped.size + fixedForRoute.size}", 11f, Color.WHITE, true))
+        stopHeader.addView(label("${minOf(5, grouped.size + fixedForRoute.size)} de ${grouped.size + fixedForRoute.size}", 11f, Color.WHITE, true))
         stopHeader.addView(TextView(this).apply {
             text = if (distanceLookupRunning) "…" else "⟳"
             textSize = 20f
@@ -954,7 +954,7 @@ class MainActivity : Activity() {
         val routeEntries = mutableListOf<Pair<Int, Any>>()
         grouped.forEach { group -> routeEntries.add((stopOrder[stopKey(group)] ?: Int.MAX_VALUE) to group) }
         fixedForRoute.forEach { stop -> routeEntries.add((stopOrder["fixed:" + stop.id] ?: Int.MAX_VALUE) to stop) }
-        val visibleRouteEntries = routeEntries.sortedBy { it.first }.take(6)
+        val visibleRouteEntries = routeEntries.sortedBy { it.first }.take(5)
         if (visibleRouteEntries.isEmpty()) {
             val empty = surface()
             empty.gravity = Gravity.CENTER
@@ -1074,7 +1074,7 @@ class MainActivity : Activity() {
                 addView(label(icon, 20f, Color.WHITE, true).apply { gravity = Gravity.CENTER })
                 addView(label(title, 9f, Color.WHITE, true).apply { gravity = Gravity.CENTER })
             }
-            shortcuts.addView(tile, LinearLayout.LayoutParams(0, dp(54), 1f).apply {
+            shortcuts.addView(tile, LinearLayout.LayoutParams(0, dp(60), 1f).apply {
                 leftMargin = dp(3); rightMargin = dp(3)
             })
         }
