@@ -178,6 +178,34 @@ class MainActivity : Activity() {
         centerMapOnCurrentLocation()
     }
 
+    private fun navigateToNextStop() {
+        val nextGroup = deliveries.filter { !it.completed }.groupBy {
+            listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|")
+        }.values.sortedBy { group -> stopOrder[stopKey(group)] ?: Int.MAX_VALUE }.firstOrNull()
+
+        if (nextGroup == null) {
+            Toast.makeText(this, "Não há paradas pendentes para navegar.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val first = nextGroup.first()
+        val destination = listOf(first.address, first.number, first.cep, "Brasil")
+            .filter { it.isNotBlank() }.joinToString(", ")
+        if (first.address.isBlank()) {
+            Toast.makeText(this, "Esta parada está sem endereço. Corrija o cadastro antes de navegar.", Toast.LENGTH_LONG).show()
+            return
+        }
+
+        val navigationUri = Uri.parse("google.navigation:q=" + Uri.encode(destination) + "&mode=d")
+        val navigationIntent = Intent(Intent.ACTION_VIEW, navigationUri)
+        if (navigationIntent.resolveActivity(packageManager) != null) {
+            startActivity(navigationIntent)
+        } else {
+            val mapsUrl = Uri.parse("https://www.google.com/maps/dir/?api=1&destination=" +
+                Uri.encode(destination) + "&travelmode=driving")
+            startActivity(Intent(Intent.ACTION_VIEW, mapsUrl))
+        }
+    }
+
     private fun loadMapEmbed(latitude: Double, longitude: Double, zoom: Int) {
         val mapUrl = "https://www.google.com/maps?q=${latitude},${longitude}&z=${zoom}&output=embed"
         val html = """
@@ -623,6 +651,8 @@ class MainActivity : Activity() {
                 requestMapLocationPermission()
             }), LinearLayout.LayoutParams(-2, -2))
         }
+        mapTitle.addView(modernButton("➤ Navegar", { navigateToNextStop() }, true),
+            LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(6) })
         content.addView(mapTitle)
         val map = WebView(this).apply {
             settings.javaScriptEnabled = true
