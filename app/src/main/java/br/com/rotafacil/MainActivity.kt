@@ -347,11 +347,48 @@ class MainActivity : Activity() {
             .setPositiveButton("Fechar", null).show()
     }
 
+    private fun showStyledMenu(title: String, options: List<String>, onSelect: (Int) -> Unit, footer: String? = null, onFooter: (() -> Unit)? = null) {
+        val dialog = android.app.Dialog(this)
+        val outer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = rounded(Color.rgb(248, 250, 252), 20)
+        }
+        outer.addView(label(title, 19f, Color.WHITE, true).apply {
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = rounded(navy, 14)
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        options.forEachIndexed { index, option ->
+            val item = modernButton(option + "   ›", {
+                dialog.dismiss()
+                onSelect(index)
+            }, false).apply {
+                textSize = 14f
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(16), dp(12), dp(12), dp(12))
+                background = rounded(Color.WHITE, 13)
+                elevation = dp(1).toFloat()
+            }
+            outer.addView(item, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(7) })
+        }
+        if (footer != null && onFooter != null) {
+            outer.addView(modernButton(footer, {
+                dialog.dismiss()
+                onFooter()
+            }, true), LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(4) })
+        }
+        outer.addView(modernButton("Fechar", { dialog.dismiss() }, false), LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(6) })
+        dialog.setContentView(outer)
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dialog.show()
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.90f).toInt(), -2)
+    }
+
     private fun showSettingsDialog() {
-        AlertDialog.Builder(this).setTitle("Configurações")
-            .setItems(arrayOf("Gerenciar rotas", "Paradas fixas diárias", "Liberar novo carregamento", "Finalizar rota e apagar lista atual")) { _, which ->
-                when (which) { 0 -> routesPageDialog(); 1 -> manageFixedStops(); 2 -> chooseNewLoad(); 3 -> finishCurrentRoute() }
-            }.show()
+        showStyledMenu("Configurações", listOf("Gerenciar rotas", "Paradas fixas diárias", "Liberar novo carregamento", "Finalizar rota e apagar lista atual")) { which ->
+            when (which) { 0 -> routesPageDialog(); 1 -> manageFixedStops(); 2 -> chooseNewLoad(); 3 -> finishCurrentRoute() }
+        }
     }
 
 
@@ -359,8 +396,10 @@ class MainActivity : Activity() {
         val routeId = selectedRouteId ?: run { Toast.makeText(this, "Selecione um roteiro primeiro.", Toast.LENGTH_LONG).show(); return }
         AlertDialog.Builder(this).setTitle("Liberar novo carregamento")
             .setMessage("A nova importação substituirá a lista atual. O histórico e as coordenadas GPS serão preservados.")
-            .setItems(arrayOf("Carregar PDF", "Colar lista")) { _, which -> if (which == 0) choosePdf(routeId) else pasteDeliveriesDialog() }
             .setNegativeButton("Cancelar", null).show()
+        showStyledMenu("Novo carregamento", listOf("Carregar PDF", "Colar lista")) { which ->
+            if (which == 0) choosePdf(routeId) else pasteDeliveriesDialog()
+        }
     }
 
     private fun finishCurrentRoute() {
@@ -377,13 +416,18 @@ class MainActivity : Activity() {
     private fun manageFixedStops() {
         val current = fixedStops.filter { it.routeId == selectedRouteId }.sortedBy { it.startTime }
         val entries = current.map { "${it.startTime}–${it.endTime} • ${it.name}" }.toTypedArray()
-        AlertDialog.Builder(this).setTitle("Paradas fixas diárias").setItems(entries) { _, which ->
-            val item = current[which]
-            AlertDialog.Builder(this).setTitle(item.name).setItems(arrayOf("Editar", "Excluir")) { _, action ->
-                if (action == 0) editFixedStop(item) else AlertDialog.Builder(this).setMessage("Excluir esta parada recorrente?")
-                    .setNegativeButton("Cancelar", null).setPositiveButton("Excluir") { _, _ -> fixedStops.removeAll { it.id == item.id }; saveData(); render() }.show()
-            }.show()
-        }.setPositiveButton("＋ Adicionar") { _, _ -> editFixedStop(null) }.setNegativeButton("Fechar", null).show()
+        if (current.isEmpty()) {
+            showStyledMenu("Paradas fixas diárias", emptyList(), {}, "＋ Adicionar") { editFixedStop(null) }
+        } else {
+            showStyledMenu("Paradas fixas diárias", entries.toList(), { which ->
+                val item = current[which]
+                showStyledMenu(item.name, listOf("Editar", "Excluir")) { action ->
+                    if (action == 0) editFixedStop(item)
+                    else AlertDialog.Builder(this).setMessage("Excluir esta parada recorrente?")
+                        .setNegativeButton("Cancelar", null).setPositiveButton("Excluir") { _, _ -> fixedStops.removeAll { it.id == item.id }; saveData(); render() }.show()
+                }
+            }, "＋ Adicionar") { editFixedStop(null) }
+        }
     }
 
     private fun fixedStopDayKey(): String = java.text.SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(java.util.Date())
@@ -1114,17 +1158,16 @@ class MainActivity : Activity() {
         }
         shortcut("⌖＋", "Adicionar\nParada", navy) {
             val options = arrayOf("Carregar PDF", "Colar lista", "Adicionar distrito / rota", "Gerenciar paradas fixas", "Liberar novo carregamento", "Finalizar rota e apagar lista atual")
-            AlertDialog.Builder(this).setTitle("Adicionar parada")
-                .setItems(options) { _, which ->
-                    when (which) {
-                        0 -> if (selectedRouteId == null) addRoute() else choosePdf(selectedRouteId)
-                        1 -> if (selectedRouteId == null) addRoute() else pasteDeliveriesDialog()
-                        2 -> addRoute()
-                        3 -> manageFixedStops()
-                        4 -> chooseNewLoad()
-                        5 -> finishCurrentRoute()
-                    }
-                }.show()
+            showStyledMenu("Adicionar parada", options.toList()) { which ->
+                when (which) {
+                    0 -> if (selectedRouteId == null) addRoute() else choosePdf(selectedRouteId)
+                    1 -> if (selectedRouteId == null) addRoute() else pasteDeliveriesDialog()
+                    2 -> addRoute()
+                    3 -> manageFixedStops()
+                    4 -> chooseNewLoad()
+                    5 -> finishCurrentRoute()
+                }
+            }
         }
         shortcut("⇥", "Sair", Color.rgb(218, 34, 34)) { finish() }
         content.addView(shortcuts, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(3) })
