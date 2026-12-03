@@ -359,12 +359,16 @@ class MainActivity : Activity() {
         routeRow.addView(modernButton("＋ Adicionar", { addRoute() }, false))
         content.addView(routeRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
 
-        // Importação em destaque
+        // Duas entradas para a mesma lista: PDF ou texto copiado/colado.
+        val importRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         val import = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             background = rounded(blue, 18)
-            setPadding(dp(12), dp(11), dp(12), dp(11))
+            setPadding(dp(10), dp(12), dp(8), dp(12))
             isClickable = true
             setOnClickListener {
                 val id = selectedRouteId
@@ -372,12 +376,31 @@ class MainActivity : Activity() {
                 else choosePdf(id)
             }
         }
-        import.addView(label("▣", 34f, Color.WHITE, true))
-        val importText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0) }
-        importText.addView(label("Carregar Lista de Entregas", 17f, Color.WHITE, true))
-        importText.addView(label("Importe o relatório do seu distrito", 12f, Color.WHITE))
+        import.addView(label("▣", 28f, Color.WHITE, true))
+        val importText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), 0, 0, 0) }
+        importText.addView(label("Carregar PDF", 15f, Color.WHITE, true))
+        importText.addView(label("Ler arquivo", 11f, Color.WHITE))
         import.addView(importText)
-        content.addView(import, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
+        importRow.addView(import, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+
+        val paste = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            background = rounded(navy, 18)
+            setPadding(dp(10), dp(12), dp(8), dp(12))
+            isClickable = true
+            setOnClickListener {
+                if (selectedRouteId == null) Toast.makeText(this@MainActivity, "Adicione um distrito primeiro.", Toast.LENGTH_LONG).show()
+                else pasteDeliveriesDialog()
+            }
+        }
+        paste.addView(label("▤", 28f, cyan, true))
+        val pasteText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), 0, 0, 0) }
+        pasteText.addView(label("Colar lista", 15f, Color.WHITE, true))
+        pasteText.addView(label("Texto copiado", 11f, Color.WHITE))
+        paste.addView(pasteText)
+        importRow.addView(paste, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(6) })
+        content.addView(importRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
 
         // Mapa incorporado; altura responsiva próxima de metade da área de conteúdo
         val mapTitle = LinearLayout(this).apply {
@@ -695,6 +718,68 @@ class MainActivity : Activity() {
         val detail = listOf(item.number.takeIf { it.isNotBlank() }, item.cep.takeIf { it.isNotBlank() }).filterNotNull().joinToString(" • ")
         if (detail.isNotBlank()) row.addView(label(detail, 11f, muted))
         content.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
+    }
+
+    private fun pasteDeliveriesDialog() {
+        val routeId = selectedRouteId ?: return
+        val input = EditText(this).apply {
+            hint = "Cole aqui a lista copiada…\n\nAceita códigos de rastreio e linhas Endereço: com logradouro, número e CEP."
+            minLines = 8
+            maxLines = 16
+            gravity = Gravity.TOP or Gravity.START
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setTextIsSelectable(true)
+        }
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(4), dp(16), 0)
+            addView(label("Cole o conteúdo da lista. O texto será processado no distrito selecionado.", 13f, muted))
+            addView(ScrollView(this@MainActivity).apply { addView(input) },
+                LinearLayout.LayoutParams(-1, dp(230)))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Colar lista de entregas")
+            .setView(wrap)
+            .setNegativeButton("Cancelar", null)
+            .setNeutralButton("Limpar", null)
+            .setPositiveButton("Processar lista", null)
+            .create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val raw = input.text.toString().trim()
+                        if (raw.isBlank()) {
+                            input.error = "Cole o conteúdo da lista."
+                            return@setOnClickListener
+                        }
+                        val found = parseDeliveries(raw)
+                        if (found.isEmpty()) {
+                            AlertDialog.Builder(this)
+                                .setTitle("Não encontrei códigos de rastreio")
+                                .setMessage("Confira se o texto copiado contém códigos no formato AA123456789BR. Você pode copiar diretamente do relatório e tentar novamente.")
+                                .setPositiveButton("Voltar", null)
+                                .show()
+                            return@setOnClickListener
+                        }
+                        if (selectedRouteId != routeId) {
+                            Toast.makeText(this, "O distrito selecionado mudou. Selecione novamente e cole a lista.", Toast.LENGTH_LONG).show()
+                            dialog.dismiss()
+                            return@setOnClickListener
+                        }
+                        deliveries.clear()
+                        deliveries.addAll(found)
+                        selectedRouteId = routeId
+                        prefs.edit().putString("loaded_route_id", routeId).putString("selected_route_id", routeId).apply()
+                        saveData()
+                        dialog.dismiss()
+                        render()
+                        val addressed = found.count { it.address.isNotBlank() }
+                        Toast.makeText(this, "${found.size} objetos identificados • ${addressed} com endereço. Revise os que ficaram sem endereço.", Toast.LENGTH_LONG).show()
+                    }
+                    dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { input.text?.clear() }
+                }
+                dialog.show()
+            }
     }
 
     private fun choosePdf(routeId: String? = selectedRouteId) {
