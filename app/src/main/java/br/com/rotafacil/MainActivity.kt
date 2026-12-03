@@ -881,7 +881,7 @@ class MainActivity : Activity() {
         val selected = routes.firstOrNull { it.id == selectedRouteId } ?: routes.firstOrNull()
         if (selectedRouteId == null && selected != null) selectedRouteId = selected.id
 
-        content.setPadding(dp(8), dp(2), dp(8), dp(8))
+        content.setPadding(dp(8), 0, dp(8), dp(4))
         content.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -906,7 +906,7 @@ class MainActivity : Activity() {
                 setPadding(dp(8), dp(4), dp(6), dp(4))
                 setOnClickListener { showSettingsDialog() }
             })
-        }, LinearLayout.LayoutParams(-1, dp(54)).apply { bottomMargin = dp(5) })
+        }, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(3) })
 
         val locationPanel = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -951,7 +951,7 @@ class MainActivity : Activity() {
                 currentAddress.text = "GPS ativo • toque em Atualizar"
             }
         }
-        content.addView(locationPanel, LinearLayout.LayoutParams(-1, dp(50)).apply { bottomMargin = dp(5) })
+        content.addView(locationPanel, LinearLayout.LayoutParams(-1, dp(44)).apply { bottomMargin = dp(3) })
 
         val pending = deliveries.filter { !it.completed }
         val grouped = pending.groupBy {
@@ -978,7 +978,7 @@ class MainActivity : Activity() {
             setPadding(dp(10), 0, 0, 0)
             setOnClickListener { refreshStopDistances() }
         })
-        content.addView(stopHeader, LinearLayout.LayoutParams(-1, dp(40)).apply { bottomMargin = dp(5) })
+        content.addView(stopHeader, LinearLayout.LayoutParams(-1, dp(34)).apply { bottomMargin = dp(3) })
 
         val routeEntries = mutableListOf<Pair<Int, Any>>()
         grouped.forEach { group -> routeEntries.add((stopOrder[stopKey(group)] ?: Int.MAX_VALUE) to group) }
@@ -1018,16 +1018,16 @@ class MainActivity : Activity() {
                         details.addView(label(stop.startTime + "–" + stop.endTime + "  •  " + distanceLabel(stopDistances["fixed:" + stop.id]) + if (stop.cep.isNotBlank()) "  •  CEP " + stop.cep else "", 11f, blue, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
                         card.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
                         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-                        actions.addView(modernButton("➤", { navigateToFixedStop(stop) }, true), LinearLayout.LayoutParams(dp(48), dp(54)).apply { rightMargin = dp(4) })
+                        actions.addView(modernButton("➤", { navigateToFixedStop(stop) }, true), LinearLayout.LayoutParams(dp(58), dp(58)).apply { rightMargin = dp(4) })
                         val confirmFixed = modernButton("✓", {
                             val route = selected
                             if (route == null) Toast.makeText(this, "Selecione um roteiro.", Toast.LENGTH_SHORT).show()
                             else confirmFixedStop(stop, route)
                         }, true)
                         confirmFixed.background = rounded(Color.rgb(16, 164, 55), 12)
-                        actions.addView(confirmFixed, LinearLayout.LayoutParams(dp(48), dp(54)))
+                        actions.addView(confirmFixed, LinearLayout.LayoutParams(dp(58), dp(58)))
                         card.addView(actions)
-                        content.addView(card, LinearLayout.LayoutParams(-1, dp(76)).apply { bottomMargin = dp(4) })
+                        content.addView(card, LinearLayout.LayoutParams(-1, dp(84)).apply { bottomMargin = dp(3) })
                     }
                     is List<*> -> {
                         val items = item.filterIsInstance<Delivery>()
@@ -1064,14 +1064,14 @@ class MainActivity : Activity() {
                                 gravity = Gravity.CENTER
                             }
                             actions.addView(modernButton("➤\nNavegar", { navigateToStop(items) }, true),
-                                LinearLayout.LayoutParams(dp(64), dp(56)).apply { rightMargin = dp(4) })
+                                LinearLayout.LayoutParams(dp(58), dp(58)).apply { rightMargin = dp(3) })
                             val confirm = modernButton("✓\nConfirmar", {
                                 val route = selected
                                 if (route == null) Toast.makeText(this, "Selecione uma rota.", Toast.LENGTH_SHORT).show()
                                 else confirmStop(items, route)
                             }, true)
                             confirm.background = rounded(Color.rgb(16, 164, 55), 14)
-                            actions.addView(confirm, LinearLayout.LayoutParams(dp(64), dp(56)))
+                            actions.addView(confirm, LinearLayout.LayoutParams(dp(58), dp(58)))
                             card.addView(View(this).apply { setBackgroundColor(Color.rgb(220, 228, 240)) },
                                 LinearLayout.LayoutParams(dp(1), dp(42)).apply { rightMargin = dp(3) })
                             card.addView(actions)
@@ -1084,7 +1084,7 @@ class MainActivity : Activity() {
 
         content.addView(modernButton("☷   Ver Lista Completa (${grouped.size + fixedForRoute.size} paradas)     ›", {
             showAllStopsDialog(selected)
-        }), LinearLayout.LayoutParams(-1, dp(34)).apply { topMargin = dp(1); bottomMargin = dp(4) })
+        }), LinearLayout.LayoutParams(-1, dp(30)).apply { topMargin = dp(1); bottomMargin = dp(3) })
 
         val shortcuts = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1102,7 +1102,7 @@ class MainActivity : Activity() {
                 addView(label(icon, 20f, Color.WHITE, true).apply { gravity = Gravity.CENTER })
                 addView(label(title, 9f, Color.WHITE, true).apply { gravity = Gravity.CENTER })
             }
-            shortcuts.addView(tile, LinearLayout.LayoutParams(0, dp(56), 1f).apply {
+            shortcuts.addView(tile, LinearLayout.LayoutParams(0, dp(52), 1f).apply {
                 leftMargin = dp(3); rightMargin = dp(3)
             })
         }
@@ -1129,15 +1129,7 @@ class MainActivity : Activity() {
         shortcut("⇥", "Sair", Color.rgb(218, 34, 34)) { finish() }
         content.addView(shortcuts, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(3) })
 
-        val summary = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(dp(7), dp(4), dp(7), dp(4))
-            background = rounded(Color.rgb(231, 238, 255), 16)
-            addView(label("✓", 22f, navy, true))
-            addView(label("  Rota planejada: ${grouped.size + fixedForRoute.size} paradas", 12f, ink, true))
-        }
-        content.addView(summary, LinearLayout.LayoutParams(-1, dp(30)).apply { bottomMargin = dp(1) })
+
     }
 
     private fun showAllStopsDialog(route: RoutePlan?) {
