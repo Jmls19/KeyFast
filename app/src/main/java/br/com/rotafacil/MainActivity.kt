@@ -172,9 +172,27 @@ class MainActivity : Activity() {
         centerMapOnCurrentLocation()
     }
 
+    private fun loadMapEmbed(latitude: Double, longitude: Double, zoom: Int) {
+        val mapUrl = "https://www.google.com/maps?q=${latitude},${longitude}&z=${zoom}&output=embed"
+        val html = """
+            <!doctype html>
+            <html>
+            <head>
+              <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+              <style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden}iframe{display:block;width:100%;height:100%;border:0}</style>
+            </head>
+            <body>
+              <iframe title="Mapa do Rota Fácil" src="$mapUrl" allowfullscreen loading="lazy"></iframe>
+            </body>
+            </html>
+        """.trimIndent()
+        mapWebView?.post {
+            mapWebView?.loadDataWithBaseURL("https://www.google.com/", html, "text/html", "UTF-8", null)
+        }
+    }
+
     private fun loadMapAt(location: android.location.Location) {
-        val url = "https://maps.google.com/maps?q=${location.latitude},${location.longitude}&z=16&output=embed"
-        mapWebView?.post { mapWebView?.loadUrl(url) }
+        loadMapEmbed(location.latitude, location.longitude, 16)
         Toast.makeText(this, "Mapa centralizado na sua posição.", Toast.LENGTH_SHORT).show()
     }
 
@@ -462,12 +480,11 @@ class MainActivity : Activity() {
         }
         mapWebView = map
         val mapLocation = currentDeviceLocation()
-        val mapUrl = if (mapLocation != null) {
-            "https://maps.google.com/maps?q=${mapLocation.latitude},${mapLocation.longitude}&z=15&output=embed"
+        if (mapLocation != null) {
+            loadMapEmbed(mapLocation.latitude, mapLocation.longitude, 15)
         } else {
-            "https://maps.google.com/maps?q=Nova%20Friburgo%2C%20RJ&z=12&output=embed"
+            loadMapEmbed(-22.2819, -42.5311, 12)
         }
-        map.loadUrl(mapUrl)
         val mapHeight = dp(270).coerceIn(dp(230), dp(310))
         val mapFrame = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
