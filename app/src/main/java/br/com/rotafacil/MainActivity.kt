@@ -716,6 +716,7 @@ Pendentes: $pending")
         })
         content.addView(stopHeader, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
 
+        val deliveryDisplayLimit = (6 - fixedForRoute.size.coerceAtMost(6)).coerceAtLeast(0)
         if (grouped.isEmpty() && fixedForRoute.isEmpty()) {
             val empty = surface()
             empty.gravity = Gravity.CENTER
@@ -723,8 +724,7 @@ Pendentes: $pending")
             empty.addView(label(if (deliveries.isEmpty()) "Adicione uma rota e carregue sua lista de entregas." else "Nenhuma entrega pendente.", 12f, muted))
             content.addView(empty, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         } else {
-            val deliveryDisplayLimit = (6 - fixedForRoute.size.coerceAtMost(6)).coerceAtLeast(0)
-        grouped.take(deliveryDisplayLimit).forEachIndexed { index, group ->
+            grouped.take(deliveryDisplayLimit).forEachIndexed { index, group ->
                 val items = group.toList()
                 val first = items.first()
                 val card = LinearLayout(this).apply {
@@ -757,11 +757,9 @@ Pendentes: $pending")
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER
                 }
-                actions.addView(modernButton("➤
-Navegar", { navigateToStop(items) }, true),
+                actions.addView(modernButton("➤\nNavegar", { navigateToStop(items) }, true),
                     LinearLayout.LayoutParams(dp(55), dp(48)).apply { rightMargin = dp(3) })
-                val confirm = modernButton("✓
-Confirmar", {
+                val confirm = modernButton("✓\nConfirmar", {
                     val route = selected
                     if (route == null) Toast.makeText(this, "Selecione uma rota.", Toast.LENGTH_SHORT).show()
                     else confirmStop(items, route)
