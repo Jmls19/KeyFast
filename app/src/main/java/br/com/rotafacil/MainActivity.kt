@@ -687,57 +687,6 @@ class MainActivity : Activity() {
         importRow.addView(paste, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(6) })
         content.addView(importRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
 
-        // Mapa incorporado em modo de incorporação, evitando abrir a aplicação
-        // web completa do Google Maps dentro do WebView (que causava erro).
-        val mapTitle = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            addView(label("Mapa da rota", 18f, navy, true), LinearLayout.LayoutParams(0, -2, 1f))
-            addView(modernButton(if (hasLocationPermission()) "◎ Minha localização" else "◎ Ativar localização", {
-                requestMapLocationPermission()
-            }), LinearLayout.LayoutParams(-2, -2))
-        }
-        mapTitle.addView(modernButton("➤ Navegar", { navigateToNextStop() }, true),
-            LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(6) })
-        content.addView(mapTitle)
-        val map = WebView(this).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.loadsImagesAutomatically = true
-            settings.setGeolocationEnabled(true)
-            settings.javaScriptCanOpenWindowsAutomatically = false
-            webViewClient = object : WebViewClient() {
-                override fun onReceivedError(view: WebView?, request: android.webkit.WebResourceRequest?, error: android.webkit.WebResourceError?) {
-                    super.onReceivedError(view, request, error)
-                    if (request?.isForMainFrame == true) {
-                        Toast.makeText(this@MainActivity, "Falha ao carregar o mapa. Verifique a conexão com a internet.", Toast.LENGTH_LONG).show()
-                    }
-                }
-            }
-            webChromeClient = object : WebChromeClient() {
-                override fun onGeolocationPermissionsShowPrompt(origin: String?, callback: android.webkit.GeolocationPermissions.Callback?) {
-                    callback?.invoke(origin, hasLocationPermission(), false)
-                }
-            }
-            setBackgroundColor(Color.rgb(232, 239, 246))
-        }
-        mapWebView = map
-        val mapLocation = currentDeviceLocation()
-        if (mapLocation != null) {
-            loadMapEmbed(mapLocation.latitude, mapLocation.longitude, 15)
-        } else {
-            loadMapEmbed(-22.2819, -42.5311, 12)
-        }
-        val mapHeight = dp(270).coerceIn(dp(230), dp(310))
-        val mapFrame = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = rounded(Color.rgb(232, 239, 246), 20)
-            clipToOutline = true
-            elevation = dp(1).toFloat()
-            addView(map, LinearLayout.LayoutParams(-1, mapHeight))
-        }
-        content.addView(mapFrame, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
-
         // Próximas paradas e atualização
         val pending = deliveries.filter { !it.completed }
         val grouped = pending.groupBy {
@@ -748,7 +697,13 @@ class MainActivity : Activity() {
         }
         val stopHeader = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         stopHeader.addView(label("⌖  Próximas Paradas", 19f, navy, true), LinearLayout.LayoutParams(0, -2, 1f))
-        stopHeader.addView(modernButton(if (distanceLookupRunning) "Calculando…" else "↻ Atualizar", { refreshStopDistances() }))
+        stopHeader.addView(modernButton(if (hasLocationPermission()) "◎ GPS" else "◎ Localização", {
+            if (hasLocationPermission()) {
+                refreshStopDistances()
+                Toast.makeText(this, "Localização disponível.", Toast.LENGTH_SHORT).show()
+            } else requestMapLocationPermission()
+        }))
+        stopHeader.addView(modernButton(if (distanceLookupRunning) "…" else "↻", { refreshStopDistances() }))
         content.addView(stopHeader, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(5) })
 
         if (grouped.isEmpty()) {
