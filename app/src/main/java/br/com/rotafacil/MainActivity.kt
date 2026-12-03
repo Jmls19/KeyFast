@@ -99,7 +99,18 @@ class MainActivity : Activity() {
         window.decorView.systemUiVisibility = 0
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(248, 250, 252))
+            // Mantém a área do app entre a barra de status e a navegação do Android.
+            // A cor navy preenche também a área segura superior/inferior.
+            setBackgroundColor(navy)
+            setOnApplyWindowInsetsListener { view, insets ->
+                view.setPadding(
+                    0,
+                    insets.systemWindowInsetTop,
+                    0,
+                    insets.systemWindowInsetBottom
+                )
+                insets
+            }
         }
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -108,6 +119,7 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = false
+            setBackgroundColor(Color.rgb(248, 250, 252))
             addView(content)
         }
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
