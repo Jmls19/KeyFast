@@ -343,9 +343,7 @@ class MainActivity : Activity() {
         val done = deliveries.count { it.completed }
         val pending = deliveries.size - done
         AlertDialog.Builder(this).setTitle("Relatório do dia")
-            .setMessage("Objetos importados: ${deliveries.size}\
-Entregues: $done\
-Pendentes: $pending")
+            .setMessage("Objetos importados: ${deliveries.size}\nEntregues: $done\nPendentes: $pending")
             .setPositiveButton("Fechar", null).show()
     }
 
@@ -813,11 +811,9 @@ Pendentes: $pending")
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER
                 }
-                actions.addView(modernButton("➤
-Navegar", { navigateToStop(items) }, true),
+                actions.addView(modernButton("➤\nNavegar", { navigateToStop(items) }, true),
                     LinearLayout.LayoutParams(dp(55), dp(48)).apply { rightMargin = dp(3) })
-                val confirm = modernButton("✓
-Confirmar", {
+                val confirm = modernButton("✓\nConfirmar", {
                     val route = selected
                     if (route == null) Toast.makeText(this, "Selecione uma rota.", Toast.LENGTH_SHORT).show()
                     else confirmStop(items, route)
