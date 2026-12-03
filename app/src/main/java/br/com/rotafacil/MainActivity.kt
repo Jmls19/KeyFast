@@ -584,9 +584,43 @@ class MainActivity : Activity() {
                         stopCoordinates[key] = latitude to longitude
                     }
                 }
+                fun normalizeAddressPart(value: String): String =
+                    java.text.Normalizer.normalize(value.trim().lowercase(Locale.ROOT), java.text.Normalizer.Form.NFD)
+                        .replace(Regex("\\p{Mn}+"), "")
+                        .replace(Regex("[^a-z0-9]+"), " ")
+                        .trim()
+
+                // Se o geocodificador não reconhecer o endereço atual, reaproveita
+                // coordenadas GPS confirmadas anteriormente para o mesmo logradouro/CEP.
+                // Primeiro tenta o mesmo número; se não houver, usa a referência do logradouro.
                 pendingGroups.forEach { (key, group) ->
                     if (stopCoordinates[key] == null) {
                         val first = group.first()
+                        val street = normalizeAddressPart(first.address)
+                        val number = normalizeAddressPart(first.number)
+                        val cep = normalizeAddressPart(first.cep)
+                        val historical = (0 until confirmationsForCoordinates.length()).mapNotNull { i ->
+                            val record = confirmationsForCoordinates.optJSONObject(i) ?: return@mapNotNull null
+                            if (record.optString("routeId") != selectedRouteId.orEmpty()) return@mapNotNull null
+                            val lat = record.optDouble("latitude", Double.NaN)
+                            val lon = record.optDouble("longitude", Double.NaN)
+                            val accuracy = record.optDouble("accuracy", Double.POSITIVE_INFINITY)
+                            if (!lat.isFinite() || !lon.isFinite() || accuracy > 50.0 ||
+                                lat !in -90.0..90.0 || lon !in -180.0..180.0) return@mapNotNull null
+                            val oldStreet = normalizeAddressPart(record.optString("address"))
+                            val oldCep = normalizeAddressPart(record.optString("cep"))
+                            val oldNumber = normalizeAddressPart(record.optString("number"))
+                            val sameStreet = street.isNotBlank() && oldStreet == street
+                            val sameCep = cep.isBlank() || oldCep.isBlank() || oldCep == cep
+                            if (!sameStreet || !sameCep) return@mapNotNull null
+                            Triple(if (number.isNotBlank() && number == oldNumber) 0 else 1, lat to lon, accuracy)
+                        }.sortedWith(compareBy<Triple<Int, Pair<Double, Double>, Double>> { it.first }.thenBy { it.third })
+                            .firstOrNull()
+                        if (historical != null) {
+                            stopCoordinates[key] = historical.second
+                            return@forEach
+                        }
+
                         if (first.address.isBlank()) return@forEach
                         val query = listOf(first.address, first.number, first.cep, "Brasil").filter { it.isNotBlank() }.joinToString(", ")
                         val result = runCatching {
