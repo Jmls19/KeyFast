@@ -928,7 +928,7 @@ class MainActivity : Activity() {
         val grouped = pending.groupBy {
             listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|")
         }.values.sortedBy { group -> stopOrder[stopKey(group)] ?: Int.MAX_VALUE }
-        val fixedForRoute = fixedStops.filter { it.routeId == selected?.id && !isFixedStopConfirmed(it) }.sortedBy { it.startTime }
+        val fixedForRoute = fixedStops.filter { it.routeId == selected?.id && !isFixedStopConfirmed(it) }.sortedWith(compareBy<FixedStop> { stopOrder["fixed:" + it.id] ?: Int.MAX_VALUE }.thenBy { it.startTime })
         if (pending.isNotEmpty() && stopDistances.isEmpty() && !distanceLookupRunning) {
             content.post { refreshStopDistances() }
         }
