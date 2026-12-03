@@ -91,6 +91,7 @@ class MainActivity : Activity() {
         TextView(this).apply {
             text = value
             textSize = size
+            includeFontPadding = false
             setTextColor(color)
             if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
             setPadding(0, dp(4), 0, dp(4))
@@ -521,10 +522,11 @@ class MainActivity : Activity() {
         TextView(this).apply {
             text = value
             textSize = 13f
+            includeFontPadding = false
             gravity = Gravity.CENTER
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             setTextColor(if (primary) Color.WHITE else navy)
-            setPadding(dp(16), dp(13), dp(16), dp(13))
+            setPadding(dp(12), dp(7), dp(12), dp(7))
             background = rounded(if (primary) blue else Color.rgb(232, 239, 246), 14)
             isClickable = true
             isFocusable = true
@@ -969,7 +971,7 @@ class MainActivity : Activity() {
                 centerMapOnCurrentLocation()
                 refreshStopDistances()
             } else requestMapLocationPermission()
-        }, true).apply { setPadding(dp(5), dp(3), dp(5), dp(3)) }, LinearLayout.LayoutParams(dp(96), dp(34)))
+        }, true).apply { setPadding(dp(5), dp(3), dp(5), dp(3)); isSingleLine = true; minHeight = dp(38) }, LinearLayout.LayoutParams(dp(108), dp(38)))
         if (hasLocationPermission()) {
             val lastLocation = currentDeviceLocation()
             if (lastLocation != null) {
