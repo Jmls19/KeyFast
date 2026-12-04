@@ -183,36 +183,59 @@ class MainActivity : Activity() {
 
     private fun navigateToStop(items: List<Delivery>) {
         val first = items.firstOrNull() ?: return
-        if (first.address.isBlank()) {
-            Toast.makeText(this, "Esta parada está sem endereço. Corrija o cadastro antes de navegar.", Toast.LENGTH_LONG).show()
-            return
-        }
-        val destination = listOf(first.address, first.number, first.cep, "Brasil")
-            .filter { it.isNotBlank() }.joinToString(", ")
-        val navigationUri = Uri.parse("google.navigation:q=" + Uri.encode(destination) + "&mode=d")
-        val navigationIntent = Intent(Intent.ACTION_VIEW, navigationUri)
-        if (navigationIntent.resolveActivity(packageManager) != null) {
-            startActivity(navigationIntent)
-        } else {
-            val mapsUrl = Uri.parse("https://www.google.com/maps/dir/?api=1&destination=" +
-                Uri.encode(destination) + "&travelmode=driving")
-            startActivity(Intent(Intent.ACTION_VIEW, mapsUrl))
-        }
+        navigateToDestination(
+            first.address, first.number, first.cep, stopKey(items),
+            "Esta parada está sem endereço e ainda não possui coordenadas salvas. Corrija o cadastro antes de navegar."
+        )
     }
 
     private fun navigateToFixedStop(stop: FixedStop) {
-        val destination = listOf(stop.address, stop.number, stop.cep, "Brasil")
-            .filter { it.isNotBlank() }.joinToString(", ")
-        if (stop.address.isBlank()) {
-            Toast.makeText(this, "Esta parada fixa está sem endereço.", Toast.LENGTH_LONG).show()
+        navigateToDestination(
+            stop.address, stop.number, stop.cep, "fixed:" + stop.id,
+            "Esta parada fixa está sem endereço e ainda não possui coordenadas salvas."
+        )
+    }
+
+    // As coordenadas aprendidas/confirmadas no banco local sempre prevalecem.
+    // O endereço só é usado quando ainda não existe uma posição conhecida.
+    private fun navigateToDestination(
+        address: String,
+        number: String,
+        cep: String,
+        coordinateKey: String,
+        missingMessage: String
+    ) {
+        val savedPoint = stopCoordinates[coordinateKey]?.takeIf { (lat, lon) ->
+            lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0
+        }
+        if (savedPoint == null && address.isBlank()) {
+            Toast.makeText(this, missingMessage, Toast.LENGTH_LONG).show()
             return
         }
-        val uri = Uri.parse("google.navigation:q=" + Uri.encode(destination) + "&mode=d")
-        val intent = Intent(Intent.ACTION_VIEW, uri)
-        if (intent.resolveActivity(packageManager) != null) startActivity(intent)
-        else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(
-            "https://www.google.com/maps/dir/?api=1&destination=" + Uri.encode(destination) + "&travelmode=driving"
-        )))
+
+        val destination = if (savedPoint != null) {
+            "${savedPoint.first},${savedPoint.second}"
+        } else {
+            listOf(address, number, cep, "Brasil")
+                .filter { it.isNotBlank() }.joinToString(", ")
+        }
+        val navigationUri = Uri.parse("google.navigation:q=" + Uri.encode(destination) + "&mode=d")
+        val navigationIntent = Intent(Intent.ACTION_VIEW, navigationUri).apply {
+            setPackage("com.google.android.apps.maps")
+        }
+        try {
+            if (navigationIntent.resolveActivity(packageManager) != null) {
+                startActivity(navigationIntent)
+            } else {
+                val mapsUrl = Uri.parse(
+                    "https://www.google.com/maps/dir/?api=1&destination=" +
+                        Uri.encode(destination) + "&travelmode=driving"
+                )
+                startActivity(Intent(Intent.ACTION_VIEW, mapsUrl))
+            }
+        } catch (_: Exception) {
+            Toast.makeText(this, "Não foi possível abrir o Google Maps.", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun navigateToNextStop() {
@@ -225,22 +248,10 @@ class MainActivity : Activity() {
             return
         }
         val first = nextGroup.first()
-        val destination = listOf(first.address, first.number, first.cep, "Brasil")
-            .filter { it.isNotBlank() }.joinToString(", ")
-        if (first.address.isBlank()) {
-            Toast.makeText(this, "Esta parada está sem endereço. Corrija o cadastro antes de navegar.", Toast.LENGTH_LONG).show()
-            return
-        }
-
-        val navigationUri = Uri.parse("google.navigation:q=" + Uri.encode(destination) + "&mode=d")
-        val navigationIntent = Intent(Intent.ACTION_VIEW, navigationUri)
-        if (navigationIntent.resolveActivity(packageManager) != null) {
-            startActivity(navigationIntent)
-        } else {
-            val mapsUrl = Uri.parse("https://www.google.com/maps/dir/?api=1&destination=" +
-                Uri.encode(destination) + "&travelmode=driving")
-            startActivity(Intent(Intent.ACTION_VIEW, mapsUrl))
-        }
+        navigateToDestination(
+            first.address, first.number, first.cep, stopKey(nextGroup),
+            "Esta parada está sem endereço e ainda não possui coordenadas salvas. Corrija o cadastro antes de navegar."
+        )
     }
 
     private fun loadMapEmbed(latitude: Double, longitude: Double, zoom: Int) {
