@@ -342,15 +342,29 @@ class MainActivity : Activity() {
     }
 
     private fun routesPageDialog() {
+        if (routes.isEmpty()) {
+            showStyledMenu("Meus roteiros", listOf("＋ Novo roteiro", "⇩ Importar roteiro")) { which ->
+                if (which == 0) addRoute() else importRouteDialog()
+            }
+            return
+        }
         val names = routes.map { it.name }.toTypedArray()
-        if (names.isEmpty()) { addRoute(); return }
-        AlertDialog.Builder(this).setTitle("Rotas cadastradas").setItems(names) { _, which ->
-            selectedRouteId = routes[which].id
-            loadDeliveriesForRoute(selectedRouteId)
-            stopDistances.clear(); stopOrder.clear()
-            activeRoute = routes[which]
-            render()
-        }.setPositiveButton("＋ Adicionar rota") { _, _ -> addRoute() }
+        AlertDialog.Builder(this).setTitle("Gerenciar roteiros").setItems(names) { _, which ->
+            val route = routes.getOrNull(which) ?: return@setItems
+            showStyledMenu(route.name, listOf("Selecionar roteiro", "Compartilhar", "Editar", "Excluir")) { action ->
+                when (action) {
+                    0 -> selectedRoutePage(route)
+                    1 -> shareRoute(route)
+                    2 -> addRoute(route)
+                    3 -> AlertDialog.Builder(this)
+                        .setMessage("Excluir este roteiro e os dados de aprendizado associados a ele? Esta ação não poderá ser desfeita.")
+                        .setNegativeButton("Cancelar", null)
+                        .setPositiveButton("Excluir") { _, _ -> deleteRoute(route) }
+                        .show()
+                }
+            }
+        }.setPositiveButton("＋ Novo roteiro") { _, _ -> addRoute() }
+            .setNeutralButton("⇩ Importar") { _, _ -> importRouteDialog() }
             .setNegativeButton("Fechar", null).show()
     }
 
@@ -1783,7 +1797,7 @@ class MainActivity : Activity() {
                         if (found.isEmpty()) {
                             AlertDialog.Builder(this)
                                 .setTitle("Não encontrei códigos de rastreio")
-                                .setMessage("Confira se o texto copiado contém códigos no formato AA123456789BR. Você pode copiar diretamente do relatório e tentar novamente.")
+                                .setMessage("Confira se o texto copiado contém códigos no padrão de duas letras, nove dígitos e duas letras (ex.: LZ123455789CN ou YD123456789BR).")
                                 .setPositiveButton("Voltar", null)
                                 .show()
                             return@setOnClickListener
@@ -1830,7 +1844,7 @@ class MainActivity : Activity() {
                 val native = readPdfText(uri)
                 val nativeText = native.first
                 val pageCount = native.second
-                val codePattern = Regex("(?i)\\b[A-Z]{2}\\s*\\d{9}\\s*[A-Z]{2}\\b")
+                val codePattern = Regex("(?i)\\b[A-Z]{2}\\d{9}[A-Z]{2}\\b")
                 val nativeCodes = codePattern.findAll(nativeText).map {
                     it.value.replace(Regex("\\s+"), "").uppercase(Locale.ROOT)
                 }.distinct().count()
@@ -1949,9 +1963,11 @@ class MainActivity : Activity() {
         // linha Endereço:. O endereço pode vir quebrado em linhas no PDF.
         // O texto copiado do PDF ECT frequentemente quebra o código em linhas:
         // "AP 819 054 532" + "BR". Junta apenas o padrão postal de 9 dígitos.
+        // Normaliza códigos com qualquer sufixo de duas letras (BR, CN etc.)
+        // mesmo quando o PDF/OCR separa os blocos por espaços, pontos ou hífens.
         val normalizedRaw = raw.replace('\u0000', ' ')
             .replace(
-                Regex("(?i)\\b([A-Z]{2})\\s*(\\d{3})\\s*(\\d{3})\\s*(\\d{3})\\s*(BR)\\b"),
+                Regex("(?i)(?<![A-Z0-9])([A-Z]{2})[\\s.-]*(\\d{3})[\\s.-]*(\\d{3})[\\s.-]*(\\d{3})[\\s.-]*([A-Z]{2})(?![A-Z0-9])"),
                 "$1$2$3$4$5"
             )
         val lines = normalizedRaw.lines()
