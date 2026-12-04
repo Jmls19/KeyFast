@@ -1394,20 +1394,191 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun routeExportText(route: RoutePlan): String {
+        val fixed = fixedStops.filter { it.routeId == route.id }
+        val routeSegments = segments.filter { it.route == route.id }
+        val deliveryHistory = JSONArray()
+        val sourceDeliveryHistory = JSONArray(prefs.getString("delivery_confirmations", "[]"))
+        val coordinateKeys = mutableSetOf<String>()
+        for (i in 0 until sourceDeliveryHistory.length()) {
+            val item = sourceDeliveryHistory.optJSONObject(i) ?: continue
+            if (item.optString("routeId") != route.id) continue
+            val copy = JSONObject(item.toString()).apply { remove("deliveryId"); remove("code"); put("routeId", "ROUTE_ID") }
+            deliveryHistory.put(copy)
+            item.optString("stopKey").takeIf { it.isNotBlank() }?.let { coordinateKeys.add(it) }
+        }
+        val fixedHistory = JSONArray()
+        val sourceFixedHistory = JSONArray(prefs.getString("fixed_stop_confirmations", "[]"))
+        fixed.forEach { coordinateKeys.add("fixed:" + it.id) }
+        for (i in 0 until sourceFixedHistory.length()) {
+            val item = sourceFixedHistory.optJSONObject(i) ?: continue
+            if (item.optString("routeId") != route.id) continue
+            fixedHistory.put(JSONObject(item.toString()).apply { put("routeId", "ROUTE_ID") })
+        }
+        val coordinates = JSONObject()
+        val allCoordinates = runCatching { JSONObject(prefs.getString("stop_coordinates", "{}") ?: "{}") }.getOrDefault(JSONObject())
+        coordinateKeys.forEach { key -> allCoordinates.optJSONObject(key)?.let { coordinates.put(key, JSONObject(it.toString())) } }
+        val gps = JSONArray()
+        val sourceGps = JSONArray(prefs.getString("gps_observations", "[]"))
+        for (i in 0 until sourceGps.length()) {
+            val item = sourceGps.optJSONObject(i) ?: continue
+            if (item.optString("routeId") == route.id) gps.put(JSONObject(item.toString()).put("routeId", "ROUTE_ID"))
+        }
+        val routeJson = JSONObject()
+            .put("id", "ROUTE_ID").put("name", route.name)
+            .put("startStreet", route.startStreet).put("startCep", route.startCep).put("startNumber", route.startNumber)
+            .put("endStreet", route.endStreet).put("endCep", route.endCep).put("endNumber", route.endNumber)
+        val fixedJson = JSONArray()
+        fixed.forEach { fixedJson.put(JSONObject().put("id", it.id).put("name", it.name).put("address", it.address).put("number", it.number).put("cep", it.cep).put("startTime", it.startTime).put("endTime", it.endTime)) }
+        val segmentsJson = JSONArray()
+        routeSegments.forEach { segmentsJson.put(JSONObject().put("id", it.id).put("cep", it.cep).put("street", it.street).put("first", it.first).put("last", it.last).put("direction", it.direction).put("parity", it.parity)) }
+        return JSONObject().put("app", "ROTA_FACIL").put("version", 1).put("route", routeJson)
+            .put("fixedStops", fixedJson).put("segments", segmentsJson).put("coordinates", coordinates)
+            .put("deliveryLearning", deliveryHistory).put("fixedLearning", fixedHistory).put("gpsLearning", gps).toString()
+    }
+
+    private fun shareRoute(route: RoutePlan) {
+        val text = "ROTAFACIL_ROUTE_V1\n" + routeExportText(route)
+        val send = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_SUBJECT, "Roteiro Rota Fácil • " + route.name); putExtra(Intent.EXTRA_TEXT, text) }
+        startActivity(Intent.createChooser(send, "Compartilhar roteiro"))
+    }
+
+    private fun importRouteDialog() {
+        val input = EditText(this).apply {
+            hint = "Cole aqui o conteúdo recebido pelo WhatsApp"
+            minLines = 8
+            gravity = Gravity.TOP
+            setTextIsSelectable(true)
+        }
+        AlertDialog.Builder(this).setTitle("Importar roteiro")
+            .setMessage("No WhatsApp, copie a mensagem completa enviada pelo Rota Fácil e cole aqui.")
+            .setView(ScrollView(this).apply { addView(input) })
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Importar", null).create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val raw = input.text.toString().trim()
+                        val jsonText = raw.substringAfter("ROTAFACIL_ROUTE_V1", "").trim()
+                        val parsed = runCatching { JSONObject(jsonText) }.getOrNull()
+                        if (parsed == null || parsed.optString("app") != "ROTA_FACIL" || parsed.optInt("version") != 1 || !parsed.has("route")) {
+                            input.error = "Conteúdo inválido. Copie a mensagem completa do Rota Fácil."
+                            return@setOnClickListener
+                        }
+                        runCatching {
+                            val source = parsed.getJSONObject("route")
+                            val newId = UUID.randomUUID().toString()
+                            val importedRoute = RoutePlan(newId, source.getString("name"), source.getString("startStreet"), source.getString("startCep"), source.getString("startNumber"), source.getString("endStreet"), source.getString("endCep"), source.getString("endNumber"))
+                            if (routes.any { it.name.equals(importedRoute.name, true) }) {
+                                throw IllegalArgumentException("Já existe um roteiro com esse nome. Renomeie o roteiro original antes de importar.")
+                            }
+                            val fixedIdMap = mutableMapOf<String, String>()
+                            val fixedJson = parsed.optJSONArray("fixedStops") ?: JSONArray()
+                            for (i in 0 until fixedJson.length()) {
+                                val item = fixedJson.getJSONObject(i)
+                                val oldId = item.optString("id")
+                                val newFixedId = UUID.randomUUID().toString()
+                                fixedIdMap[oldId] = newFixedId
+                                fixedStops.add(FixedStop(newFixedId, newId, item.optString("name"), item.optString("address"), item.optString("number"), item.optString("cep"), item.optString("startTime", "08:00"), item.optString("endTime", "09:00")))
+                            }
+                            val segmentJson = parsed.optJSONArray("segments") ?: JSONArray()
+                            for (i in 0 until segmentJson.length()) {
+                                val item = segmentJson.getJSONObject(i)
+                                segments.add(RouteSegment(UUID.randomUUID().toString(), newId, item.optString("cep"), item.optString("street"), item.optInt("first"), item.optInt("last"), item.optString("direction", "Crescente"), item.optString("parity", "Ambos")))
+                            }
+                            routes.add(importedRoute)
+                            val coordinateJson = parsed.optJSONObject("coordinates") ?: JSONObject()
+                            val currentCoordinates = runCatching { JSONObject(prefs.getString("stop_coordinates", "{}") ?: "{}") }.getOrDefault(JSONObject())
+                            val keys = coordinateJson.keys()
+                            while (keys.hasNext()) {
+                                val oldKey = keys.next()
+                                val newKey = if (oldKey.startsWith("fixed:")) "fixed:" + (fixedIdMap[oldKey.removePrefix("fixed:")] ?: oldKey.removePrefix("fixed:")) else oldKey
+                                currentCoordinates.put(newKey, coordinateJson.getJSONObject(oldKey))
+                            }
+                            prefs.edit().putString("stop_coordinates", currentCoordinates.toString()).apply()
+                            fun appendLearning(prefKey: String, arrayKey: String, remapFixed: Boolean = false) {
+                                val target = JSONArray(prefs.getString(prefKey, "[]"))
+                                val incoming = parsed.optJSONArray(arrayKey) ?: JSONArray()
+                                for (i in 0 until incoming.length()) {
+                                    val item = JSONObject(incoming.getJSONObject(i).toString()).put("routeId", newId)
+                                    if (remapFixed && item.has("fixedStopId")) item.put("fixedStopId", fixedIdMap[item.optString("fixedStopId")] ?: item.optString("fixedStopId"))
+                                    target.put(item)
+                                }
+                                prefs.edit().putString(prefKey, target.toString()).apply()
+                            }
+                            appendLearning("delivery_confirmations", "deliveryLearning")
+                            appendLearning("fixed_stop_confirmations", "fixedLearning", true)
+                            appendLearning("gps_observations", "gpsLearning")
+                            selectedRouteId = newId
+                            prefs.edit().putString("selected_route_id", newId).apply()
+                            saveData()
+                            loadDeliveriesForRoute(newId)
+                            render()
+                            Toast.makeText(this, "Roteiro importado com sucesso. O aprendizado local continuará a partir de agora.", Toast.LENGTH_LONG).show()
+                        }.onFailure {
+                            Toast.makeText(this, it.message ?: "Não foi possível importar o roteiro.", Toast.LENGTH_LONG).show()
+                        }
+                        dialog.dismiss()
+                    }
+                }
+                dialog.show()
+            }
+    }
+
+    private fun deleteRoute(route: RoutePlan) {
+        routes.removeAll { it.id == route.id }
+        fixedStops.removeAll { it.routeId == route.id }
+        segments.removeAll { it.route == route.id }
+        fun withoutRoute(key: String): String {
+            val source = JSONArray(prefs.getString(key, "[]"))
+            val filtered = JSONArray()
+            for (i in 0 until source.length()) {
+                val item = source.optJSONObject(i) ?: continue
+                if (item.optString("routeId") != route.id) filtered.put(item)
+            }
+            return filtered.toString()
+        }
+        val editor = prefs.edit()
+            .putString("delivery_confirmations", withoutRoute("delivery_confirmations"))
+            .putString("fixed_stop_confirmations", withoutRoute("fixed_stop_confirmations"))
+            .putString("gps_observations", withoutRoute("gps_observations"))
+            .remove("deliveries_route_" + route.id)
+        val coords = runCatching { JSONObject(prefs.getString("stop_coordinates", "{}") ?: "{}") }.getOrDefault(JSONObject())
+        val history = JSONArray(prefs.getString("delivery_confirmations", "[]"))
+        for (i in 0 until history.length()) history.optJSONObject(i)?.takeIf { it.optString("routeId") == route.id }?.optString("stopKey")?.let { coords.remove(it) }
+        fixedStops.filter { it.routeId == route.id }.forEach { coords.remove("fixed:" + it.id) }
+        editor.putString("stop_coordinates", coords.toString())
+        if (selectedRouteId == route.id) {
+            selectedRouteId = routes.firstOrNull()?.id
+            loadDeliveriesForRoute(selectedRouteId)
+            editor.putString("selected_route_id", selectedRouteId ?: "")
+        }
+        editor.apply()
+        saveData()
+        render()
+    }
+
     private fun routesPage() {
         panel("Meus roteiros", "Cadastre um ponto inicial e um ponto final para cada roteiro.")
         content.addView(button("＋  NOVO ROTEIRO", { addRoute() }, true))
-        if (routes.isEmpty()) content.addView(label("Nenhum roteiro cadastrado. Toque em Novo roteiro.", 13f, muted))
+        content.addView(button("⇩  IMPORTAR ROTEIRO", { importRouteDialog() }))
+        if (routes.isEmpty()) content.addView(label("Nenhum roteiro cadastrado. Toque em Novo roteiro ou importe um roteiro recebido.", 13f, muted))
         routes.forEach { route ->
             val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(10), dp(12), dp(10)); setBackgroundColor(Color.WHITE) }
             card.addView(label(route.name, 16f, navy, true))
             card.addView(label("INÍCIO • " + route.startStreet + ", " + route.startNumber + " • CEP " + route.startCep, 12f, muted))
             card.addView(label("FINAL • " + route.endStreet + ", " + route.endNumber + " • CEP " + route.endCep, 12f, muted))
             card.addView(button("SELECIONAR ROTEIRO", { selectedRouteId = route.id; selectedRoutePage(route) }, true))
-            val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            actions.addView(button("EDITAR", { addRoute(route) }))
-            actions.addView(button("EXCLUIR", { AlertDialog.Builder(this).setMessage("Excluir este roteiro?").setNegativeButton("Cancelar", null).setPositiveButton("Excluir") { _, _ -> routes.removeAll { it.id == route.id }; saveData(); render() }.show() }))
-            card.addView(actions); content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+            card.addView(button("⋯  OPÇÕES DO ROTEIRO", {
+                showStyledMenu(route.name, listOf("Compartilhar", "Editar", "Excluir")) { action ->
+                    when (action) {
+                        0 -> shareRoute(route)
+                        1 -> addRoute(route)
+                        2 -> AlertDialog.Builder(this).setMessage("Excluir este roteiro e os dados de aprendizado associados a ele? Esta ação não poderá ser desfeita.")
+                            .setNegativeButton("Cancelar", null).setPositiveButton("Excluir") { _, _ -> deleteRoute(route) }.show()
+                    }
+                }
+            }))
+            content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
         }
     }
 
