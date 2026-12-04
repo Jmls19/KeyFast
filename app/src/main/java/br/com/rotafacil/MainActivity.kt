@@ -505,8 +505,11 @@ class MainActivity : Activity() {
             .putString("fixed_stop_confirmations", history.toString())
             .putString("stop_coordinates", coordinates.toString())
             .apply()
-        render()
-        Toast.makeText(this, "Ponto fixo confirmado. Registro GPS salvo; ele volta amanhã.", Toast.LENGTH_LONG).show()
+        // Toda confirmação atualiza também a posição de referência da rota.
+        activeRoute = route
+        saveGpsSample(route.id, location)
+        showDistribution(route, location)
+        Toast.makeText(this, "Ponto fixo confirmado. GPS atualizado; ele volta amanhã.", Toast.LENGTH_LONG).show()
     }
 
     private fun editFixedStop(existing: FixedStop?) {
