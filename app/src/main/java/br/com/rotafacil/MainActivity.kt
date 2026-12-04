@@ -1263,84 +1263,97 @@ class MainActivity : Activity() {
             .create()
 
         fun populateList() {
-            // A lista completa funciona como painel de pendências: entregas confirmadas
-            // permanecem no histórico/GPS, mas deixam de aparecer aqui.
+            // A lista completa espelha a sequência calculada pelo roteirizador:
+            // entregas e pontos fixos são intercalados pelo mesmo stopOrder da tela principal.
             val all = deliveries.filter { !it.completed }.groupBy {
                 listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|")
             }.values
+            val routeFixed = fixedStops.filter { it.routeId == route?.id && !isFixedStopConfirmed(it) }
+            val orderedEntries = mutableListOf<Pair<Int, Any>>()
+            all.forEach { group ->
+                orderedEntries.add((stopOrder[stopKey(group)] ?: Int.MAX_VALUE) to group)
+            }
+            routeFixed.forEach { stop ->
+                orderedEntries.add((stopOrder["fixed:" + stop.id] ?: Int.MAX_VALUE) to stop)
+            }
+            val sortedEntries = orderedEntries.sortedWith(compareBy<Pair<Int, Any>> { it.first }
+                .thenBy { entry -> if (entry.second is FixedStop) 0 else 1 }
+                .thenBy { entry -> when (val item = entry.second) {
+                    is FixedStop -> item.startTime
+                    is List<*> -> (item.firstOrNull() as? Delivery)?.address.orEmpty()
+                    else -> ""
+                } })
             val body = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(16), dp(8), dp(16), dp(8))
             }
-            val routeFixed = fixedStops.filter { it.routeId == route?.id && !isFixedStopConfirmed(it) }.sortedBy { it.startTime }
-            routeFixed.forEachIndexed { index, stop ->
-                val card = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL; setPadding(dp(9), dp(7), dp(9), dp(7))
-                    background = rounded(Color.rgb(255, 249, 232), 12)
-                }
-                card.addView(label("${index + 1}. PARADA FIXA • ${stop.name}", 12f, navy, true))
-                card.addView(label("${stop.startTime}–${stop.endTime} • ${stop.address}, ${stop.number}", 10f, ink))
-                card.addView(label("Ponto fixo: ${stop.name}", 10f, navy, true))
-                if (stop.cep.isNotBlank()) card.addView(label("CEP ${stop.cep}", 9f, muted))
-                val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-                actions.addView(modernButton("➤ Navegar", { navigateToFixedStop(stop) }, true),
-                    LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
-                actions.addView(modernButton("✓ Confirmar", {
-                    val selectedRoute = route
-                    if (selectedRoute == null) Toast.makeText(this, "Selecione um roteiro.", Toast.LENGTH_SHORT).show()
-                    else {
-                        dialog.dismiss()
-                        confirmFixedStop(stop, selectedRoute)
-                        showAllStopsDialog(selectedRoute)
-                    }
-                }, true).apply { background = rounded(Color.rgb(16, 164, 55), 12) },
-                    LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
-                actions.addView(modernButton("Editar", { dialog.dismiss(); editFixedStop(stop) }),
-                    LinearLayout.LayoutParams(0, -2, 1f))
-                card.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
-                body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
-            }
-            all.forEachIndexed { index, group ->
-                val first = group.first()
-                val completed = group.all { it.completed }
-                val status = if (completed) "CONCLUÍDA" else "PENDENTE"
-                val card = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dp(10), dp(9), dp(10), dp(9))
-                    background = rounded(Color.WHITE, 14)
-                }
-                card.addView(label("${index + 1}. ${listOf(first.address.ifBlank { "Endereço não identificado" }, first.number).filter { it.isNotBlank() }.joinToString(", ")}", 13f, navy, true))
-                card.addView(label("${group.size} objetos  ·  CEP ${first.cep}  ·  $status", 11f, if (completed) Color.rgb(30, 130, 80) else muted, true))
-                card.addView(label(group.joinToString("  ·  ") { it.code }, 10f, muted))
-                if (!completed) {
-                    val actions = LinearLayout(this).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER
-                    }
-                    actions.addView(modernButton("▶ Navegar", { navigateToStop(group) }), LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
-                    actions.addView(modernButton("✕ Excluir", {
-                        AlertDialog.Builder(this).setMessage("Excluir esta parada e seus objetos somente da lista atual? O histórico GPS será preservado.")
-                            .setNegativeButton("Cancelar", null).setPositiveButton("Excluir") { _, _ ->
-                                val ids = group.map { it.id }.toSet(); deliveries.removeAll { it.id in ids }
-                                saveData(); dialog.dismiss(); render()
-                            }.show()
-                    }), LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
-                    actions.addView(modernButton("✓ Confirmar", {
-                        val selectedRoute = route
-                        if (selectedRoute == null) {
-                            Toast.makeText(this, "Selecione um distrito para registrar a confirmação.", Toast.LENGTH_SHORT).show()
-                        } else {
-                            dialog.dismiss()
-                            confirmStop(group, selectedRoute)
-                            showAllStopsDialog(selectedRoute)
+            sortedEntries.forEachIndexed { index, entry ->
+                when (val item = entry.second) {
+                    is FixedStop -> {
+                        val stop = item
+                        val card = LinearLayout(this).apply {
+                            orientation = LinearLayout.VERTICAL; setPadding(dp(9), dp(7), dp(9), dp(7))
+                            background = rounded(Color.rgb(255, 249, 232), 12)
                         }
-                    }, true), LinearLayout.LayoutParams(0, -2, 1f))
-                    card.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
+                        card.addView(label("${index + 1}. PARADA DIÁRIA • ${stop.name}", 12f, navy, true))
+                        card.addView(label("${stop.startTime}–${stop.endTime} • ${stop.address}, ${stop.number}", 10f, ink))
+                        if (stop.cep.isNotBlank()) card.addView(label("CEP ${stop.cep}", 9f, muted))
+                        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+                        actions.addView(modernButton("➤ Navegar", { navigateToFixedStop(stop) }, true),
+                            LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
+                        actions.addView(modernButton("✓ Confirmar", {
+                            val selectedRoute = route
+                            if (selectedRoute == null) Toast.makeText(this, "Selecione um roteiro.", Toast.LENGTH_SHORT).show()
+                            else {
+                                dialog.dismiss()
+                                confirmFixedStop(stop, selectedRoute)
+                                showAllStopsDialog(selectedRoute)
+                            }
+                        }, true).apply { background = rounded(Color.rgb(16, 164, 55), 12) },
+                            LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
+                        actions.addView(modernButton("Editar", { dialog.dismiss(); editFixedStop(stop) }),
+                            LinearLayout.LayoutParams(0, -2, 1f))
+                        card.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
+                        body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+                    }
+                    is List<*> -> {
+                        @Suppress("UNCHECKED_CAST")
+                        val group = item as List<Delivery>
+                        val first = group.first()
+                        val card = LinearLayout(this).apply {
+                            orientation = LinearLayout.VERTICAL
+                            setPadding(dp(10), dp(9), dp(10), dp(9))
+                            background = rounded(Color.WHITE, 14)
+                        }
+                        card.addView(label("${index + 1}. ${listOf(first.address.ifBlank { "Endereço não identificado" }, first.number).filter { it.isNotBlank() }.joinToString(", ")}", 13f, navy, true))
+                        card.addView(label("${group.size} objetos  ·  CEP ${first.cep}  ·  PENDENTE", 11f, muted, true))
+                        card.addView(label(group.joinToString("  ·  ") { it.code }, 10f, muted))
+                        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+                        actions.addView(modernButton("▶ Navegar", { navigateToStop(group) }), LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+                        actions.addView(modernButton("✕ Excluir", {
+                            AlertDialog.Builder(this).setMessage("Excluir esta parada e seus objetos somente da lista atual? O histórico GPS será preservado.")
+                                .setNegativeButton("Cancelar", null).setPositiveButton("Excluir") { _, _ ->
+                                    val ids = group.map { it.id }.toSet(); deliveries.removeAll { it.id in ids }
+                                    saveData(); dialog.dismiss(); render()
+                                }.show()
+                        }), LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+                        actions.addView(modernButton("✓ Confirmar", {
+                            val selectedRoute = route
+                            if (selectedRoute == null) {
+                                Toast.makeText(this, "Selecione um distrito para registrar a confirmação.", Toast.LENGTH_SHORT).show()
+                            } else {
+                                dialog.dismiss()
+                                confirmStop(group, selectedRoute)
+                                showAllStopsDialog(selectedRoute)
+                            }
+                        }, true), LinearLayout.LayoutParams(0, -2, 1f))
+                        card.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
+                        body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+                    }
                 }
-                body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
             }
-            if (all.isEmpty()) {
-                val message = if (deliveries.isNotEmpty() && deliveries.all { it.completed }) "Todas as entregas foram confirmadas. Lista concluída!" else "Nenhuma entrega pendente nesta lista."
+            if (sortedEntries.isEmpty()) {
+                val message = if (deliveries.isNotEmpty() && deliveries.all { it.completed }) "Todas as entregas foram confirmadas. Lista concluída!" else "Nenhuma entrega ou ponto diário pendente nesta lista."
                 body.addView(label(message, 13f, muted))
             }
             dialog.setView(ScrollView(this).apply {
