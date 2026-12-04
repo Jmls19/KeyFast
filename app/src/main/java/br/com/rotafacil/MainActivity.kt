@@ -656,7 +656,7 @@ class MainActivity : Activity() {
         }
 
         distanceLookupRunning = true
-        Toast.makeText(this, "Calculando a sequência completa, os horários e o retorno final…", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "Atualizando...", Toast.LENGTH_SHORT).show()
         Thread {
             try {
                 val geocoder = android.location.Geocoder(this, Locale("pt", "BR"))
@@ -953,17 +953,7 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     distanceLookupRunning = false
                     render()
-                    val deliveryCount = order.count { nodes[it].fixed == null }
-                    val fixedCount = order.count { nodes[it].fixed != null }
-                    val hours = (bestScore.elapsed / 60.0).toInt()
-                    val minutes = (bestScore.elapsed % 60.0).toInt()
-                    val overCapacity = bestScore.elapsed > 300.0
-                    val warning = if (bestScore.late > 0.5) " • conflito de janela: " + bestScore.late.toInt() + " min" else ""
-                    Toast.makeText(this,
-                        deliveryCount.toString() + " entregas + " + fixedCount + " pontos fixos • percurso estimado " +
-                            hours + "h" + minutes.toString().padStart(2, '0') + " • deslocamento " +
-                            bestScore.travel.toInt() + " min" + (if (overCapacity) " • acima de 5h" else "") + warning,
-                        Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "Atualizado com sucesso", Toast.LENGTH_LONG).show()
                 }
             } catch (error: Exception) {
                 runOnUiThread {
@@ -1629,8 +1619,7 @@ class MainActivity : Activity() {
                         onDeliveryListLoaded(routeId, found)
                         dialog.dismiss()
                         render()
-                        val addressed = found.count { it.address.isNotBlank() }
-                        Toast.makeText(this, "${found.size} objetos identificados • ${addressed} com endereço. Revise os que ficaram sem endereço.", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this, "Lista carregada com sucesso", Toast.LENGTH_LONG).show()
                     }
                     dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { input.text?.clear() }
                 }
@@ -1727,7 +1716,7 @@ class MainActivity : Activity() {
                     }
                     onDeliveryListLoaded(routeId, found)
                     render()
-                    Toast.makeText(this, found.size.toString() + " objetos reconhecidos; " + extractedCodes.size + " códigos • " + read.source, Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "Lista carregada com sucesso", Toast.LENGTH_LONG).show()
                 }.onFailure {
                     Toast.makeText(this, "Falha ao ler PDF/OCR: " + (it.message ?: "arquivo inválido"), Toast.LENGTH_LONG).show()
                 }
