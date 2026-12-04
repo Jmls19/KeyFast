@@ -1468,9 +1468,14 @@ class MainActivity : Activity() {
                             val source = parsed.getJSONObject("route")
                             val newId = UUID.randomUUID().toString()
                             val importedRoute = RoutePlan(newId, source.getString("name"), source.getString("startStreet"), source.getString("startCep"), source.getString("startNumber"), source.getString("endStreet"), source.getString("endCep"), source.getString("endNumber"))
-                            if (routes.any { it.name.equals(importedRoute.name, true) }) {
-                                throw IllegalArgumentException("Já existe um roteiro com esse nome. Renomeie o roteiro original antes de importar.")
+                            val baseName = importedRoute.name
+                            var suffix = 2
+                            var uniqueName = baseName
+                            while (routes.any { it.name.equals(uniqueName, true) }) {
+                                uniqueName = baseName + " (" + suffix + ")"
+                                suffix++
                             }
+                            val finalRoute = importedRoute.copy(name = uniqueName)
                             val fixedIdMap = mutableMapOf<String, String>()
                             val fixedJson = parsed.optJSONArray("fixedStops") ?: JSONArray()
                             for (i in 0 until fixedJson.length()) {
@@ -1485,7 +1490,7 @@ class MainActivity : Activity() {
                                 val item = segmentJson.getJSONObject(i)
                                 segments.add(RouteSegment(UUID.randomUUID().toString(), newId, item.optString("cep"), item.optString("street"), item.optInt("first"), item.optInt("last"), item.optString("direction", "Crescente"), item.optString("parity", "Ambos")))
                             }
-                            routes.add(importedRoute)
+                            routes.add(finalRoute)
                             val coordinateJson = parsed.optJSONObject("coordinates") ?: JSONObject()
                             val currentCoordinates = runCatching { JSONObject(prefs.getString("stop_coordinates", "{}") ?: "{}") }.getOrDefault(JSONObject())
                             val keys = coordinateJson.keys()
@@ -1525,6 +1530,7 @@ class MainActivity : Activity() {
     }
 
     private fun deleteRoute(route: RoutePlan) {
+        val removedFixedIds = fixedStops.filter { it.routeId == route.id }.map { it.id }
         routes.removeAll { it.id == route.id }
         fixedStops.removeAll { it.routeId == route.id }
         segments.removeAll { it.route == route.id }
@@ -1545,7 +1551,7 @@ class MainActivity : Activity() {
         val coords = runCatching { JSONObject(prefs.getString("stop_coordinates", "{}") ?: "{}") }.getOrDefault(JSONObject())
         val history = JSONArray(prefs.getString("delivery_confirmations", "[]"))
         for (i in 0 until history.length()) history.optJSONObject(i)?.takeIf { it.optString("routeId") == route.id }?.optString("stopKey")?.let { coords.remove(it) }
-        fixedStops.filter { it.routeId == route.id }.forEach { coords.remove("fixed:" + it.id) }
+        removedFixedIds.forEach { coords.remove("fixed:" + it) }
         editor.putString("stop_coordinates", coords.toString())
         if (selectedRouteId == route.id) {
             selectedRouteId = routes.firstOrNull()?.id
