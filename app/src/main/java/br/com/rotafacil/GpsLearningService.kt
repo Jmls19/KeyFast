@@ -49,8 +49,13 @@ class GpsLearningService : Service(), LocationListener {
         }
         manager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         try {
-            manager?.requestLocationUpdates(LocationManager.GPS_PROVIDER, 60000L, 40f, this)
-            manager?.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let { onLocationChanged(it) }
+            // Atualização automática de referência a cada 5 minutos durante a distribuição.
+            // Distância mínima zero: mesmo parado, o serviço tenta renovar a posição.
+            manager?.requestLocationUpdates(LocationManager.GPS_PROVIDER, 300000L, 0f, this)
+            runCatching { manager?.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 300000L, 0f, this) }
+            manager?.getProviders(true)?.mapNotNull { provider ->
+                runCatching { manager?.getLastKnownLocation(provider) }.getOrNull()
+            }?.maxByOrNull { it.time }?.let { onLocationChanged(it) }
         } catch (_: SecurityException) {
             stopSelf()
         }
