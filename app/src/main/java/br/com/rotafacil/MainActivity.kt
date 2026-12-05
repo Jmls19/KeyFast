@@ -3,20 +3,35 @@ package br.com.rotafacil
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import android.view.Gravity
 import android.view.View
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.webkit.WebChromeClient
+import android.webkit.JavascriptInterface
 import android.widget.*
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.UUID
 import java.util.regex.Pattern
+
+data class PdfReadResult(val text: String, val pages: Int, val source: String, val nativeText: String, val ocrText: String, val ocrError: String)
 
 data class Delivery(
     val id: String,
@@ -37,30 +52,195 @@ data class RouteSegment(
     val parity: String
 )
 data class RoutePlan(val id: String, val name: String, val startStreet: String, val startCep: String, val startNumber: String, val endStreet: String, val endCep: String, val endNumber: String)
+data class FixedStop(val id: String, val routeId: String, val name: String, val address: String, val number: String, val cep: String, val startTime: String, val endTime: String)
 
 class MainActivity : Activity() {
-    private val navy = Color.rgb(16, 29, 48)
-    private val blue = Color.rgb(28, 91, 145)
-    private val cyan = Color.rgb(28, 174, 190)
+    private val navy = Color.rgb(8, 43, 75)
+    private val blue = Color.rgb(0, 103, 190)
+    private val cyan = Color.rgb(255, 184, 0)
     private val ink = Color.rgb(32, 43, 56)
     private val muted = Color.rgb(104, 119, 135)
     private lateinit var root: LinearLayout
     private lateinit var content: LinearLayout
+    private var mapWebView: WebView? = null
+    private var mapLocationListener: android.location.LocationListener? = null
+    private var pendingCoordinateCallback: ((Double, Double) -> Unit)? = null
+    private var coordinatePickerDialog: AlertDialog? = null
     private var page = "INÍCIO"
     private val deliveries = mutableListOf<Delivery>()
     private val segments = mutableListOf<RouteSegment>()
     private val routes = mutableListOf<RoutePlan>()
+    private val fixedStops = mutableListOf<FixedStop>()
+    private val fixedStopConfirmations = mutableListOf<JSONObject>()
     private var selectedRouteId: String? = null
     private var importRouteId: String? = null
     private var startRouteId: String? = null
     private var activeRoute: RoutePlan? = null
     private val prefs by lazy { getSharedPreferences("rota_facil_data", MODE_PRIVATE) }
+    private val stopCoordinates = mutableMapOf<String, Pair<Double, Double>>()
+    private val stopDistances = mutableMapOf<String, Float>()
+    private val stopOrder = mutableMapOf<String, Int>()
+    @Volatile private var distanceLookupRunning = false
+    private var lastAutoRecalcAt = 0L
+    private var lastAutoRecalcLocation: android.location.Location? = null
+    private val gpsUpdateAction = "br.com.rotafacil.GPS_LOCATION_UPDATED"
+    private var gpsReceiverRegistered = false
+    private val gpsUpdateReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: Intent?) {
+            val route = activeRoute ?: return
+            val location = currentDeviceLocation() ?: return
+            val previous = lastAutoRecalcLocation
+            val moved = previous != null && previous.distanceTo(location) >= 150f
+            if (moved && System.currentTimeMillis() - lastAutoRecalcAt >= 120000L && !distanceLookupRunning) {
+                lastAutoRecalcAt = System.currentTimeMillis()
+                lastAutoRecalcLocation = android.location.Location(location)
+                content.post { refreshStopDistances() }
+            } else if (previous == null) {
+                lastAutoRecalcLocation = android.location.Location(location)
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!gpsReceiverRegistered) {
+            val filter = android.content.IntentFilter(gpsUpdateAction)
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(gpsUpdateReceiver, filter, android.content.Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("DEPRECATION")
+                registerReceiver(gpsUpdateReceiver, filter)
+            }
+            gpsReceiverRegistered = true
+        }
+    }
+
+    override fun onStop() {
+        if (gpsReceiverRegistered) {
+            runCatching { unregisterReceiver(gpsUpdateReceiver) }
+            gpsReceiverRegistered = false
+        }
+        super.onStop()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val route = activeRoute ?: routes.firstOrNull { it.id == selectedRouteId }
+        val location = if (hasLocationPermission()) currentDeviceLocation() else null
+        val previous = lastAutoRecalcLocation
+        val moved = location != null && previous != null && previous.distanceTo(location) >= 150f
+        val retryPending = route != null && prefs.getBoolean("route_recalc_pending_" + route.id, false)
+        if (route != null && location != null && (moved || retryPending) &&
+            System.currentTimeMillis() - lastAutoRecalcAt >= 120000L &&
+            !distanceLookupRunning && (stopOrder.isNotEmpty() || retryPending)) {
+            lastAutoRecalcAt = System.currentTimeMillis()
+            lastAutoRecalcLocation = android.location.Location(location)
+            content.post { refreshStopDistances() }
+        } else if (location != null && previous == null) {
+            lastAutoRecalcLocation = android.location.Location(location)
+        }
+    }
+
+    private fun saveRoutePlanCache(routeId: String, etaMinutes: Double) {
+        val orderJson = JSONObject()
+        stopOrder.forEach { (key, value) -> orderJson.put(key, value) }
+        val distanceJson = JSONObject()
+        stopDistances.forEach { (key, value) -> distanceJson.put(key, value.toDouble()) }
+        val cache = JSONObject().put("order", orderJson).put("distances", distanceJson)
+            .put("etaMinutes", etaMinutes).put("savedAt", System.currentTimeMillis())
+        prefs.edit().putString("route_plan_cache_" + routeId, cache.toString()).apply()
+    }
+
+    private fun restoreRoutePlanCache(routeId: String): Boolean {
+        val cache = runCatching {
+            JSONObject(prefs.getString("route_plan_cache_" + routeId, "{}") ?: "{}")
+        }.getOrNull() ?: return false
+        val savedAt = cache.optLong("savedAt", 0L)
+        if (savedAt <= 0L || System.currentTimeMillis() - savedAt > 7L * 24L * 60L * 60L * 1000L) return false
+        stopOrder.clear()
+        stopDistances.clear()
+        val order = cache.optJSONObject("order") ?: JSONObject()
+        val orderKeys = order.keys()
+        while (orderKeys.hasNext()) {
+            val key = orderKeys.next()
+            stopOrder[key] = order.optInt(key)
+        }
+        val distances = cache.optJSONObject("distances") ?: JSONObject()
+        val distanceKeys = distances.keys()
+        while (distanceKeys.hasNext()) {
+            val key = distanceKeys.next()
+            stopDistances[key] = distances.optDouble(key).toFloat()
+        }
+        prefs.edit()
+            .putInt("route_eta_minutes_" + routeId, cache.optDouble("etaMinutes", 0.0).toInt())
+            .putLong("route_eta_updated_" + routeId, savedAt).apply()
+        return stopOrder.isNotEmpty()
+    }
+
+    private fun serviceStatsKey(routeId: String, stopKey: String) = routeId + "::" + stopKey
+
+    private fun startStopService(route: RoutePlan, stopKey: String) {
+        prefs.edit().putLong("service_started_" + serviceStatsKey(route.id, stopKey), System.currentTimeMillis()).apply()
+        Toast.makeText(this, "Atendimento iniciado. Confirme ao concluir.", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun learnedServiceMinutes(routeId: String, stopKey: String, fallback: Double): Double {
+        val stats = runCatching { JSONObject(prefs.getString("stop_service_stats", "{}") ?: "{}") }.getOrDefault(JSONObject())
+        val record = stats.optJSONObject(serviceStatsKey(routeId, stopKey)) ?: return fallback
+        return record.optDouble("averageMinutes", fallback).takeIf { it.isFinite() }?.coerceIn(1.0, 60.0) ?: fallback
+    }
+
+    private fun finishStopService(route: RoutePlan, stopKey: String) {
+        val key = serviceStatsKey(route.id, stopKey)
+        val started = prefs.getLong("service_started_" + key, 0L)
+        if (started <= 0L) return
+        val seconds = (System.currentTimeMillis() - started) / 1000.0
+        prefs.edit().remove("service_started_" + key).apply()
+        if (seconds !in 20.0..5400.0) return
+        val stats = runCatching { JSONObject(prefs.getString("stop_service_stats", "{}") ?: "{}") }.getOrDefault(JSONObject())
+        val old = stats.optJSONObject(key)
+        val count = old?.optInt("samples", 0) ?: 0
+        val average = old?.optDouble("averageMinutes", seconds / 60.0) ?: (seconds / 60.0)
+        val nextAverage = if (count == 0) seconds / 60.0 else ((average * count) + seconds / 60.0) / (count + 1)
+        stats.put(key, JSONObject().put("samples", count + 1).put("averageMinutes", nextAverage).put("updatedAt", System.currentTimeMillis()))
+        val history = JSONArray(prefs.getString("stop_service_history", "[]"))
+        history.put(JSONObject().put("routeId", route.id).put("stopKey", stopKey).put("seconds", seconds).put("time", System.currentTimeMillis()))
+        while (history.length() > 3000) history.remove(0)
+        prefs.edit().putString("stop_service_stats", stats.toString()).putString("stop_service_history", history.toString()).apply()
+    }
+
+    private fun gpsFreshnessLabel(routeId: String?): String {
+        if (!hasLocationPermission()) return "GPS sem permissão"
+        val samples = JSONArray(prefs.getString("gps_observations", "[]"))
+        val latest = (0 until samples.length()).mapNotNull { samples.optJSONObject(it) }
+            .filter { routeId.isNullOrBlank() || it.optString("routeId") == routeId }
+            .maxByOrNull { it.optLong("time") }
+        val location = currentDeviceLocation()
+        val timestamp = maxOf(latest?.optLong("time") ?: 0L, location?.time ?: 0L)
+        if (timestamp <= 0L) return "Aguardando sinal GPS"
+        val ageMinutes = ((System.currentTimeMillis() - timestamp).coerceAtLeast(0L) / 60000L)
+        val accuracy = location?.accuracy ?: latest?.optDouble("accuracy", Double.NaN)?.toFloat()
+        val accuracyText = if (accuracy != null && accuracy.isFinite()) " • ±${accuracy.toInt()} m" else ""
+        val ageText = when {
+            ageMinutes < 1 -> "GPS atualizado agora"
+            ageMinutes < 60 -> "GPS atualizado há ${ageMinutes} min"
+            else -> "GPS desatualizado há ${ageMinutes / 60} h"
+        }
+        return ageText + accuracyText + if (ageMinutes >= 10) " • sinal antigo" else ""
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         PDFBoxResourceLoader.init(applicationContext)
         loadData()
+        handleSharedGoogleMapsIntent(intent)
         render()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleSharedGoogleMapsIntent(intent)
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density + 0.5f).toInt()
@@ -68,6 +248,7 @@ class MainActivity : Activity() {
         TextView(this).apply {
             text = value
             textSize = size
+            includeFontPadding = false
             setTextColor(color)
             if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
             setPadding(0, dp(4), 0, dp(4))
@@ -83,63 +264,681 @@ class MainActivity : Activity() {
         }
 
     private fun render() {
+        window.statusBarColor = navy
+        window.navigationBarColor = navy
+        window.decorView.systemUiVisibility = 0
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(245, 248, 251))
-            setPadding(dp(18), dp(18), dp(18), dp(12))
+            // Mantém a área do app entre a barra de status e a navegação do Android.
+            // A cor navy preenche também a área segura superior/inferior.
+            setBackgroundColor(navy)
+            setOnApplyWindowInsetsListener { view, insets ->
+                view.setPadding(
+                    0,
+                    insets.systemWindowInsetTop,
+                    0,
+                    insets.systemWindowInsetBottom
+                )
+                insets
+            }
         }
-        val header = LinearLayout(this).apply {
+        content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), 0, dp(16), dp(14))
+        }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+            setBackgroundColor(Color.rgb(248, 250, 252))
+            addView(content)
+        }
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        setContentView(root)
+        homePage()
+    }
+
+    private fun currentDeviceLocation(): android.location.Location? {
+        if (android.os.Build.VERSION.SDK_INT >= 23 &&
+            checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED &&
+            checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED) return null
+        val manager = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
+        return runCatching {
+            manager.getProviders(true).mapNotNull { provider ->
+                runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
+            }.maxByOrNull { it.time }
+        }.getOrNull()
+    }
+
+    private fun hasLocationPermission(): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < 23) return true
+        return checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED ||
+            checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun requestMapLocationPermission() {
+        if (!hasLocationPermission()) {
+            requestPermissions(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION), 732)
+            return
+        }
+        val manager = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
+        val enabled = runCatching {
+            manager.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) ||
+                manager.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER)
+        }.getOrDefault(false)
+        if (!enabled) {
+            AlertDialog.Builder(this)
+                .setTitle("Ativar localização")
+                .setMessage("Ative a localização do aparelho para mostrar sua posição no mapa e atualizar as distâncias.")
+                .setNegativeButton("Agora não", null)
+                .setPositiveButton("Ativar") { _, _ ->
+                    runCatching { startActivity(Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+                }.show()
+            return
+        }
+        centerMapOnCurrentLocation()
+    }
+
+    private fun navigateToStop(items: List<Delivery>) {
+        val first = items.firstOrNull() ?: return
+        navigateToDestination(
+            first.address, first.number, first.cep, stopKey(items),
+            "Esta parada está sem endereço e ainda não possui coordenadas salvas. Corrija o cadastro antes de navegar."
+        )
+    }
+
+    private fun navigateToFixedStop(stop: FixedStop) {
+        navigateToDestination(
+            stop.address, stop.number, stop.cep, "fixed:" + stop.id,
+            "Esta parada fixa está sem endereço e ainda não possui coordenadas salvas."
+        )
+    }
+
+    // As coordenadas aprendidas/confirmadas no banco local sempre prevalecem.
+    // O endereço só é usado quando ainda não existe uma posição conhecida.
+    private fun navigateToDestination(
+        address: String,
+        number: String,
+        cep: String,
+        coordinateKey: String,
+        missingMessage: String
+    ) {
+        val savedPoint = stopCoordinates[coordinateKey]?.takeIf { (lat, lon) ->
+            lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0
+        }
+        if (savedPoint == null && address.isBlank()) {
+            Toast.makeText(this, missingMessage, Toast.LENGTH_LONG).show()
+            return
+        }
+
+        val destination = if (savedPoint != null) {
+            "${savedPoint.first},${savedPoint.second}"
+        } else {
+            listOf(address, number, cep, "Brasil")
+                .filter { it.isNotBlank() }.joinToString(", ")
+        }
+        val navigationUri = Uri.parse("google.navigation:q=" + Uri.encode(destination) + "&mode=d")
+        val navigationIntent = Intent(Intent.ACTION_VIEW, navigationUri).apply {
+            setPackage("com.google.android.apps.maps")
+        }
+        try {
+            if (navigationIntent.resolveActivity(packageManager) != null) {
+                startActivity(navigationIntent)
+            } else {
+                val mapsUrl = Uri.parse(
+                    "https://www.google.com/maps/dir/?api=1&destination=" +
+                        Uri.encode(destination) + "&travelmode=driving"
+                )
+                startActivity(Intent(Intent.ACTION_VIEW, mapsUrl))
+            }
+        } catch (_: Exception) {
+            Toast.makeText(this, "Não foi possível abrir o Google Maps.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun navigateToNextStop() {
+        val nextGroup = deliveries.filter { !it.completed }.groupBy {
+            listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|")
+        }.values.sortedBy { group -> stopOrder[stopKey(group)] ?: Int.MAX_VALUE }.firstOrNull()
+
+        if (nextGroup == null) {
+            Toast.makeText(this, "Não há paradas pendentes para navegar.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val first = nextGroup.first()
+        navigateToDestination(
+            first.address, first.number, first.cep, stopKey(nextGroup),
+            "Esta parada está sem endereço e ainda não possui coordenadas salvas. Corrija o cadastro antes de navegar."
+        )
+    }
+
+
+    private fun loadSavedStopCoordinates() {
+        runCatching {
+            val saved = JSONObject(prefs.getString("stop_coordinates", "{}") ?: "{}")
+            val keys = saved.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val point = saved.optJSONObject(key) ?: continue
+                if (point.has("lat") && point.has("lon")) stopCoordinates[key] = point.optDouble("lat") to point.optDouble("lon")
+            }
+        }
+    }
+
+    private fun persistStopCoordinates() {
+        val json = JSONObject()
+        stopCoordinates.forEach { (key, point) ->
+            if (point.first.isFinite() && point.second.isFinite() && point.first in -90.0..90.0 && point.second in -180.0..180.0)
+                json.put(key, JSONObject().put("lat", point.first).put("lon", point.second))
+        }
+        prefs.edit().putString("stop_coordinates", json.toString()).apply()
+    }
+
+    private fun launchGoogleMapsPicker(title: String, initial: Pair<Double, Double>?, coordinateKey: String) {
+        val center = initial ?: currentDeviceLocation()?.let { it.latitude to it.longitude } ?: (-22.25 to -42.53)
+        prefs.edit().putString("pending_google_coordinate_key", coordinateKey).apply()
+        val uri = Uri.parse("geo:${center.first},${center.second}?q=${center.first},${center.second}(${Uri.encode(title)})")
+        val intent = Intent(Intent.ACTION_VIEW, uri).setPackage("com.google.android.apps.maps")
+        try {
+            startActivity(intent)
+            Toast.makeText(this, "No Google Maps, mantenha o dedo no local desejado e toque em Compartilhar. Depois escolha Rota Fácil.", Toast.LENGTH_LONG).show()
+        } catch (_: Exception) {
+            val fallback = Intent(Intent.ACTION_VIEW, uri)
+            if (fallback.resolveActivity(packageManager) != null) startActivity(fallback)
+            else Toast.makeText(this, "Google Maps não encontrado. Instale ou atualize o aplicativo.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun extractCoordinatesFromMapText(raw: String): Pair<Double, Double>? {
+        val patterns = listOf(
+            Regex("@(-?\\d+(?:\\.\\d+)?),\\s*(-?\\d+(?:\\.\\d+)?)"),
+            Regex("!3d(-?\\d+(?:\\.\\d+)?)!4d(-?\\d+(?:\\.\\d+)?)"),
+            Regex("(?:q|query|ll|center)=(-?\\d+(?:\\.\\d+)?)[,%20]+(-?\\d+(?:\\.\\d+)?)", RegexOption.IGNORE_CASE),
+            Regex("geo:([-?\\d.]+),([-?\\d.]+)", RegexOption.IGNORE_CASE)
+        )
+        for (pattern in patterns) {
+            val match = pattern.find(raw) ?: continue
+            val lat = match.groupValues[1].toDoubleOrNull()
+            val lon = match.groupValues[2].toDoubleOrNull()
+            if (lat != null && lon != null && lat in -90.0..90.0 && lon in -180.0..180.0) return lat to lon
+        }
+        return null
+    }
+
+    private fun handleSharedGoogleMapsIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND) return
+        val shared = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+        if (shared.isBlank()) {
+            Toast.makeText(this, "O Google Maps não enviou um link de localização.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val key = prefs.getString("pending_google_coordinate_key", null)
+        if (key.isNullOrBlank()) {
+            Toast.makeText(this, "Não há ponto aguardando coordenadas. Abra Marcar no mapa primeiro.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val direct = extractCoordinatesFromMapText(shared)
+        if (direct != null) {
+            saveSharedCoordinates(key, direct.first, direct.second)
+            return
+        }
+        val link = Regex("https?://[^\\s]+").find(shared)?.value?.trimEnd('.', ',', ')', ']')
+        if (link == null) {
+            Toast.makeText(this, "Não encontrei coordenadas nesse compartilhamento. No Maps, compartilhe o pino selecionado.", Toast.LENGTH_LONG).show()
+            return
+        }
+        Thread {
+            val resolved = runCatching {
+                val connection = (URL(link).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = true
+                    connectTimeout = 10000
+                    readTimeout = 10000
+                    requestMethod = "GET"
+                    setRequestProperty("User-Agent", "Mozilla/5.0 RotaFacil Android")
+                }
+                try {
+                    connection.responseCode
+                    extractCoordinatesFromMapText(connection.url.toString())
+                } finally { connection.disconnect() }
+            }.getOrNull()
+            runOnUiThread {
+                if (resolved != null) saveSharedCoordinates(key, resolved.first, resolved.second)
+                else Toast.makeText(this, "Não consegui extrair as coordenadas desse link. Tente compartilhar novamente o pino do Google Maps.", Toast.LENGTH_LONG).show()
+            }
+        }.start()
+    }
+
+    private fun saveSharedCoordinates(key: String, lat: Double, lon: Double) {
+        if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) {
+            Toast.makeText(this, "Coordenadas inválidas.", Toast.LENGTH_LONG).show()
+            return
+        }
+        loadSavedStopCoordinates()
+        stopCoordinates[key] = lat to lon
+        persistStopCoordinates()
+        prefs.edit().remove("pending_google_coordinate_key").apply()
+        Toast.makeText(this, "Coordenadas gravadas no ponto selecionado.", Toast.LENGTH_LONG).show()
+        render()
+    }
+
+    private fun importRouteCoordinates() {
+        val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/*", "application/gpx+xml", "application/json", "application/geo+json", "application/vnd.google-earth.kml+xml"))
+            addCategory(Intent.CATEGORY_OPENABLE)
+        }
+        startActivityForResult(Intent.createChooser(intent, "Importar coordenadas (CSV, GPX ou KML)"), 741)
+    }
+
+    private fun coordinateKeyForLabel(value: String, route: RoutePlan): String? {
+        val normalized = java.text.Normalizer.normalize(value.trim().lowercase(Locale.ROOT), java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{Mn}+"), "").replace(Regex("[^a-z0-9]+"), " ").trim()
+        if (normalized in listOf("inicio", "referencia inicial", "start")) return "route-start:" + route.id
+        if (normalized in listOf("final", "referencia final", "destino final", "end")) return "route-end:" + route.id
+        if (value.trim() == "route-start:" + route.id || value.trim() == "route-end:" + route.id) return value.trim()
+        fixedStops.firstOrNull { it.routeId == route.id &&
+            java.text.Normalizer.normalize(it.name.trim().lowercase(Locale.ROOT), java.text.Normalizer.Form.NFD)
+                .replace(Regex("\\p{Mn}+"), "").replace(Regex("[^a-z0-9]+"), " ").trim() == normalized
+        }?.let { return "fixed:" + it.id }
+        return null
+    }
+
+    private fun parseCoordinateImport(raw: String, route: RoutePlan): Int {
+        val imported = mutableMapOf<String, Pair<Double, Double>>()
+        raw.lineSequence().forEach { line ->
+            val cells = line.trim().split(';', '\t').takeIf { it.size >= 3 }
+                ?: line.trim().split(',').takeIf { it.size >= 3 } ?: return@forEach
+            val lat = cells[cells.size - 2].trim().replace(',', '.').toDoubleOrNull()
+            val lon = cells.last().trim().replace(',', '.').toDoubleOrNull()
+            val key = coordinateKeyForLabel(cells.first().trim().trim('"'), route)
+            if (key != null && lat != null && lon != null && lat in -90.0..90.0 && lon in -180.0..180.0) imported[key] = lat to lon
+        }
+        Regex("(?is)<wpt\\b([^>]*)>(.*?)</wpt>").findAll(raw).forEach { m ->
+            val attrs = m.groupValues[1]; val body = m.groupValues[2]
+            val lat = Regex("lat=[\\\"']([^\\\"']+)").find(attrs)?.groupValues?.get(1)?.toDoubleOrNull()
+            val lon = Regex("lon=[\\\"']([^\\\"']+)").find(attrs)?.groupValues?.get(1)?.toDoubleOrNull()
+            val name = Regex("(?is)<name[^>]*>(.*?)</name>").find(body)?.groupValues?.get(1)?.replace(Regex("<[^>]+>"), "")?.trim()
+            val key = name?.let { coordinateKeyForLabel(it, route) }
+            if (key != null && lat != null && lon != null && lat in -90.0..90.0 && lon in -180.0..180.0) imported[key] = lat to lon
+        }
+        Regex("(?is)<Placemark[^>]*>(.*?)</Placemark>").findAll(raw).forEach { m ->
+            val body = m.groupValues[1]
+            val name = Regex("(?is)<name[^>]*>(.*?)</name>").find(body)?.groupValues?.get(1)?.replace(Regex("<[^>]+>"), "")?.trim()
+            val pair = Regex("<coordinates>\\s*(-?[0-9.]+),(-?[0-9.]+)").find(body)
+            val key = name?.let { coordinateKeyForLabel(it, route) }
+            val lon = pair?.groupValues?.get(1)?.toDoubleOrNull()
+            val lat = pair?.groupValues?.get(2)?.toDoubleOrNull()
+            if (key != null && lat != null && lon != null && lat in -90.0..90.0 && lon in -180.0..180.0) imported[key] = lat to lon
+        }
+        stopCoordinates.putAll(imported)
+        persistStopCoordinates()
+        return imported.size
+    }
+
+    private fun handleCoordinateImport(uri: Uri?) {
+        if (uri == null) return
+        val route = routes.firstOrNull { it.id == selectedRouteId } ?: return
+        val raw = runCatching { contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }.getOrNull()
+        if (raw.isNullOrBlank()) {
+            Toast.makeText(this, "Não consegui ler o arquivo.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val count = parseCoordinateImport(raw, route)
+        Toast.makeText(this, if (count > 0) "$count coordenada(s) importada(s)." else
+            "Nenhuma coordenada associada. Use Nome;Latitude;Longitude e nomes iguais aos pontos cadastrados.", Toast.LENGTH_LONG).show()
+        if (count > 0) refreshStopDistances()
+    }
+
+    private fun loadMapEmbed(latitude: Double, longitude: Double, zoom: Int) {
+        val mapUrl = "https://www.google.com/maps?q=${latitude},${longitude}&z=${zoom}&output=embed"
+        val html = """
+            <!doctype html>
+            <html>
+            <head>
+              <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+              <style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden}iframe{display:block;width:100%;height:100%;border:0}</style>
+            </head>
+            <body>
+              <iframe title="Mapa do Rota Fácil" src="$mapUrl" allowfullscreen loading="lazy"></iframe>
+            </body>
+            </html>
+        """.trimIndent()
+        mapWebView?.post {
+            mapWebView?.loadDataWithBaseURL("https://www.google.com/", html, "text/html", "UTF-8", null)
+        }
+    }
+
+    private fun loadMapAt(location: android.location.Location) {
+        loadMapEmbed(location.latitude, location.longitude, 16)
+        Toast.makeText(this, "Mapa centralizado na sua posição.", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun centerMapOnCurrentLocation() {
+        if (!hasLocationPermission()) {
+            requestMapLocationPermission()
+            return
+        }
+        val manager = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
+        val loc = currentDeviceLocation()
+        if (loc != null) {
+            loadMapAt(loc)
+            return
+        }
+        val provider = runCatching {
+            when {
+                manager.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) -> android.location.LocationManager.GPS_PROVIDER
+                manager.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER) -> android.location.LocationManager.NETWORK_PROVIDER
+                else -> null
+            }
+        }.getOrNull()
+        if (provider == null) {
+            requestMapLocationPermission()
+            return
+        }
+        Toast.makeText(this, "Obtendo sua posição GPS…", Toast.LENGTH_LONG).show()
+        runCatching {
+            manager.requestSingleUpdate(provider, { fresh -> loadMapAt(fresh) }, mainLooper)
+        }.onFailure {
+            Toast.makeText(this, "Não foi possível obter a posição. Confira as permissões e o GPS do aparelho.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun bottomNavigation(): LinearLayout {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(navy)
+            setPadding(dp(5), dp(5), dp(5), dp(4))
+        }
+        val items = listOf("⊕" to "Mapa", "⌘" to "Rotas", "▤" to "Histórico", "▥" to "Relatórios", "⚙" to "Configurações")
+        items.forEachIndexed { index, pair ->
+            val active = index == 0
+            val cell = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                isClickable = true
+                setOnClickListener {
+                    when (index) {
+                        0 -> { selectedRouteId = selectedRouteId; render() }
+                        1 -> routesPageDialog()
+                        2 -> showAllStopsDialog(routes.firstOrNull { it.id == selectedRouteId })
+                        3 -> showReportsDialog()
+                        4 -> showSettingsDialog()
+                    }
+                }
+            }
+            cell.addView(label(pair.first, 21f, if (active) cyan else Color.WHITE, true).apply { gravity = Gravity.CENTER })
+            cell.addView(label(pair.second, 9f, if (active) cyan else Color.WHITE, true).apply { gravity = Gravity.CENTER })
+            bar.addView(cell, LinearLayout.LayoutParams(0, -1, 1f))
+            if (index < items.lastIndex) bar.addView(View(this).apply { setBackgroundColor(Color.rgb(93, 125, 151)) },
+                LinearLayout.LayoutParams(dp(1), dp(42)).apply { gravity = Gravity.CENTER_VERTICAL })
+        }
+        return bar
+    }
+
+    private fun routesPageDialog() {
+        if (routes.isEmpty()) {
+            showStyledMenu("Meus roteiros", listOf("＋ Novo roteiro", "⇩ Importar roteiro")) { which ->
+                if (which == 0) addRoute() else importRouteDialog()
+            }
+            return
+        }
+        val names = routes.map { it.name }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("Gerenciar roteiros").setItems(names) { _, which ->
+            val route = routes.getOrNull(which) ?: return@setItems
+            showStyledMenu(route.name, listOf("Selecionar roteiro", "Compartilhar", "Editar", "Excluir")) { action ->
+                when (action) {
+                    0 -> selectedRoutePage(route)
+                    1 -> shareRoute(route)
+                    2 -> addRoute(route)
+                    3 -> AlertDialog.Builder(this)
+                        .setMessage("Excluir este roteiro e os dados de aprendizado associados a ele? Esta ação não poderá ser desfeita.")
+                        .setNegativeButton("Cancelar", null)
+                        .setPositiveButton("Excluir") { _, _ -> deleteRoute(route) }
+                        .show()
+                }
+            }
+        }.setPositiveButton("＋ Novo roteiro") { _, _ -> addRoute() }
+            .setNeutralButton("⇩ Importar") { _, _ -> importRouteDialog() }
+            .setNegativeButton("Fechar", null).show()
+    }
+
+    private fun showReportsDialog() {
+        val done = deliveries.count { it.completed }
+        val pending = deliveries.size - done
+        val routeId = selectedRouteId.orEmpty()
+        val confirmations = JSONArray(prefs.getString("delivery_confirmations", "[]"))
+        val byDay = (0 until confirmations.length()).mapNotNull { confirmations.optJSONObject(it) }
+            .filter { it.optString("routeId") == routeId }
+            .groupBy { it.optString("dayKey", "") }
+        val historyText = byDay.entries.sortedByDescending { it.key }.take(7).joinToString("\n") { entry ->
+            val day = entry.key
+            val records = entry.value
+            val times = records.map { it.optLong("confirmedAt", 0L) }.filter { it > 0L }
+            val elapsed = if (times.size >= 2) (times.max() - times.min()) / 60000L else 0L
+            val date = if (day.length == 8) day.substring(6, 8) + "/" + day.substring(4, 6) + "/" + day.substring(0, 4) else day
+            date + " • " + records.size + " confirmações" +
+                if (elapsed > 0) " • " + (elapsed / 60) + "h " + (elapsed % 60) + "min entre a primeira e a última" else ""
+        }
+        val stats = runCatching { JSONObject(prefs.getString("stop_service_stats", "{}") ?: "{}") }.getOrDefault(JSONObject())
+        val slowStops = mutableListOf<Pair<String, Double>>()
+        val keys = stats.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            if (key.startsWith(routeId + "::")) {
+                val average = stats.optJSONObject(key)?.optDouble("averageMinutes", 0.0) ?: 0.0
+                slowStops.add(key.removePrefix(routeId + "::").replace('|', ' ') to average)
+            }
+        }
+        val slowText = slowStops.sortedByDescending { it.second }.take(3).joinToString("\n") {
+            "• " + it.first + ": " + String.format(Locale("pt", "BR"), "%.1f min", it.second)
+        }
+        val message = "Objetos importados: ${deliveries.size}\nEntregues: $done\nPendentes: $pending" +
+            "\n\nÚltimos dias:\n" + historyText.ifBlank { "Sem histórico suficiente." } +
+            "\n\nAtendimentos mais demorados (paradas cronometradas):\n" + slowText.ifBlank { "Ainda sem medições." }
+        AlertDialog.Builder(this).setTitle("Relatório do roteiro")
+            .setMessage(message).setPositiveButton("Fechar", null).show()
+    }
+
+    private fun showStyledMenu(title: String, options: List<String>, footer: String? = null, onFooter: (() -> Unit)? = null, onSelect: (Int) -> Unit) {
+        val dialog = android.app.Dialog(this)
+        val outer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = rounded(Color.rgb(248, 250, 252), 20)
+        }
+        outer.addView(label(title, 19f, Color.WHITE, true).apply {
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = rounded(navy, 14)
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        options.forEachIndexed { index, option ->
+            val item = modernButton(option + "   ›", {
+                dialog.dismiss()
+                onSelect(index)
+            }, false).apply {
+                textSize = 14f
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(16), dp(12), dp(12), dp(12))
+                background = rounded(Color.WHITE, 13)
+                elevation = dp(1).toFloat()
+            }
+            outer.addView(item, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(7) })
+        }
+        if (footer != null && onFooter != null) {
+            outer.addView(modernButton(footer, {
+                dialog.dismiss()
+                onFooter()
+            }, true), LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(4) })
+        }
+        outer.addView(modernButton("Fechar", { dialog.dismiss() }, false), LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(6) })
+        dialog.setContentView(outer)
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dialog.show()
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.90f).toInt(), -2)
+    }
+
+    private fun showSettingsDialog() {
+        showStyledMenu("Configurações", listOf("Gerenciar rotas", "Pontos diários", "Importar coordenadas", "Liberar novo carregamento", "Finalizar rota e apagar lista atual")) { which ->
+            when (which) { 0 -> routesPageDialog(); 1 -> manageFixedStops(); 2 -> importRouteCoordinates(); 3 -> chooseNewLoad(); 4 -> finishCurrentRoute() }
+        }
+    }
+
+
+    private fun chooseNewLoad() {
+        val routeId = selectedRouteId ?: run { Toast.makeText(this, "Selecione um roteiro primeiro.", Toast.LENGTH_LONG).show(); return }
+        showStyledMenu("Novo carregamento", listOf("Carregar PDF", "Colar lista")) { which ->
+            if (which == 0) choosePdf(routeId) else pasteDeliveriesDialog()
+        }
+    }
+
+    private fun finishCurrentRoute() {
+        AlertDialog.Builder(this).setTitle("Finalizar rota")
+            .setMessage("Apagar a lista atual e liberar uma nova importação? O histórico de entregas e os pontos GPS aprendidos não serão apagados.")
+            .setNegativeButton("Cancelar", null).setPositiveButton("Finalizar e limpar") { _, _ ->
+                deliveries.clear(); stopDistances.clear(); stopOrder.clear()
+                prefs.edit().remove("loaded_route_id").apply()
+                saveData(); render()
+                Toast.makeText(this, "Rota finalizada. Carregue uma nova lista.", Toast.LENGTH_LONG).show()
+            }.show()
+    }
+
+    private fun manageFixedStops() {
+        val current = fixedStops.filter { it.routeId == selectedRouteId }.sortedBy { it.startTime }
+        val entries = current.map { "${it.startTime}–${it.endTime} • ${it.name}" }.toTypedArray()
+        if (current.isEmpty()) {
+            showStyledMenu("Pontos diários", emptyList(), "＋ Adicionar", { editFixedStop(null) }) { }
+        } else {
+            showStyledMenu("Pontos diários", entries.toList(), "＋ Adicionar", { editFixedStop(null) }) { which ->
+                val item = current[which]
+                showStyledMenu(item.name, listOf("Editar", "Excluir")) { action ->
+                    if (action == 0) editFixedStop(item)
+                    else AlertDialog.Builder(this).setMessage("Excluir esta parada recorrente?")
+                        .setNegativeButton("Cancelar", null).setPositiveButton("Excluir") { _, _ -> fixedStops.removeAll { it.id == item.id }; saveData(); render() }.show()
+                }
+            }
+        }
+    }
+
+    private fun fixedStopDayKey(): String = java.text.SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(java.util.Date())
+
+    private fun isFixedStopConfirmed(stop: FixedStop): Boolean {
+        val raw = JSONArray(prefs.getString("fixed_stop_confirmations", "[]"))
+        val day = fixedStopDayKey()
+        return (0 until raw.length()).any { i ->
+            val entry = raw.optJSONObject(i)
+            entry?.optString("fixedStopId") == stop.id &&
+                entry.optString("routeId") == stop.routeId && entry.optString("dayKey") == day
+        }
+    }
+
+    private fun confirmFixedStop(stop: FixedStop, route: RoutePlan) {
+        val manager = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
+        val location = runCatching {
+            manager.getProviders(true).mapNotNull { provider ->
+                runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
+            }.filter { it.accuracy <= 100f }.maxByOrNull { it.time }
+        }.getOrNull()
+        if (location == null) {
+            Toast.makeText(this, "Não foi possível obter uma posição GPS confiável. Aguarde o GPS e tente novamente.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val history = JSONArray(prefs.getString("fixed_stop_confirmations", "[]"))
+        if (isFixedStopConfirmed(stop)) {
+            Toast.makeText(this, "Este ponto diário já foi confirmado hoje.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        history.put(JSONObject()
+            .put("fixedStopId", stop.id)
+            .put("routeId", route.id)
+            .put("routeName", route.name)
+            .put("dayKey", fixedStopDayKey())
+            .put("name", stop.name)
+            .put("address", stop.address)
+            .put("number", stop.number)
+            .put("cep", stop.cep)
+            .put("latitude", location.latitude)
+            .put("longitude", location.longitude)
+            .put("accuracy", location.accuracy)
+            .put("confirmedAt", System.currentTimeMillis()))
+        val key = "fixed:" + stop.id
+        finishStopService(route, key)
+        stopCoordinates[key] = location.latitude to location.longitude
+        val coordinates = JSONObject()
+        stopCoordinates.forEach { (k, point) -> coordinates.put(k, JSONObject().put("lat", point.first).put("lon", point.second)) }
+        prefs.edit()
+            .putString("fixed_stop_confirmations", history.toString())
+            .putString("stop_coordinates", coordinates.toString())
+            .apply()
+        // Toda confirmação atualiza também a posição de referência da rota.
+        activeRoute = route
+        saveGpsSample(route.id, location)
+        showDistribution(route, location)
+        content.post { if (!distanceLookupRunning) refreshStopDistances() }
+        Toast.makeText(this, "Ponto diário confirmado. GPS atualizado e rota recalculada; ele volta amanhã.", Toast.LENGTH_LONG).show()
+    }
+
+    private var pendingNewDailyPointId: String = ""
+
+    private fun editFixedStop(existing: FixedStop?) {
+        loadSavedStopCoordinates()
+        if (existing == null) pendingNewDailyPointId = UUID.randomUUID().toString()
+        val name = EditText(this).apply { hint = "Nome do ponto"; setText(existing?.name ?: "") }
+        val address = EditText(this).apply { hint = "Logradouro"; setText(existing?.address ?: "") }
+        val number = EditText(this).apply { hint = "Número"; setText(existing?.number ?: "") }
+        val cep = EditText(this).apply { hint = "CEP"; setText(existing?.cep ?: ""); inputType = 2 }
+        val startTime = EditText(this).apply { hint = "Horário previsto (HH:MM)"; setText(existing?.startTime ?: "08:00"); inputType = android.text.InputType.TYPE_CLASS_DATETIME or android.text.InputType.TYPE_DATETIME_VARIATION_TIME }
+        val endTime = EditText(this).apply { hint = "Limite de chegada (HH:MM)"; setText(existing?.endTime ?: "09:00"); inputType = android.text.InputType.TYPE_CLASS_DATETIME or android.text.InputType.TYPE_DATETIME_VARIATION_TIME }
+        val mapButton = modernButton("⌖  Escolher no Google Maps", { launchGoogleMapsPicker("Ponto diário", existing?.let { stopCoordinates["fixed:" + it.id] }, "fixed:" + (existing?.id ?: pendingNewDailyPointId)) }, true)
+        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(6), dp(18), 0); addView(name); addView(address); addView(number); addView(cep); addView(mapButton); addView(label("PREVISÃO DE CHEGADA", 11f, blue, true)); addView(startTime); addView(endTime) }
+        AlertDialog.Builder(this).setTitle(if (existing == null) "Novo ponto diário" else "Editar ponto diário").setView(form)
+            .setNegativeButton("Cancelar", null).setPositiveButton("Salvar") { _, _ ->
+                val start = startTime.text.toString().trim()
+                val end = endTime.text.toString().trim()
+                if (selectedRouteId.isNullOrBlank()) { Toast.makeText(this, "Selecione um roteiro antes de cadastrar um ponto diário.", Toast.LENGTH_LONG).show(); return@setPositiveButton }
+                if (name.text.isBlank() || address.text.isBlank() || number.text.isBlank() || (!Regex("^(?:[01][0-9]|2[0-3]):[0-5][0-9]$").matches(start) || !Regex("^(?:[01][0-9]|2[0-3]):[0-5][0-9]$").matches(end) || start >= end)) {
+                    Toast.makeText(this, "Informe nome, endereço, número e uma previsão válida (horário previsto antes do limite).", Toast.LENGTH_LONG).show(); return@setPositiveButton
+                }
+                val item = FixedStop(existing?.id ?: pendingNewDailyPointId, selectedRouteId.orEmpty(), name.text.toString().trim(), address.text.toString().trim(), number.text.toString().trim(), cep.text.toString().trim(), start, end)
+                fixedStops.removeAll { it.id == item.id }; fixedStops.add(item); saveData(); render()
+            }.show()
+    }
+
+    private fun rounded(color: Int, radius: Int = 18): android.graphics.drawable.GradientDrawable =
+        android.graphics.drawable.GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(radius).toFloat()
+        }
+
+    private fun sectionTitle(value: String, trailing: String? = null): LinearLayout {
+        val line = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val mark = TextView(this).apply {
-            text = "↗"
-            textSize = 28f
+        line.addView(label(value, 16f, navy, true), LinearLayout.LayoutParams(0, -2, 1f))
+        if (trailing != null) line.addView(label(trailing, 11f, muted))
+        return line
+    }
+
+    private fun modernButton(value: String, action: () -> Unit, primary: Boolean = false): TextView =
+        TextView(this).apply {
+            text = value
+            textSize = 13f
+            includeFontPadding = false
             gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            setBackgroundColor(cyan)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTextColor(if (primary) Color.WHITE else navy)
+            setPadding(dp(12), dp(7), dp(12), dp(7))
+            background = rounded(if (primary) blue else Color.rgb(232, 239, 246), 14)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { action() }
         }
-        header.addView(mark, LinearLayout.LayoutParams(dp(48), dp(48)))
-        val brand = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), 0, 0, 0)
-        }
-        brand.addView(label("ROTA FÁCIL", 21f, navy, true))
-        brand.addView(label("Organização inteligente de entregas", 12f, muted))
-        header.addView(brand)
-        root.addView(header)
-        val nav = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(12), 0, dp(8))
-        }
-        listOf("INÍCIO", "IMPORTAR", "ROTEIROS").forEach { tab ->
-            val b = TextView(this).apply {
-                text = tab
-                gravity = Gravity.CENTER
-                textSize = 11f
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-                setTextColor(if (page == tab) Color.WHITE else navy)
-                setPadding(dp(8), dp(12), dp(8), dp(12))
-                setBackgroundColor(if (page == tab) blue else Color.rgb(225, 233, 241))
-                setOnClickListener { page = tab; render() }
-            }
-            nav.addView(b, LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(5) })
-        }
-        root.addView(nav)
-        val scroll = ScrollView(this)
-        content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(8), 0, dp(18))
-        }
-        scroll.addView(content)
-        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        setContentView(root)
-        when (page) {
-            "DISTRIBUICAO" -> activeRoute?.let { selectedRoutePage(it) } ?: routesPage()
-            "IMPORTAR" -> importPage()
-            "ROTEIROS" -> routesPage()
-            else -> homePage()
-        }
+
+    private fun surface(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(14), dp(14), dp(14), dp(14))
+        background = rounded(Color.WHITE, 20)
+        elevation = dp(2).toFloat()
     }
 
     private fun panel(title: String, subtitle: String? = null) {
@@ -153,18 +952,1019 @@ class MainActivity : Activity() {
         content.addView(box, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
     }
 
+    private fun stopKey(items: List<Delivery>): String {
+        val first = items.first()
+        return listOf(first.address.trim().lowercase(Locale.ROOT), first.number.trim().lowercase(Locale.ROOT), first.cep.trim()).joinToString("|")
+    }
+
+    private fun distanceLabel(meters: Float?): String {
+        if (meters == null || !meters.isFinite()) return "Distância pendente"
+        return if (meters < 1000f) "${Math.round(meters)} m"
+        else String.format(Locale("pt", "BR"), "%.1f km", meters / 1000f)
+    }
+
+    // Abrevia o tipo de logradouro e títulos frequentes; o número do imóvel
+    // é exibido em um campo separado para nunca ser cortado pelo texto da rua.
+    private fun abbreviateStreet(value: String): String {
+        var result = value.trim().replace(Regex("\\s+"), " ")
+        val prefixes = listOf(
+            "Avenida" to "Av.", "Rua" to "R.", "Travessa" to "Tv.",
+            "Estrada" to "Est.", "Rodovia" to "Rod.", "Praça" to "Pç.",
+            "Alameda" to "Al.", "Largo" to "Lg.", "Viela" to "Vl.",
+            "Conjunto" to "Cj.", "Servidão" to "Serv."
+        )
+        prefixes.forEach { (full, short) ->
+            result = result.replace(Regex("(?i)^" + Regex.escape(full) + "\\b"), short)
+        }
+        val titles = listOf(
+            "Professor" to "Prof.", "Professora" to "Profa.", "Doutor" to "Dr.",
+            "Doutora" to "Dra.", "Coronel" to "Cel.", "General" to "Gen.",
+            "Presidente" to "Pres.", "Comendador" to "Com."
+        )
+        titles.forEach { (full, short) ->
+            result = result.replace(Regex("(?i)\\b" + Regex.escape(full) + "\\b"), short)
+        }
+        return result
+    }
+
+    private fun onDeliveryListLoaded(routeId: String, found: List<Delivery>) {
+        selectedRouteId = routeId
+        activeRoute = routes.firstOrNull { it.id == routeId }
+        deliveries.clear()
+        deliveries.addAll(found)
+        // Força um novo cálculo conjunto: entregas importadas + pontos diários
+        // diários vinculados ao roteiro selecionado.
+        stopDistances.clear()
+        stopOrder.clear()
+        prefs.edit()
+            .putString("loaded_route_id", routeId)
+            .putString("selected_route_id", routeId)
+            .apply()
+        saveData()
+    }
+
+    private fun refreshStopDistances() {
+        if (distanceLookupRunning) {
+            Toast.makeText(this, "Já estou recalculando a rota.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val route = routes.firstOrNull { it.id == selectedRouteId } ?: routes.firstOrNull()
+        if (route == null) {
+            Toast.makeText(this, "Cadastre ou selecione um roteiro primeiro.", Toast.LENGTH_LONG).show()
+            return
+        }
+
+        val pendingGroups = deliveries.filter { !it.completed }.groupBy {
+            listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|")
+        }
+        val pendingFixed = fixedStops.filter { it.routeId == route.id && !isFixedStopConfirmed(it) }
+        if (pendingGroups.isEmpty() && pendingFixed.isEmpty()) {
+            Toast.makeText(this, "Não há paradas pendentes para calcular.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        // A posição atual do aparelho é sempre a referência do cálculo e das distâncias
+        // exibidas nos cartões; o início cadastrado continua sendo uma referência da rota,
+        // mas nunca substitui o GPS como origem de uma atualização.
+        if (!hasLocationPermission()) {
+            requestPermissions(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION), 734)
+            return
+        }
+        val gpsOrigin = currentDeviceLocation()
+        if (gpsOrigin == null || System.currentTimeMillis() - gpsOrigin.time > 10L * 60L * 1000L) {
+            Toast.makeText(this, "Não consegui obter uma posição GPS atualizada. Ative o GPS e tente novamente.", Toast.LENGTH_LONG).show()
+            centerMapOnCurrentLocation()
+            return
+        }
+
+        if (pendingGroups.size + pendingFixed.size > 98) {
+            Toast.makeText(this, "O serviço de rotas aceita até 98 paradas por cálculo nesta versão. Reduza a lista para continuar.", Toast.LENGTH_LONG).show()
+            return
+        }
+
+        distanceLookupRunning = true
+        Toast.makeText(this, "Atualizando...", Toast.LENGTH_SHORT).show()
+        Thread {
+            try {
+                val geocoder = android.location.Geocoder(this, Locale("pt", "BR"))
+                runCatching { JSONObject(prefs.getString("stop_coordinates", "{}") ?: "{}") }.getOrNull()?.let { saved ->
+                    saved.keys().forEach { key ->
+                        val point = saved.optJSONObject(key) ?: return@forEach
+                        if (point.has("lat") && point.has("lon")) {
+                            stopCoordinates[key] = point.optDouble("lat") to point.optDouble("lon")
+                        }
+                    }
+                }
+
+                val confirmations = runCatching {
+                    JSONArray(prefs.getString("delivery_confirmations", "[]"))
+                }.getOrDefault(JSONArray())
+
+                fun normalizeAddressPart(value: String): String =
+                    java.text.Normalizer.normalize(value.trim().lowercase(Locale.ROOT), java.text.Normalizer.Form.NFD)
+                        .replace(Regex("\\p{Mn}+"), "")
+                        .replace(Regex("[^a-z0-9]+"), " ")
+                        .trim()
+
+                fun geocode(key: String, address: String, number: String, cep: String): Pair<Double, Double>? {
+                    stopCoordinates[key]?.let { return it }
+                    if (address.isBlank()) return null
+                    val query = listOf(address, number, cep, "Brasil").filter { it.isNotBlank() }.joinToString(", ")
+                    val result = runCatching {
+                        @Suppress("DEPRECATION")
+                        geocoder.getFromLocationName(query, 1)?.firstOrNull()
+                    }.getOrNull() ?: return null
+                    val point = result.latitude to result.longitude
+                    stopCoordinates[key] = point
+                    return point
+                }
+
+                val coordinateSamples = mutableMapOf<String, MutableList<Triple<Double, Double, Double>>>()
+                for (i in 0 until confirmations.length()) {
+                    val record = confirmations.optJSONObject(i) ?: continue
+                    if (record.optString("routeId") != route.id) continue
+                    val key = record.optString("stopKey")
+                    val lat = record.optDouble("latitude", Double.NaN)
+                    val lon = record.optDouble("longitude", Double.NaN)
+                    val accuracy = record.optDouble("accuracy", Double.POSITIVE_INFINITY)
+                    if (key.isBlank() || !lat.isFinite() || !lon.isFinite() ||
+                        lat !in -90.0..90.0 || lon !in -180.0..180.0 || accuracy > 50.0) continue
+                    coordinateSamples.getOrPut(key) { mutableListOf() }.add(Triple(lat, lon, accuracy))
+                }
+                coordinateSamples.forEach { (key, samples) ->
+                    val weights = samples.map { 1.0 / (it.third.coerceAtLeast(5.0) * it.third.coerceAtLeast(5.0)) }
+                    val totalWeight = weights.sum()
+                    if (totalWeight > 0.0) {
+                        val latitude = samples.indices.sumOf { samples[it].first * weights[it] } / totalWeight
+                        val longitude = samples.indices.sumOf { samples[it].second * weights[it] } / totalWeight
+                        stopCoordinates[key] = latitude to longitude
+                    }
+                }
+
+                pendingGroups.forEach { (key, group) ->
+                    if (stopCoordinates[key] == null) {
+                        val first = group.first()
+                        val street = normalizeAddressPart(first.address)
+                        val number = normalizeAddressPart(first.number)
+                        val cep = normalizeAddressPart(first.cep)
+                        val historical = (0 until confirmations.length()).mapNotNull { i ->
+                            val record = confirmations.optJSONObject(i) ?: return@mapNotNull null
+                            if (record.optString("routeId") != route.id) return@mapNotNull null
+                            val lat = record.optDouble("latitude", Double.NaN)
+                            val lon = record.optDouble("longitude", Double.NaN)
+                            val accuracy = record.optDouble("accuracy", Double.POSITIVE_INFINITY)
+                            if (!lat.isFinite() || !lon.isFinite() || accuracy > 50.0 ||
+                                lat !in -90.0..90.0 || lon !in -180.0..180.0) return@mapNotNull null
+                            val oldStreet = normalizeAddressPart(record.optString("address"))
+                            val oldCep = normalizeAddressPart(record.optString("cep"))
+                            val oldNumber = normalizeAddressPart(record.optString("number"))
+                            val sameStreet = street.isNotBlank() && oldStreet == street
+                            val sameCep = cep.isBlank() || oldCep.isBlank() || oldCep == cep
+                            if (!sameStreet || !sameCep) return@mapNotNull null
+                            Triple(if (number.isNotBlank() && number == oldNumber) 0 else 1, lat to lon, accuracy)
+                        }.sortedWith(compareBy<Triple<Int, Pair<Double, Double>, Double>> { it.first }.thenBy { it.third })
+                            .firstOrNull()
+                        if (historical != null) stopCoordinates[key] = historical.second
+                        else geocode(key, first.address, first.number, first.cep)
+                    }
+                }
+
+                pendingFixed.forEach { fixed ->
+                    val key = "fixed:" + fixed.id
+                    if (stopCoordinates[key] == null) {
+                        val history = runCatching { JSONArray(prefs.getString("fixed_stop_confirmations", "[]")) }.getOrDefault(JSONArray())
+                        for (i in history.length() - 1 downTo 0) {
+                            val record = history.optJSONObject(i) ?: continue
+                            if (record.optString("fixedStopId") != fixed.id || record.optString("routeId") != route.id) continue
+                            val lat = record.optDouble("latitude", Double.NaN)
+                            val lon = record.optDouble("longitude", Double.NaN)
+                            if (lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0) {
+                                stopCoordinates[key] = lat to lon
+                                break
+                            }
+                        }
+                    }
+                    if (stopCoordinates[key] == null) geocode(key, fixed.address, fixed.number, fixed.cep)
+                }
+
+                val endKey = "route-end:" + route.id
+                val endPoint = geocode(endKey, route.endStreet, route.endNumber, route.endCep)
+                    ?: throw IllegalStateException("Não consegui localizar a referência final cadastrada. Confira o endereço e o CEP.")
+                val originPoint = gpsOrigin.latitude to gpsOrigin.longitude
+
+                data class RouteNode(val key: String, val point: Pair<Double, Double>, val fixed: FixedStop?)
+                val nodes = mutableListOf<RouteNode>()
+                pendingGroups.forEach { (key, group) ->
+                    val point = stopCoordinates[key] ?: return@forEach
+                    nodes.add(RouteNode(key, point, null))
+                }
+                pendingFixed.forEach { fixed ->
+                    val key = "fixed:" + fixed.id
+                    val point = stopCoordinates[key] ?: return@forEach
+                    nodes.add(RouteNode(key, point, fixed))
+                }
+                if (nodes.size + 2 > 100) throw IllegalStateException("Há pontos demais para uma única matriz de trajetos. Divida a lista.")
+                
+                val allPoints = mutableListOf<Pair<Double, Double>>()
+                allPoints.add(originPoint)
+                nodes.forEach { allPoints.add(it.point) }
+                allPoints.add(endPoint)
+                val coordinatePath = allPoints.joinToString(";") { (lat, lon) -> lon.toString() + "," + lat.toString() }
+                val endpoint = URL("https://router.project-osrm.org/table/v1/driving/" + coordinatePath + "?annotations=duration,distance")
+                val connection = (endpoint.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 15000
+                    readTimeout = 30000
+                    setRequestProperty("User-Agent", "RotaFacil-Android/1.0")
+                }
+                val response = try {
+                    val status = connection.responseCode
+                    if (status !in 200..299) throw IllegalStateException("O serviço de rotas respondeu com erro (" + status + ").")
+                    connection.inputStream.bufferedReader().use { it.readText() }
+                } finally {
+                    connection.disconnect()
+                }
+                val matrix = JSONObject(response)
+                if (matrix.optString("code") != "Ok") throw IllegalStateException("Não foi possível calcular os trajetos pelas ruas.")
+                val durations = matrix.optJSONArray("durations") ?: throw IllegalStateException("O serviço não retornou os tempos de percurso.")
+                val distances = matrix.optJSONArray("distances") ?: throw IllegalStateException("O serviço não retornou as distâncias pelas ruas.")
+
+                val now = java.util.Calendar.getInstance()
+                val startMinute = now.get(java.util.Calendar.HOUR_OF_DAY) * 60.0 +
+                    now.get(java.util.Calendar.MINUTE) + now.get(java.util.Calendar.SECOND) / 60.0
+
+                fun parseClock(value: String, fallback: Int): Int {
+                    val parts = value.split(":")
+                    if (parts.size != 2) return fallback
+                    val hour = parts[0].toIntOrNull() ?: return fallback
+                    val minute = parts[1].toIntOrNull() ?: return fallback
+                    if (hour !in 0..23 || minute !in 0..59) return fallback
+                    return hour * 60 + minute
+                }
+
+                // Zonas locais: agrupamento geográfico inicial de 200 m.
+                fun directMeters(a: Pair<Double, Double>, b: Pair<Double, Double>): Double {
+                    val lat1 = Math.toRadians(a.first)
+                    val lat2 = Math.toRadians(b.first)
+                    val dLat = lat2 - lat1
+                    val dLon = Math.toRadians(b.second - a.second)
+                    val h = kotlin.math.sin(dLat / 2) * kotlin.math.sin(dLat / 2) +
+                        kotlin.math.cos(lat1) * kotlin.math.cos(lat2) *
+                        kotlin.math.sin(dLon / 2) * kotlin.math.sin(dLon / 2)
+                    return 6371000.0 * 2.0 * kotlin.math.atan2(kotlin.math.sqrt(h), kotlin.math.sqrt(1.0 - h))
+                }
+                val regionParent = IntArray(nodes.size) { it }
+                fun regionRoot(value: Int): Int {
+                    var root = value
+                    while (regionParent[root] != root) root = regionParent[root]
+                    var current = value
+                    while (regionParent[current] != current) {
+                        val next = regionParent[current]
+                        regionParent[current] = root
+                        current = next
+                    }
+                    return root
+                }
+                for (i in nodes.indices) for (j in i + 1 until nodes.size) {
+                    if (directMeters(nodes[i].point, nodes[j].point) <= 200.0) {
+                        val a = regionRoot(i)
+                        val b = regionRoot(j)
+                        if (a != b) regionParent[b] = a
+                    }
+                }
+                val regionOf = IntArray(nodes.size) { regionRoot(it) }
+                val initialRegion = nodes.indices.minByOrNull { directMeters(originPoint, nodes[it].point) }
+                    ?.let { regionOf[it] }
+
+                data class RouteScore(
+                    val cost: Double, val elapsed: Double, val travel: Double,
+                    val waiting: Double, val late: Double, val lateStops: Int
+                )
+                fun evaluate(order: List<Int>): RouteScore {
+                    var clock = startMinute
+                    var elapsed = 0.0
+                    var travel = 0.0
+                    var waiting = 0.0
+                    var late = 0.0
+                    var lateStops = 0
+                    var current = 0
+                    order.forEach { nodeIndex ->
+                        val target = nodeIndex + 1
+                        val row = durations.optJSONArray(current) ?: return RouteScore(Double.POSITIVE_INFINITY, elapsed, travel, waiting, late, lateStops)
+                        val seconds = row.optDouble(target, Double.NaN)
+                        if (!seconds.isFinite()) return RouteScore(Double.POSITIVE_INFINITY, elapsed, travel, waiting, late, lateStops)
+                        val minutes = seconds / 60.0
+                        travel += minutes
+                        elapsed += minutes
+                        clock += minutes
+                        val fixed = nodes[nodeIndex].fixed
+                        if (fixed != null) {
+                            val windowStart = parseClock(fixed.startTime, 0).toDouble()
+                            val windowEnd = parseClock(fixed.endTime, 1439).toDouble()
+                            if (clock < windowStart) {
+                                val wait = windowStart - clock
+                                waiting += wait
+                                elapsed += wait
+                                clock += wait
+                            }
+                            if (clock > windowEnd + 1.0) {
+                                lateStops++
+                                late += clock - windowEnd
+                            }
+                            val serviceMinutes = learnedServiceMinutes(route.id, nodes[nodeIndex].key, 10.0)
+                            elapsed += serviceMinutes
+                            clock += serviceMinutes
+                        } else {
+                            val serviceMinutes = learnedServiceMinutes(route.id, nodes[nodeIndex].key, 5.0)
+                            elapsed += serviceMinutes
+                            clock += serviceMinutes
+                        }
+                        current = target
+                    }
+                    val finalRow = durations.optJSONArray(current) ?: return RouteScore(Double.POSITIVE_INFINITY, elapsed, travel, waiting, late, lateStops)
+                    val finalSeconds = finalRow.optDouble(nodes.size + 1, Double.NaN)
+                    if (!finalSeconds.isFinite()) return RouteScore(Double.POSITIVE_INFINITY, elapsed, travel, waiting, late, lateStops)
+                    val finalMinutes = finalSeconds / 60.0
+                    travel += finalMinutes
+                    elapsed += finalMinutes
+                    // A janela é um intervalo permitido: chegar em qualquer minuto entre
+            // início e fim é pontual. Penaliza fortemente apenas ultrapassar o limite;
+            // o atendimento continua somado ao tempo total da rota.
+                    // Maximiza primeiro compromissos dentro da janela; depois reduz atraso.
+                    val cost = lateStops * 1000000.0 + late * 10000.0 + elapsed
+                    return RouteScore(cost, elapsed, travel, waiting, late, lateStops)
+                }
+
+                // Estima o custo de concluir a zona atual antes de sair dela.
+                fun estimateRegion(startMatrixIndex: Int, regionNodes: List<Int>): Triple<Double, Double, Int> {
+                    val left = regionNodes.toMutableSet()
+                    var current = startMatrixIndex
+                    var minutes = 0.0
+                    var meters = 0.0
+                    while (left.isNotEmpty()) {
+                        val row = durations.optJSONArray(current) ?: break
+                        val next = left.minByOrNull { row.optDouble(it + 1, Double.POSITIVE_INFINITY) } ?: break
+                        val seconds = row.optDouble(next + 1, Double.NaN)
+                        val distanceRow = distances.optJSONArray(current)
+                        val distance = distanceRow?.optDouble(next + 1, Double.NaN) ?: Double.NaN
+                        if (!seconds.isFinite() || !distance.isFinite()) break
+                        minutes += seconds / 60.0
+                        meters += distance
+                        minutes += learnedServiceMinutes(route.id, nodes[next].key, if (nodes[next].fixed != null) 10.0 else 5.0)
+                        current = next + 1
+                        left.remove(next)
+                    }
+                    return Triple(minutes, meters, current)
+                }
+
+                data class RoadPattern(val repeated: Int, val prematureAnchorPassages: Int)
+
+                // Detecta repetição de ruas e passagem antecipada pelo corredor final
+                // de acesso a uma âncora com horário programado.
+                fun analyzeRoadPattern(candidateOrder: List<Int>): RoadPattern {
+                    val points = mutableListOf<Pair<Double, Double>>()
+                    points.add(originPoint)
+                    candidateOrder.forEach { points.add(nodes[it].point) }
+                    points.add(endPoint)
+                    val path = points.joinToString(";") { (lat, lon) -> lon.toString() + "," + lat.toString() }
+                    val url = URL("https://router.project-osrm.org/route/v1/driving/" + path + "?overview=false&steps=true&geometries=geojson")
+                    val connection = (url.openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 10000
+                        readTimeout = 20000
+                        setRequestProperty("User-Agent", "RotaFacil-Android/1.0")
+                    }
+                    val response = try {
+                        if (connection.responseCode !in 200..299) return 0
+                        connection.inputStream.bufferedReader().use { it.readText() }
+                    } finally { connection.disconnect() }
+                    val routeArray = JSONObject(response).optJSONArray("routes") ?: return 0
+                    val legs = routeArray.optJSONObject(0)?.optJSONArray("legs") ?: return RoadPattern(0, 0)
+                    val seen = mutableSetOf<String>()
+                    val legSegments = mutableListOf<List<String>>()
+                    var repeated = 0
+                    for (legIndex in 0 until legs.length()) {
+                        val segmentsForLeg = mutableListOf<String>()
+                        val steps = legs.optJSONObject(legIndex)?.optJSONArray("steps")
+                        if (steps == null) {
+                            legSegments.add(emptyList())
+                            continue
+                        }
+                        for (stepIndex in 0 until steps.length()) {
+                            val coordinates = steps.optJSONObject(stepIndex)?.optJSONObject("geometry")?.optJSONArray("coordinates") ?: continue
+                            var previous: String? = null
+                            for (pointIndex in 0 until coordinates.length()) {
+                                val pair = coordinates.optJSONArray(pointIndex) ?: continue
+                                if (pair.length() < 2) continue
+                                val lon = pair.optDouble(0, Double.NaN)
+                                val lat = pair.optDouble(1, Double.NaN)
+                                if (!lat.isFinite() || !lon.isFinite()) continue
+                                val current = String.format(Locale.US, "%.4f,%.4f", lon, lat)
+                                if (previous != null && previous != current) {
+                                    val segment = if (previous < current) previous + "|" + current else current + "|" + previous
+                                    segmentsForLeg.add(segment)
+                                    if (!seen.add(segment)) repeated++
+                                }
+                                previous = current
+                            }
+                        }
+                        legSegments.add(segmentsForLeg)
+                    }
+                    var premature = 0
+                    candidateOrder.forEachIndexed { position, nodeIndex ->
+                        if (nodes[nodeIndex].fixed != null) {
+                            val anchorSegments = legSegments.getOrNull(position)?.toSet() ?: emptySet()
+                            if (anchorSegments.isNotEmpty()) {
+                                for (previousLeg in 0 until position) {
+                                    premature += legSegments.getOrNull(previousLeg)?.count { it in anchorSegments } ?: 0
+                                }
+                            }
+                        }
+                    }
+                    return RoadPattern(repeated, premature)
+                }
+
+                // Começa pelo deslocamento viário mais vantajoso, mas penaliza chegar
+                // cedo demais a um compromisso quando há entregas disponíveis no caminho.
+                val remaining = nodes.indices.toMutableSet()
+                val order = mutableListOf<Int>()
+                var currentIndex = 0
+                var clockEstimate = startMinute
+                while (remaining.isNotEmpty()) {
+                    val row = durations.optJSONArray(currentIndex) ?: break
+                    val activeRegion = if (currentIndex == 0) initialRegion else regionOf.getOrNull(currentIndex - 1)
+                    val activeRegionRemaining = if (activeRegion == null) emptyList() else remaining.filter { regionOf[it] == activeRegion }
+                    val regionCompletion = if (activeRegionRemaining.isNotEmpty()) estimateRegion(currentIndex, activeRegionRemaining) else null
+                    val candidateScores = remaining.mapNotNull { idx ->
+                        val seconds = row.optDouble(idx + 1, Double.NaN)
+                        if (!seconds.isFinite()) return@mapNotNull null
+                        val travelMinutes = seconds / 60.0
+                        val fixed = nodes[idx].fixed
+                        var score = travelMinutes
+                        if (fixed != null) {
+                            val start = parseClock(fixed.startTime, 0).toDouble()
+                            val end = parseClock(fixed.endTime, 1439).toDouble()
+                            score += (start - (clockEstimate + travelMinutes)).coerceAtLeast(0.0) * 0.75
+                            score += (clockEstimate + travelMinutes - end).coerceAtLeast(0.0) * 100000.0
+                        }
+
+                        // Termina a zona atual se o custo adicional estimado ficar dentro
+                        // dos dois limites: 20 minutos E 3 km. Âncoras urgentes prevalecem.
+                        if (activeRegion != null && regionOf[idx] != activeRegion &&
+                            activeRegionRemaining.isNotEmpty() && regionCompletion != null) {
+                            val finishRow = durations.optJSONArray(regionCompletion.third)
+                            val finishSeconds = finishRow?.optDouble(idx + 1, Double.NaN) ?: Double.NaN
+                            val finishDistanceRow = distances.optJSONArray(regionCompletion.third)
+                            val finishMeters = finishDistanceRow?.optDouble(idx + 1, Double.NaN) ?: Double.NaN
+                            val currentDistanceRow = distances.optJSONArray(currentIndex)
+                            val directMeters = currentDistanceRow?.optDouble(idx + 1, Double.NaN) ?: Double.NaN
+                            val afterCandidate = estimateRegion(idx + 1, activeRegionRemaining)
+                            val finishMinutes = regionCompletion.first + (if (finishSeconds.isFinite()) finishSeconds / 60.0 else Double.POSITIVE_INFINITY)
+                            val leaveMinutes = travelMinutes + afterCandidate.first
+                            val finishDistance = regionCompletion.second + finishMeters
+                            val leaveDistance = directMeters + afterCandidate.second
+                            val extraMinutes = finishMinutes - leaveMinutes
+                            val extraMeters = finishDistance - leaveDistance
+                            val anchorWouldBeLate = fixed != null &&
+                                clockEstimate + finishMinutes > parseClock(fixed.endTime, 1439).toDouble()
+                            if (!anchorWouldBeLate && finishSeconds.isFinite() && finishMeters.isFinite() &&
+                                directMeters.isFinite() && extraMinutes <= 20.0 && extraMeters <= 3000.0) {
+                                score += 30.0
+                            }
+                        }
+                        idx to score
+                    }
+                    val next = candidateScores.minByOrNull { it.second }?.first ?: break
+                    val travelMinutes = row.optDouble(next + 1, 0.0) / 60.0
+                    clockEstimate += travelMinutes
+                    val fixed = nodes[next].fixed
+                    if (fixed != null) {
+                        clockEstimate = maxOf(clockEstimate, parseClock(fixed.startTime, 0).toDouble()) + learnedServiceMinutes(route.id, nodes[next].key, 10.0)
+                    } else clockEstimate += learnedServiceMinutes(route.id, nodes[next].key, 5.0)
+                    order.add(next)
+                    remaining.remove(next)
+                    currentIndex = next + 1
+                }
+                remaining.forEach { order.add(it) }
+
+                // Busca melhorias por troca de trechos (2-opt). A matriz é dirigida:
+                // cada sentido é avaliado novamente, respeitando ruas de mão única.
+                var bestScore = evaluate(order)
+                var improved = true
+                var passes = 0
+                while (improved && passes < 10 && order.size >= 3) {
+                    improved = false
+                    passes++
+                    var bestOrder: List<Int>? = null
+                    var candidateBest = bestScore
+                    for (i in 0 until order.size - 1) {
+                        for (j in i + 1 until order.size) {
+                            val candidate = order.toMutableList()
+                            candidate.subList(i, j + 1).reverse()
+                            val score = evaluate(candidate)
+                            if (score.cost + 0.01 < candidateBest.cost) {
+                                candidateBest = score
+                                bestOrder = candidate
+                            }
+                        }
+                    }
+                    if (bestOrder != null) {
+                        order.clear()
+                        order.addAll(bestOrder)
+                        bestScore = candidateBest
+                        improved = true
+                    }
+                }
+                // Regra antirretorno: se o traçado viário final reutiliza ruas já
+                // percorridas, testa alternativas 2-opt e penaliza cada segmento repetido.
+                var roadPattern = runCatching { analyzeRoadPattern(order) }.getOrDefault(RoadPattern(0, 0))
+                if ((roadPattern.repeated > 0 || roadPattern.prematureAnchorPassages > 0) && order.size >= 3) {
+                    var bestAdjustedCost = evaluate(order).cost + roadPattern.repeated * 2.5 +
+                        roadPattern.prematureAnchorPassages * 500.0
+                    val alternatives = mutableListOf<Pair<List<Int>, Double>>()
+                    for (i in 0 until order.size - 1) for (j in i + 1 until order.size) {
+                        val candidate = order.toMutableList()
+                        candidate.subList(i, j + 1).reverse()
+                        alternatives.add(candidate to evaluate(candidate).cost)
+                    }
+                    for ((candidate, matrixCost) in alternatives.sortedBy { it.second }.take(16)) {
+                        val pattern = runCatching { analyzeRoadPattern(candidate) }
+                            .getOrDefault(RoadPattern(Int.MAX_VALUE / 4, Int.MAX_VALUE / 4))
+                        val adjustedCost = matrixCost + pattern.repeated * 2.5 +
+                            pattern.prematureAnchorPassages * 500.0
+                        if (adjustedCost + 0.01 < bestAdjustedCost) {
+                            order.clear()
+                            order.addAll(candidate)
+                            bestAdjustedCost = adjustedCost
+                            roadPattern = pattern
+                        }
+                    }
+                }
+                bestScore = evaluate(order)
+
+                stopDistances.clear()
+                stopOrder.clear()
+                var matrixCurrent = 0
+                order.forEachIndexed { sequence, nodeIndex ->
+                    val target = nodeIndex + 1
+                    // Cada cartão mostra a distância viária desde a posição GPS atual,
+                    // e não a distância acumulada desde a parada anterior.
+                    val row = distances.optJSONArray(0)
+                    val meters = row?.optDouble(target, Double.NaN) ?: Double.NaN
+                    val node = nodes[nodeIndex]
+                    stopOrder[node.key] = sequence
+                    if (meters.isFinite()) stopDistances[node.key] = meters.toFloat()
+                    matrixCurrent = target
+                }
+
+                val cacheJson = JSONObject()
+                stopCoordinates.forEach { (key, point) ->
+                    cacheJson.put(key, JSONObject().put("lat", point.first).put("lon", point.second))
+                }
+                prefs.edit().putString("stop_coordinates", cacheJson.toString())
+                    .putInt("route_eta_minutes_" + route.id, bestScore.elapsed.toInt())
+                    .putLong("route_eta_updated_" + route.id, System.currentTimeMillis())
+                    .remove("route_recalc_pending_" + route.id).apply()
+                saveRoutePlanCache(route.id, bestScore.elapsed)
+
+                runOnUiThread {
+                    distanceLookupRunning = false
+                    render()
+                    val routeMessage = when {
+                        roadPattern.repeated == 0 && roadPattern.prematureAnchorPassages == 0 ->
+                            "Circuito atualizado: zonas agrupadas e compromissos encaixados."
+                        roadPattern.prematureAnchorPassages > 0 ->
+                            "Circuito atualizado. Há ${roadPattern.prematureAnchorPassages} passagem(ns) antecipada(s) por corredor de ponto diário."
+                        else ->
+                            "Circuito atualizado. Ainda há ${roadPattern.repeated} trecho(s) de rua repetido(s) sem alternativa melhor."
+                    }
+                    Toast.makeText(this, routeMessage, Toast.LENGTH_LONG).show()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    distanceLookupRunning = false
+                    val restored = restoreRoutePlanCache(route.id)
+                    prefs.edit().putBoolean("route_recalc_pending_" + route.id, true).apply()
+                    val message = if (restored) {
+                        "Sem conexão: usando o último planejamento salvo. A sequência pode precisar de atualização."
+                    } else {
+                        "Não consegui recalcular a rota: " + (error.message ?: "erro de conexão") + ". Confira os endereços e a internet."
+                    }
+                    Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                    render()
+                }
+            }
+        }.start()
+    }
     private fun homePage() {
-        panel("Visão geral", "Seu dia de entregas em um só lugar.")
-        val stats = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        stats.addView(statCard("OBJETOS", deliveries.size.toString()), LinearLayout.LayoutParams(0, dp(88), 1f))
-        stats.addView(statCard("PARADAS", deliveries.map { it.address.lowercase(Locale.ROOT) }.distinct().size.toString()), LinearLayout.LayoutParams(0, dp(88), 1f).apply { marginStart = dp(8) })
-        stats.addView(statCard("ROTEIROS", routes.size.toString()), LinearLayout.LayoutParams(0, dp(88), 1f).apply { marginStart = dp(8) })
-        content.addView(stats, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
-        content.addView(button("＋  IMPORTAR LISTA EM PDF", { page = "ROTEIROS"; render() }, true))
-        content.addView(button("＋  NOVO ROTEIRO", { page = "ROTEIROS"; render(); addRoute() }))
-        panel("Lista do dia", if (deliveries.isEmpty()) "Nenhum arquivo importado ainda." else deliveries.size.toString() + " objetos carregados.")
-        deliveries.take(12).forEach { deliveryRow(it) }
-        if (deliveries.size > 12) content.addView(label("E mais " + (deliveries.size - 12) + " objetos…", 12f, muted))
+        val selected = routes.firstOrNull { it.id == selectedRouteId } ?: routes.firstOrNull()
+        if (selectedRouteId == null && selected != null) selectedRouteId = selected.id
+
+        content.setPadding(dp(8), dp(2), dp(8), dp(8))
+        content.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(7), dp(3), dp(7), dp(3))
+            background = rounded(navy, 0)
+            addView(ImageView(this@MainActivity).apply {
+                setImageResource(R.drawable.rota_facil_logo)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                contentDescription = "Rota Fácil"
+            }, LinearLayout.LayoutParams(dp(42), dp(42)))
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(label("Rota Fácil", 23f, Color.WHITE, true).apply { setTypeface(typeface, android.graphics.Typeface.BOLD_ITALIC) })
+                addView(label("ENTREGAS MAIS EFICIENTES", 9f, Color.WHITE, true))
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(8) })
+            addView(TextView(this@MainActivity).apply {
+                text = "⚙"
+                textSize = 22f
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+                setPadding(dp(8), dp(4), dp(6), dp(4))
+                setOnClickListener { showSettingsDialog() }
+            })
+        }, LinearLayout.LayoutParams(-1, dp(54)).apply { bottomMargin = dp(5) })
+
+        val locationPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(4), dp(6), dp(4))
+            background = rounded(Color.rgb(231, 238, 255), 17)
+        }
+        locationPanel.addView(label("📍", 22f, navy, true).apply { setPadding(0, 0, 0, 0) }, LinearLayout.LayoutParams(dp(42), -2))
+        val locationText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        locationText.addView(label("Minha localização", 14f, ink, true).apply { setPadding(0, 0, 0, 0) })
+        val currentAddress = label(
+            if (hasLocationPermission()) gpsFreshnessLabel(selectedRouteId) else "Toque em Atualizar para ativar o GPS",
+            11f, navy
+        ).apply { setPadding(0, 0, 0, 0) }
+        locationText.addView(currentAddress)
+        locationPanel.addView(locationText, LinearLayout.LayoutParams(0, -2, 1f))
+        locationPanel.addView(modernButton("➤  Atualizar", {
+            if (hasLocationPermission()) {
+                centerMapOnCurrentLocation()
+                refreshStopDistances()
+            } else requestMapLocationPermission()
+        }, true).apply { setPadding(dp(5), dp(3), dp(5), dp(3)); isSingleLine = true; minHeight = dp(38) }, LinearLayout.LayoutParams(dp(108), dp(38)))
+        if (hasLocationPermission()) {
+            val lastLocation = currentDeviceLocation()
+            if (lastLocation != null) {
+                Thread {
+                    val address = runCatching {
+                        @Suppress("DEPRECATION")
+                        android.location.Geocoder(this, Locale("pt", "BR"))
+                            .getFromLocation(lastLocation.latitude, lastLocation.longitude, 1)
+                            ?.firstOrNull()?.let { result ->
+                                listOfNotNull(result.thoroughfare, result.subThoroughfare)
+                                    .filter { it.isNotBlank() }.joinToString(", ")
+                                    .ifBlank { result.getAddressLine(0).orEmpty() }
+                            }
+                    }.getOrNull().orEmpty()
+                    runOnUiThread {
+                        currentAddress.text = address.ifBlank { "GPS ativo • endereço indisponível" } + "\n" + gpsFreshnessLabel(selectedRouteId)
+                    }
+                }.start()
+            } else {
+                currentAddress.text = "GPS ativo • toque em Atualizar\n" + gpsFreshnessLabel(selectedRouteId)
+            }
+        }
+        content.addView(locationPanel, LinearLayout.LayoutParams(-1, dp(50)).apply { bottomMargin = dp(5) })
+
+        val pending = deliveries.filter { !it.completed }
+        val grouped = pending.groupBy {
+            listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|")
+        }.values.sortedBy { group -> stopOrder[stopKey(group)] ?: Int.MAX_VALUE }
+        val fixedForRoute = fixedStops.filter { it.routeId == selected?.id && !isFixedStopConfirmed(it) }.sortedWith(compareBy<FixedStop> { stopOrder["fixed:" + it.id] ?: Int.MAX_VALUE }.thenBy { it.startTime })
+        if ((grouped.isNotEmpty() || fixedForRoute.isNotEmpty()) && stopDistances.isEmpty() && !distanceLookupRunning) {
+            content.post { refreshStopDistances() }
+        }
+
+        val stopHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            background = rounded(navy, 14)
+        }
+        stopHeader.addView(label("⊕  Próximas Paradas", 16f, Color.WHITE, true).apply { setPadding(0, 0, 0, 0) }, LinearLayout.LayoutParams(0, -2, 1f))
+        stopHeader.addView(label("${minOf(5, grouped.size + fixedForRoute.size)} de ${grouped.size + fixedForRoute.size}", 11f, Color.WHITE, true))
+        stopHeader.addView(TextView(this).apply {
+            text = if (distanceLookupRunning) "…" else "⟳"
+            textSize = 20f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setPadding(dp(10), 0, 0, 0)
+            setOnClickListener { refreshStopDistances() }
+        })
+        content.addView(stopHeader, LinearLayout.LayoutParams(-1, dp(40)).apply { bottomMargin = dp(5) })
+
+        val routeEntries = mutableListOf<Pair<Int, Any>>()
+        grouped.forEach { group -> routeEntries.add((stopOrder[stopKey(group)] ?: Int.MAX_VALUE) to group) }
+        fixedForRoute.forEach { stop -> routeEntries.add((stopOrder["fixed:" + stop.id] ?: Int.MAX_VALUE) to stop) }
+        val visibleRouteEntries = routeEntries.sortedBy { it.first }.take(5)
+        if (visibleRouteEntries.isEmpty()) {
+            val empty = surface()
+            empty.gravity = Gravity.CENTER
+            empty.addView(label(if (deliveries.isEmpty()) "Sua rota começa aqui" else "Tudo entregue por hoje!", 16f, navy, true))
+            empty.addView(label(if (deliveries.isEmpty()) "Adicione uma rota e carregue sua lista de entregas." else "Nenhuma entrega ou ponto diário pendente.", 12f, muted))
+            content.addView(empty, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        } else {
+            visibleRouteEntries.forEachIndexed { index, entry ->
+                when (val item = entry.second) {
+                    is FixedStop -> {
+                        val stop = item
+                        val card = LinearLayout(this).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                            setPadding(dp(5), dp(2), dp(4), dp(2))
+                            background = rounded(Color.rgb(255, 249, 232), 12)
+                        }
+                        card.addView(TextView(this).apply {
+                            text = (index + 1).toString()
+                            textSize = 12f
+                            gravity = Gravity.CENTER
+                            setTypeface(typeface, android.graphics.Typeface.BOLD)
+                            setTextColor(Color.WHITE)
+                            background = rounded(Color.rgb(176, 117, 24), 40)
+                        }, LinearLayout.LayoutParams(dp(27), dp(27)))
+                        val details = LinearLayout(this).apply {
+                            orientation = LinearLayout.VERTICAL
+                            setPadding(dp(8), 0, dp(4), 0)
+                        }
+                        val fixedAddressLine = LinearLayout(this).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                        }
+                        fixedAddressLine.addView(label(abbreviateStreet(stop.address), 14f, ink, true).apply {
+                            setPadding(0, 0, 0, 0)
+                            maxLines = 1
+                            ellipsize = android.text.TextUtils.TruncateAt.END
+                        }, LinearLayout.LayoutParams(0, -2, 1f))
+                        if (stop.number.isNotBlank()) {
+                            fixedAddressLine.addView(label(stop.number, 13f, navy, true).apply {
+                                setPadding(dp(5), dp(3), dp(5), dp(3))
+                                background = rounded(Color.rgb(231, 238, 255), 7)
+                            }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(4) })
+                        }
+                        details.addView(fixedAddressLine)
+                        details.addView(label("Ponto diário: " + stop.name, 12f, navy, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+                        details.addView(label(stop.startTime + "–" + stop.endTime + "  •  " + distanceLabel(stopDistances["fixed:" + stop.id]) + if (stop.cep.isNotBlank()) "  •  CEP " + stop.cep else "", 11f, blue, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+                        card.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
+                        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+                        actions.addView(modernButton("➤", { navigateToFixedStop(stop) }, true), LinearLayout.LayoutParams(dp(50), dp(50)).apply { rightMargin = dp(3) })
+                        val confirmFixed = modernButton("✓", {
+                            val route = selected
+                            if (route == null) Toast.makeText(this, "Selecione um roteiro.", Toast.LENGTH_SHORT).show()
+                            else confirmFixedStop(stop, route)
+                        }, true)
+                        confirmFixed.background = rounded(Color.rgb(16, 164, 55), 12)
+                        actions.addView(confirmFixed, LinearLayout.LayoutParams(dp(50), dp(50)))
+                        card.addView(actions)
+                        content.addView(card, LinearLayout.LayoutParams(-1, dp(72)).apply { bottomMargin = dp(7) })
+                    }
+                    is List<*> -> {
+                        val items = item.filterIsInstance<Delivery>()
+                        if (items.isNotEmpty()) {
+                            val first = items.first()
+                            val card = LinearLayout(this).apply {
+                                orientation = LinearLayout.HORIZONTAL
+                                gravity = Gravity.CENTER_VERTICAL
+                                setPadding(dp(6), dp(4), dp(5), dp(4))
+                                background = rounded(Color.WHITE, 17)
+                                elevation = dp(1).toFloat()
+                            }
+                            card.addView(TextView(this).apply {
+                                text = (index + 1).toString()
+                                textSize = 13f
+                                gravity = Gravity.CENTER
+                                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                                setTextColor(Color.WHITE)
+                                background = rounded(navy, 50)
+                            }, LinearLayout.LayoutParams(dp(27), dp(27)))
+                            val details = LinearLayout(this).apply {
+                                orientation = LinearLayout.VERTICAL
+                                setPadding(dp(9), 0, dp(5), 0)
+                            }
+                            val deliveryAddressLine = LinearLayout(this).apply {
+                                orientation = LinearLayout.HORIZONTAL
+                                gravity = Gravity.CENTER_VERTICAL
+                            }
+                            deliveryAddressLine.addView(label(
+                                abbreviateStreet(first.address.ifBlank { "Endereço para revisar" }),
+                                15f, Color.BLACK, true
+                            ).apply {
+                                setPadding(0, 0, 0, 0)
+                                maxLines = 1
+                                ellipsize = android.text.TextUtils.TruncateAt.END
+                            }, LinearLayout.LayoutParams(0, -2, 1f))
+                            if (first.number.isNotBlank()) {
+                                deliveryAddressLine.addView(label(first.number, 14f, navy, true).apply {
+                                    setPadding(dp(6), dp(3), dp(6), dp(3))
+                                    background = rounded(Color.rgb(231, 238, 255), 8)
+                                }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(4) })
+                            }
+                            details.addView(deliveryAddressLine)
+                            details.addView(label("📍  " + distanceLabel(stopDistances[stopKey(items)]), 12f, blue, true).apply { setPadding(0, 0, 0, 0) })
+                            details.addView(label("▥  " + first.cep + "  •  " + items.size + " " + if (items.size == 1) "objeto" else "objetos", 11f, ink).apply { setPadding(0, 0, 0, 0) })
+                            details.addView(label("▣  " + items.joinToString(" · ") { it.code }, 10f, muted).apply { setPadding(0, 0, 0, 0); maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
+                            card.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
+                            val actions = LinearLayout(this).apply {
+                                orientation = LinearLayout.HORIZONTAL
+                                gravity = Gravity.CENTER
+                            }
+                            actions.addView(modernButton("➤\nNavegar", { navigateToStop(items) }, true),
+                                LinearLayout.LayoutParams(dp(52), dp(50)).apply { rightMargin = dp(3) })
+                            val confirm = modernButton("✓\nConfirmar", {
+                                val route = selected
+                                if (route == null) Toast.makeText(this, "Selecione uma rota.", Toast.LENGTH_SHORT).show()
+                                else confirmStop(items, route)
+                            }, true)
+                            confirm.background = rounded(Color.rgb(16, 164, 55), 14)
+                            actions.addView(confirm, LinearLayout.LayoutParams(dp(52), dp(50)))
+                            card.addView(View(this).apply { setBackgroundColor(Color.rgb(220, 228, 240)) },
+                                LinearLayout.LayoutParams(dp(1), dp(42)).apply { rightMargin = dp(3) })
+                            card.addView(actions)
+                            content.addView(card, LinearLayout.LayoutParams(-1, dp(82)).apply { bottomMargin = dp(7) })
+                        }
+                    }
+                }
+            }
+        }
+
+        content.addView(modernButton("☷   Ver Lista Completa (${grouped.size + fixedForRoute.size} paradas)     ›", {
+            showAllStopsDialog(selected)
+        }).apply { setPadding(dp(12), dp(5), dp(12), dp(5)) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(1); bottomMargin = dp(4) })
+
+        val shortcuts = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        fun shortcut(icon: String, title: String, color: Int, action: () -> Unit) {
+            val tile = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(2), dp(3), dp(2), dp(3))
+                background = rounded(color, 16)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { action() }
+                addView(label(icon, 20f, Color.WHITE, true).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, 0) })
+                addView(label(title, 9f, Color.WHITE, true).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, 0) })
+            }
+            shortcuts.addView(tile, LinearLayout.LayoutParams(0, dp(64), 1f).apply {
+                leftMargin = dp(3); rightMargin = dp(3)
+            })
+        }
+        shortcut("◷", "Histórico", navy) {
+            showAllStopsDialog(selected)
+        }
+        shortcut("▥", "Estatísticas", navy) {
+            showReportsDialog()
+        }
+        shortcut("⌖＋", "Adicionar\nParada", navy) {
+            val options = arrayOf("Carregar PDF", "Colar lista", "Adicionar distrito / rota", "Gerenciar paradas fixas", "Liberar novo carregamento", "Finalizar rota e apagar lista atual")
+            showStyledMenu("Adicionar parada", options.toList()) { which ->
+                when (which) {
+                    0 -> if (selectedRouteId == null) addRoute() else choosePdf(selectedRouteId)
+                    1 -> if (selectedRouteId == null) addRoute() else pasteDeliveriesDialog()
+                    2 -> addRoute()
+                    3 -> manageFixedStops()
+                    4 -> chooseNewLoad()
+                    5 -> finishCurrentRoute()
+                }
+            }
+        }
+        shortcut("⇥", "Sair", Color.rgb(218, 34, 34)) { finish() }
+        content.addView(shortcuts, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(3) })
+
+        val etaMinutes = selected?.let { prefs.getInt("route_eta_minutes_" + it.id, 0) } ?: 0
+        val etaFinish = if (etaMinutes > 0) java.text.SimpleDateFormat("HH:mm", Locale.ROOT)
+            .format(java.util.Date(System.currentTimeMillis() + etaMinutes * 60000L)) else ""
+        val etaText = if (etaMinutes > 0) " • término estimado: $etaFinish" else " • previsão pendente"
+        val summary = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(7), dp(4), dp(7), dp(4))
+            background = rounded(Color.rgb(231, 238, 255), 16)
+            addView(label("✓", 22f, navy, true))
+            addView(label("  Rota planejada: ${grouped.size + fixedForRoute.size} paradas" + etaText, 11f, ink, true))
+        }
+        content.addView(summary, LinearLayout.LayoutParams(-1, dp(34)).apply { bottomMargin = dp(1) })
+    }
+
+    private fun showAllStopsDialog(route: RoutePlan?) {
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Lista completa" + (route?.let { " · ${it.name}" } ?: ""))
+            .setPositiveButton("Fechar", null)
+            .create()
+
+        fun populateList() {
+            // A lista completa espelha a sequência calculada pelo roteirizador:
+            // entregas e pontos diários são intercalados pelo mesmo stopOrder da tela principal.
+            val all = deliveries.filter { !it.completed }.groupBy {
+                listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|")
+            }.values
+            val routeFixed = fixedStops.filter { it.routeId == route?.id && !isFixedStopConfirmed(it) }
+            val orderedEntries = mutableListOf<Pair<Int, Any>>()
+            all.forEach { group ->
+                orderedEntries.add((stopOrder[stopKey(group)] ?: Int.MAX_VALUE) to group)
+            }
+            routeFixed.forEach { stop ->
+                orderedEntries.add((stopOrder["fixed:" + stop.id] ?: Int.MAX_VALUE) to stop)
+            }
+            val sortedEntries = orderedEntries.sortedWith(compareBy<Pair<Int, Any>> { it.first }
+                .thenBy { entry -> if (entry.second is FixedStop) 0 else 1 }
+                .thenBy { entry -> when (val item = entry.second) {
+                    is FixedStop -> item.startTime
+                    is List<*> -> (item.firstOrNull() as? Delivery)?.address.orEmpty()
+                    else -> ""
+                } })
+            val body = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(16), dp(8), dp(16), dp(8))
+            }
+            sortedEntries.forEachIndexed { index, entry ->
+                when (val item = entry.second) {
+                    is FixedStop -> {
+                        val stop = item
+                        val card = LinearLayout(this).apply {
+                            orientation = LinearLayout.VERTICAL; setPadding(dp(9), dp(7), dp(9), dp(7))
+                            background = rounded(Color.rgb(255, 249, 232), 12)
+                        }
+                        card.addView(label("${index + 1}. PARADA DIÁRIA • ${stop.name}", 12f, navy, true))
+                        card.addView(label("${stop.startTime}–${stop.endTime} • ${stop.address}, ${stop.number}", 10f, ink))
+                        if (stop.cep.isNotBlank()) card.addView(label("CEP ${stop.cep}", 9f, muted))
+                        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+                        actions.addView(modernButton("➤ Navegar", { navigateToFixedStop(stop) }, true),
+                            LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
+                        actions.addView(modernButton("✓ Confirmar", {
+                            val selectedRoute = route
+                            if (selectedRoute == null) Toast.makeText(this, "Selecione um roteiro.", Toast.LENGTH_SHORT).show()
+                            else {
+                                dialog.dismiss()
+                                confirmFixedStop(stop, selectedRoute)
+                                showAllStopsDialog(selectedRoute)
+                            }
+                        }, true).apply { background = rounded(Color.rgb(16, 164, 55), 12) },
+                            LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
+                        actions.addView(modernButton("Editar", { dialog.dismiss(); editFixedStop(stop) }),
+                            LinearLayout.LayoutParams(0, -2, 1f))
+                        card.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
+                        body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+                    }
+                    is List<*> -> {
+                        @Suppress("UNCHECKED_CAST")
+                        val group = item as List<Delivery>
+                        val first = group.first()
+                        val card = LinearLayout(this).apply {
+                            orientation = LinearLayout.VERTICAL
+                            setPadding(dp(10), dp(9), dp(10), dp(9))
+                            background = rounded(Color.WHITE, 14)
+                        }
+                        card.addView(label("${index + 1}. ${listOf(first.address.ifBlank { "Endereço não identificado" }, first.number).filter { it.isNotBlank() }.joinToString(", ")}", 13f, navy, true))
+                        card.addView(label("${group.size} objetos  ·  CEP ${first.cep}  ·  PENDENTE", 11f, muted, true))
+                        card.addView(label(group.joinToString("  ·  ") { it.code }, 10f, muted))
+                        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+                        actions.addView(modernButton("▶ Navegar", { navigateToStop(group) }), LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+                        actions.addView(modernButton("✕ Excluir", {
+                            AlertDialog.Builder(this).setMessage("Excluir esta parada e seus objetos somente da lista atual? O histórico GPS será preservado.")
+                                .setNegativeButton("Cancelar", null).setPositiveButton("Excluir") { _, _ ->
+                                    val ids = group.map { it.id }.toSet(); deliveries.removeAll { it.id in ids }
+                                    saveData(); dialog.dismiss(); render()
+                                }.show()
+                        }), LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+                        actions.addView(modernButton("✓ Confirmar", {
+                            val selectedRoute = route
+                            if (selectedRoute == null) {
+                                Toast.makeText(this, "Selecione um distrito para registrar a confirmação.", Toast.LENGTH_SHORT).show()
+                            } else {
+                                dialog.dismiss()
+                                confirmStop(group, selectedRoute)
+                                showAllStopsDialog(selectedRoute)
+                            }
+                        }, true), LinearLayout.LayoutParams(0, -2, 1f))
+                        card.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
+                        body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+                    }
+                }
+            }
+            if (sortedEntries.isEmpty()) {
+                val message = if (deliveries.isNotEmpty() && deliveries.all { it.completed }) "Todas as entregas foram confirmadas. Lista concluída!" else "Nenhuma entrega ou ponto diário pendente nesta lista."
+                body.addView(label(message, 13f, muted))
+            }
+            dialog.setView(ScrollView(this).apply {
+                isFillViewport = true
+                addView(body)
+            })
+        }
+        populateList()
+        dialog.show()
+    }
+
+    private fun confirmStop(items: List<Delivery>, route: RoutePlan) {
+        items.forEach { item -> confirmDelivery(item, route) }
+        render()
     }
 
     private fun statCard(title: String, value: String) = LinearLayout(this).apply {
@@ -190,36 +1990,243 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun routeExportText(route: RoutePlan): String {
+        val fixed = fixedStops.filter { it.routeId == route.id }
+        val routeSegments = segments.filter { it.route == route.id }
+        val deliveryHistory = JSONArray()
+        val sourceDeliveryHistory = JSONArray(prefs.getString("delivery_confirmations", "[]"))
+        val coordinateKeys = mutableSetOf<String>()
+        coordinateKeys.add("route-start:" + route.id)
+        coordinateKeys.add("route-end:" + route.id)
+        for (i in 0 until sourceDeliveryHistory.length()) {
+            val item = sourceDeliveryHistory.optJSONObject(i) ?: continue
+            if (item.optString("routeId") != route.id) continue
+            val copy = JSONObject(item.toString()).apply { remove("deliveryId"); remove("code"); put("routeId", "ROUTE_ID") }
+            deliveryHistory.put(copy)
+            item.optString("stopKey").takeIf { it.isNotBlank() }?.let { coordinateKeys.add(it) }
+        }
+        val fixedHistory = JSONArray()
+        val sourceFixedHistory = JSONArray(prefs.getString("fixed_stop_confirmations", "[]"))
+        fixed.forEach { coordinateKeys.add("fixed:" + it.id) }
+        for (i in 0 until sourceFixedHistory.length()) {
+            val item = sourceFixedHistory.optJSONObject(i) ?: continue
+            if (item.optString("routeId") != route.id) continue
+            fixedHistory.put(JSONObject(item.toString()).apply { put("routeId", "ROUTE_ID") })
+        }
+        val coordinates = JSONObject()
+        val allCoordinates = runCatching { JSONObject(prefs.getString("stop_coordinates", "{}") ?: "{}") }.getOrDefault(JSONObject())
+        coordinateKeys.forEach { key -> allCoordinates.optJSONObject(key)?.let { coordinates.put(key, JSONObject(it.toString())) } }
+        val gps = JSONArray()
+        val sourceGps = JSONArray(prefs.getString("gps_observations", "[]"))
+        for (i in 0 until sourceGps.length()) {
+            val item = sourceGps.optJSONObject(i) ?: continue
+            if (item.optString("routeId") == route.id) gps.put(JSONObject(item.toString()).put("routeId", "ROUTE_ID"))
+        }
+        val serviceLearning = JSONArray()
+        val allServiceStats = runCatching { JSONObject(prefs.getString("stop_service_stats", "{}") ?: "{}") }.getOrDefault(JSONObject())
+        val serviceKeys = allServiceStats.keys()
+        while (serviceKeys.hasNext()) {
+            val key = serviceKeys.next()
+            if (!key.startsWith(route.id + "::")) continue
+            val stopKey = key.removePrefix(route.id + "::")
+            serviceLearning.put(JSONObject().put("stopKey", stopKey)
+                .put("samples", allServiceStats.optJSONObject(key)?.optInt("samples", 0) ?: 0)
+                .put("averageMinutes", allServiceStats.optJSONObject(key)?.optDouble("averageMinutes", 5.0) ?: 5.0))
+        }
+        val routeJson = JSONObject()
+            .put("id", "ROUTE_ID").put("name", route.name)
+            .put("startStreet", route.startStreet).put("startCep", route.startCep).put("startNumber", route.startNumber)
+            .put("endStreet", route.endStreet).put("endCep", route.endCep).put("endNumber", route.endNumber)
+        val fixedJson = JSONArray()
+        fixed.forEach { fixedJson.put(JSONObject().put("id", it.id).put("name", it.name).put("address", it.address).put("number", it.number).put("cep", it.cep).put("startTime", it.startTime).put("endTime", it.endTime)) }
+        val segmentsJson = JSONArray()
+        routeSegments.forEach { segmentsJson.put(JSONObject().put("id", it.id).put("cep", it.cep).put("street", it.street).put("first", it.first).put("last", it.last).put("direction", it.direction).put("parity", it.parity)) }
+        return JSONObject().put("app", "ROTA_FACIL").put("version", 1).put("route", routeJson)
+            .put("dailyPoints", fixedJson).put("fixedStops", fixedJson).put("segments", segmentsJson).put("coordinates", coordinates)
+            .put("deliveryLearning", deliveryHistory).put("fixedLearning", fixedHistory)
+            .put("gpsLearning", gps).put("serviceLearning", serviceLearning).toString()
+    }
+
+    private fun shareRoute(route: RoutePlan) {
+        val text = "ROTAFACIL_ROUTE_V1\n" + routeExportText(route)
+        val send = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_SUBJECT, "Roteiro Rota Fácil • " + route.name); putExtra(Intent.EXTRA_TEXT, text) }
+        startActivity(Intent.createChooser(send, "Compartilhar roteiro"))
+    }
+
+    private fun importRouteDialog() {
+        val input = EditText(this).apply {
+            hint = "Cole aqui o conteúdo recebido pelo WhatsApp"
+            minLines = 8
+            gravity = Gravity.TOP
+            setTextIsSelectable(true)
+        }
+        AlertDialog.Builder(this).setTitle("Importar roteiro")
+            .setMessage("No WhatsApp, copie a mensagem completa enviada pelo Rota Fácil e cole aqui.")
+            .setView(ScrollView(this).apply { addView(input) })
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Importar", null).create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val raw = input.text.toString().trim()
+                        val jsonText = raw.substringAfter("ROTAFACIL_ROUTE_V1", "").trim()
+                        val parsed = runCatching { JSONObject(jsonText) }.getOrNull()
+                        if (parsed == null || parsed.optString("app") != "ROTA_FACIL" || parsed.optInt("version") != 1 || !parsed.has("route")) {
+                            input.error = "Conteúdo inválido. Copie a mensagem completa do Rota Fácil."
+                            return@setOnClickListener
+                        }
+                        runCatching {
+                            val source = parsed.getJSONObject("route")
+                            val newId = UUID.randomUUID().toString()
+                            val importedRoute = RoutePlan(newId, source.getString("name"), source.getString("startStreet"), source.getString("startCep"), source.getString("startNumber"), source.getString("endStreet"), source.getString("endCep"), source.getString("endNumber"))
+                            val baseName = importedRoute.name
+                            var suffix = 2
+                            var uniqueName = baseName
+                            while (routes.any { it.name.equals(uniqueName, true) }) {
+                                uniqueName = baseName + " (" + suffix + ")"
+                                suffix++
+                            }
+                            val finalRoute = importedRoute.copy(name = uniqueName)
+                            val fixedIdMap = mutableMapOf<String, String>()
+                            val fixedJson = parsed.optJSONArray("dailyPoints") ?: parsed.optJSONArray("fixedStops") ?: JSONArray()
+                            for (i in 0 until fixedJson.length()) {
+                                val item = fixedJson.getJSONObject(i)
+                                val oldId = item.optString("id")
+                                val newFixedId = UUID.randomUUID().toString()
+                                fixedIdMap[oldId] = newFixedId
+                                fixedStops.add(FixedStop(newFixedId, newId, item.optString("name"), item.optString("address"), item.optString("number"), item.optString("cep"), item.optString("startTime", "08:00"), item.optString("endTime", "09:00")))
+                            }
+                            val segmentJson = parsed.optJSONArray("segments") ?: JSONArray()
+                            for (i in 0 until segmentJson.length()) {
+                                val item = segmentJson.getJSONObject(i)
+                                segments.add(RouteSegment(UUID.randomUUID().toString(), newId, item.optString("cep"), item.optString("street"), item.optInt("first"), item.optInt("last"), item.optString("direction", "Crescente"), item.optString("parity", "Ambos")))
+                            }
+                            routes.add(finalRoute)
+                            val coordinateJson = parsed.optJSONObject("coordinates") ?: JSONObject()
+                            val currentCoordinates = runCatching { JSONObject(prefs.getString("stop_coordinates", "{}") ?: "{}") }.getOrDefault(JSONObject())
+                            val keys = coordinateJson.keys()
+                            while (keys.hasNext()) {
+                                val oldKey = keys.next()
+                                val newKey = if (oldKey.startsWith("fixed:")) "fixed:" + (fixedIdMap[oldKey.removePrefix("fixed:")] ?: oldKey.removePrefix("fixed:")) else oldKey
+                                currentCoordinates.put(newKey, coordinateJson.getJSONObject(oldKey))
+                            }
+                            prefs.edit().putString("stop_coordinates", currentCoordinates.toString()).apply()
+                            fun appendLearning(prefKey: String, arrayKey: String, remapFixed: Boolean = false) {
+                                val target = JSONArray(prefs.getString(prefKey, "[]"))
+                                val incoming = parsed.optJSONArray(arrayKey) ?: JSONArray()
+                                for (i in 0 until incoming.length()) {
+                                    val item = JSONObject(incoming.getJSONObject(i).toString()).put("routeId", newId)
+                                    if (remapFixed && item.has("fixedStopId")) item.put("fixedStopId", fixedIdMap[item.optString("fixedStopId")] ?: item.optString("fixedStopId"))
+                                    target.put(item)
+                                }
+                                prefs.edit().putString(prefKey, target.toString()).apply()
+                            }
+                            appendLearning("delivery_confirmations", "deliveryLearning")
+                            appendLearning("fixed_stop_confirmations", "fixedLearning", true)
+                            appendLearning("gps_observations", "gpsLearning")
+                            val importedServiceStats = runCatching { JSONObject(prefs.getString("stop_service_stats", "{}") ?: "{}") }.getOrDefault(JSONObject())
+                            val serviceLearning = parsed.optJSONArray("serviceLearning") ?: JSONArray()
+                            for (i in 0 until serviceLearning.length()) {
+                                val item = serviceLearning.optJSONObject(i) ?: continue
+                                var stopKey = item.optString("stopKey")
+                                if (stopKey.startsWith("fixed:")) {
+                                    val oldFixedId = stopKey.removePrefix("fixed:")
+                                    stopKey = "fixed:" + (fixedIdMap[oldFixedId] ?: oldFixedId)
+                                }
+                                importedServiceStats.put(newId + "::" + stopKey, JSONObject()
+                                    .put("samples", item.optInt("samples", 0))
+                                    .put("averageMinutes", item.optDouble("averageMinutes", 5.0))
+                                    .put("updatedAt", System.currentTimeMillis()))
+                            }
+                            prefs.edit().putString("stop_service_stats", importedServiceStats.toString()).apply()
+                            selectedRouteId = newId
+                            prefs.edit().putString("selected_route_id", newId).apply()
+                            saveData()
+                            loadDeliveriesForRoute(newId)
+                            render()
+                            Toast.makeText(this, "Roteiro importado com sucesso. O aprendizado local continuará a partir de agora.", Toast.LENGTH_LONG).show()
+                        }.onFailure {
+                            Toast.makeText(this, it.message ?: "Não foi possível importar o roteiro.", Toast.LENGTH_LONG).show()
+                        }
+                        dialog.dismiss()
+                    }
+                }
+                dialog.show()
+            }
+    }
+
+    private fun deleteRoute(route: RoutePlan) {
+        val removedFixedIds = fixedStops.filter { it.routeId == route.id }.map { it.id }
+        routes.removeAll { it.id == route.id }
+        fixedStops.removeAll { it.routeId == route.id }
+        segments.removeAll { it.route == route.id }
+        fun withoutRoute(key: String): String {
+            val source = JSONArray(prefs.getString(key, "[]"))
+            val filtered = JSONArray()
+            for (i in 0 until source.length()) {
+                val item = source.optJSONObject(i) ?: continue
+                if (item.optString("routeId") != route.id) filtered.put(item)
+            }
+            return filtered.toString()
+        }
+        val editor = prefs.edit()
+            .putString("delivery_confirmations", withoutRoute("delivery_confirmations"))
+            .putString("fixed_stop_confirmations", withoutRoute("fixed_stop_confirmations"))
+            .putString("gps_observations", withoutRoute("gps_observations"))
+            .remove("deliveries_route_" + route.id)
+        val coords = runCatching { JSONObject(prefs.getString("stop_coordinates", "{}") ?: "{}") }.getOrDefault(JSONObject())
+        val history = JSONArray(prefs.getString("delivery_confirmations", "[]"))
+        for (i in 0 until history.length()) history.optJSONObject(i)?.takeIf { it.optString("routeId") == route.id }?.optString("stopKey")?.let { coords.remove(it) }
+        removedFixedIds.forEach { coords.remove("fixed:" + it) }
+        editor.putString("stop_coordinates", coords.toString())
+        if (selectedRouteId == route.id) {
+            selectedRouteId = routes.firstOrNull()?.id
+            loadDeliveriesForRoute(selectedRouteId)
+            editor.putString("selected_route_id", selectedRouteId ?: "")
+        }
+        editor.apply()
+        saveData()
+        render()
+    }
+
     private fun routesPage() {
         panel("Meus roteiros", "Cadastre um ponto inicial e um ponto final para cada roteiro.")
         content.addView(button("＋  NOVO ROTEIRO", { addRoute() }, true))
-        if (routes.isEmpty()) content.addView(label("Nenhum roteiro cadastrado. Toque em Novo roteiro.", 13f, muted))
+        content.addView(button("⇩  IMPORTAR ROTEIRO", { importRouteDialog() }))
+        if (routes.isEmpty()) content.addView(label("Nenhum roteiro cadastrado. Toque em Novo roteiro ou importe um roteiro recebido.", 13f, muted))
         routes.forEach { route ->
             val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(10), dp(12), dp(10)); setBackgroundColor(Color.WHITE) }
             card.addView(label(route.name, 16f, navy, true))
             card.addView(label("INÍCIO • " + route.startStreet + ", " + route.startNumber + " • CEP " + route.startCep, 12f, muted))
             card.addView(label("FINAL • " + route.endStreet + ", " + route.endNumber + " • CEP " + route.endCep, 12f, muted))
             card.addView(button("SELECIONAR ROTEIRO", { selectedRouteId = route.id; selectedRoutePage(route) }, true))
-            val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            actions.addView(button("EDITAR", { addRoute(route) }))
-            actions.addView(button("EXCLUIR", { AlertDialog.Builder(this).setMessage("Excluir este roteiro?").setNegativeButton("Cancelar", null).setPositiveButton("Excluir") { _, _ -> routes.removeAll { it.id == route.id }; saveData(); render() }.show() }))
-            card.addView(actions); content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+            card.addView(button("⋯  OPÇÕES DO ROTEIRO", {
+                showStyledMenu(route.name, listOf("Compartilhar", "Editar", "Excluir")) { action ->
+                    when (action) {
+                        0 -> shareRoute(route)
+                        1 -> addRoute(route)
+                        2 -> AlertDialog.Builder(this).setMessage("Excluir este roteiro e os dados de aprendizado associados a ele? Esta ação não poderá ser desfeita.")
+                            .setNegativeButton("Cancelar", null).setPositiveButton("Excluir") { _, _ -> deleteRoute(route) }.show()
+                    }
+                }
+            }))
+            content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
         }
     }
 
     private fun selectedRoutePage(route: RoutePlan) {
-        page = "ROTEIROS"; render(); content.removeAllViews()
-        panel(route.name, "Selecione uma ação para este roteiro.")
-        content.addView(label("REFERÊNCIA INICIAL", 12f, blue, true))
-        content.addView(label(route.startStreet + ", " + route.startNumber + " • CEP " + route.startCep, 14f, ink))
-        content.addView(label("REFERÊNCIA FINAL", 12f, blue, true))
-        content.addView(label(route.endStreet + ", " + route.endNumber + " • CEP " + route.endCep, 14f, ink))
-        content.addView(button("📄  CARREGAR PDF", { choosePdf(route.id) }, true))
-        content.addView(button("▶  INICIAR DISTRIBUIÇÃO", { startDistribution(route) }, true))
-        content.addView(button("VOLTAR AOS ROTEIROS", { render() }))
+        // Selecionar/editar uma rota nunca troca a página: atualiza o painel principal.
+        selectedRouteId = route.id
+        loadDeliveriesForRoute(route.id)
+        stopDistances.clear(); stopOrder.clear()
+        activeRoute = route
+        render()
     }
 
+    private var pendingRouteId: String = ""
+
     private fun addRoute(existing: RoutePlan? = null) {
+        loadSavedStopCoordinates()
+        pendingRouteId = existing?.id ?: UUID.randomUUID().toString()
         fun field(h: String, v: String) = EditText(this).apply { hint = h; setText(v); textSize = 15f; setSingleLine(true) }
         val name = field("Nome do roteiro", existing?.name ?: "")
         val ss = field("Logradouro inicial", existing?.startStreet ?: "")
@@ -229,11 +2236,21 @@ class MainActivity : Activity() {
         val ec = field("CEP final", existing?.endCep ?: "")
         val en = field("Número final", existing?.endNumber ?: "")
         listOf(sc, sn, ec, en).forEach { it.inputType = 2 }
-        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(4), dp(18), 0); addView(name); addView(label("REFERÊNCIA INICIAL", 12f, blue, true)); addView(ss); addView(sc); addView(sn); addView(label("REFERÊNCIA FINAL", 12f, blue, true)); addView(es); addView(ec); addView(en) }
+        val startMap = modernButton("⌖  Escolher referência inicial no Google Maps", { launchGoogleMapsPicker("Referência inicial", stopCoordinates["route-start:" + pendingRouteId], "route-start:" + pendingRouteId) }, false)
+        val endMap = modernButton("⌖  Escolher referência final no Google Maps", { launchGoogleMapsPicker("Referência final", stopCoordinates["route-end:" + pendingRouteId], "route-end:" + pendingRouteId) }, false)
+        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(4), dp(18), 0); addView(name); addView(label("REFERÊNCIA INICIAL", 12f, blue, true)); addView(ss); addView(sc); addView(sn); addView(startMap); addView(label("REFERÊNCIA FINAL", 12f, blue, true)); addView(es); addView(ec); addView(en); addView(endMap) }
         AlertDialog.Builder(this).setTitle(if (existing == null) "Novo roteiro" else "Editar roteiro").setView(ScrollView(this).apply { addView(form) }).setNegativeButton("Cancelar", null).setPositiveButton("Salvar") { _, _ ->
             val v = listOf(name, ss, sc, sn, es, ec, en).map { it.text.toString().trim() }
             if (v.any { it.isBlank() }) Toast.makeText(this, "Preencha todos os campos.", Toast.LENGTH_LONG).show() else {
-                val item = RoutePlan(existing?.id ?: UUID.randomUUID().toString(), v[0], v[1], v[2], v[3], v[4], v[5], v[6]); routes.removeAll { it.id == item.id }; routes.add(item); selectedRouteId = item.id; saveData(); selectedRoutePage(item)
+                val item = RoutePlan(existing?.id ?: pendingRouteId, v[0], v[1], v[2], v[3], v[4], v[5], v[6])
+                saveData()
+                routes.removeAll { it.id == item.id }
+                routes.add(item)
+                selectedRouteId = item.id
+                if (existing == null) loadDeliveriesForRoute(item.id)
+                prefs.edit().putString("selected_route_id", item.id).apply()
+                saveData()
+                selectedRoutePage(item)
             }
         }.show()
     }
@@ -271,29 +2288,14 @@ class MainActivity : Activity() {
     }
 
     private fun showDistribution(route: RoutePlan, loc: android.location.Location) {
-        page = "DISTRIBUICAO"; render(); content.removeAllViews()
-        panel("Distribuição • " + route.name, "Aprendizado GPS ativo enquanto o Rota Fácil estiver aberto. As posições são armazenadas localmente neste aparelho.")
-        content.addView(label("POSIÇÃO ATUAL", 12f, blue, true))
-        content.addView(label(String.format(Locale.US, "%.5f, %.5f", loc.latitude, loc.longitude), 15f, ink, true))
-        content.addView(label("REFERÊNCIA FINAL", 12f, blue, true))
-        content.addView(label(route.endStreet + ", " + route.endNumber + " • CEP " + route.endCep, 14f, ink))
-        val pending = deliveries.filter { !it.completed }
-        content.addView(label(pending.size.toString() + " objetos pendentes • " + pending.map { it.address.lowercase(Locale.ROOT) + "|" + it.number }.distinct().size + " endereços identificados", 13f, muted))
-        content.addView(label("PRÓXIMAS ENTREGAS DA LISTA", 12f, blue, true))
-        pending.forEachIndexed { index, item ->
-            val stop = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(10), dp(8), dp(10), dp(8))
-                setBackgroundColor(Color.WHITE)
-            }
-            stop.addView(label((index + 1).toString() + ". " + item.address.ifBlank { "Endereço não identificado" } + ", " + item.number + " • " + item.code, 13f, ink, true))
-            if (item.cep.isNotBlank()) stop.addView(label("CEP " + item.cep, 11f, muted))
-            stop.addView(button("CONFIRMAR ENTREGA", { confirmDelivery(item, route) }, true))
-            content.addView(stop, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
-        }
-        content.addView(button("ABRIR ROTA NO GOOGLE MAPS", { openGoogleRoute(route, loc) }, true))
-        content.addView(button("ATUALIZAR GPS / RECOMENDAÇÕES", { locateAndOpenMaps(route) }))
-        content.addView(button("ENCERRAR DISTRIBUIÇÃO", { stopGpsLearning(); activeRoute = null; selectedRoutePage(route) }))
+        // A distribuição permanece no dashboard; mapa e paradas são exibidos
+        // na página principal, sem abrir uma tela paralela.
+        activeRoute = route
+        selectedRouteId = route.id
+        saveGpsSample(route.id, loc)
+        lastAutoRecalcLocation = android.location.Location(loc)
+        lastAutoRecalcAt = System.currentTimeMillis()
+        render()
     }
 
     private fun confirmDelivery(item: Delivery, route: RoutePlan) {
@@ -308,10 +2310,19 @@ class MainActivity : Activity() {
             return
         }
         val confirmations = JSONArray(prefs.getString("delivery_confirmations", "[]"))
+        val key = listOf(item.address.trim().lowercase(Locale.ROOT), item.number.trim().lowercase(Locale.ROOT), item.cep.trim()).joinToString("|")
+        val today = java.text.SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(java.util.Date())
+        val todayStops = (0 until confirmations.length()).mapNotNull { i -> confirmations.optJSONObject(i) }
+            .filter { it.optString("routeId") == route.id && it.optString("dayKey") == today }
+            .map { it.optString("stopKey") }.filter { it.isNotBlank() }.distinct()
+        val learnedSequence = todayStops.size
         confirmations.put(JSONObject()
             .put("deliveryId", item.id)
             .put("routeId", route.id)
             .put("routeName", route.name)
+            .put("stopKey", key)
+            .put("dayKey", today)
+            .put("sequenceIndex", todayStops.indexOf(key).takeIf { it >= 0 } ?: learnedSequence)
             .put("code", item.code)
             .put("address", item.address)
             .put("number", item.number)
@@ -322,12 +2333,14 @@ class MainActivity : Activity() {
             .put("confirmedAt", System.currentTimeMillis())
             .put("referenceStart", route.startStreet + ", " + route.startNumber + ", " + route.startCep)
             .put("referenceEnd", route.endStreet + ", " + route.endNumber + ", " + route.endCep))
+        finishStopService(route, key)
         val index = deliveries.indexOfFirst { it.id == item.id }
         if (index >= 0) deliveries[index] = deliveries[index].copy(completed = true)
         prefs.edit().putString("delivery_confirmations", confirmations.toString()).apply()
         saveData()
         showDistribution(route, location)
-        Toast.makeText(this, "Entrega confirmada. Coordenadas GPS e horário salvos no histórico.", Toast.LENGTH_LONG).show()
+        content.post { if (!distanceLookupRunning) refreshStopDistances() }
+        Toast.makeText(this, "Entrega confirmada. GPS atualizado e próxima decisão recalculada.", Toast.LENGTH_LONG).show()
     }
 
     private fun openGoogleRoute(route: RoutePlan, loc: android.location.Location) {
@@ -348,6 +2361,12 @@ class MainActivity : Activity() {
             val ok = grantResults.any { it == android.content.pm.PackageManager.PERMISSION_GRANTED }
             val route = routes.firstOrNull { it.id == startRouteId }
             if (ok && route != null) locateAndOpenMaps(route) else Toast.makeText(this, "Permissão de localização necessária.", Toast.LENGTH_LONG).show()
+        } else if (requestCode == 732) {
+            if (grantResults.any { it == android.content.pm.PackageManager.PERMISSION_GRANTED }) centerMapOnCurrentLocation()
+            else Toast.makeText(this, "Permita o acesso à localização para mostrar onde você está no mapa.", Toast.LENGTH_LONG).show()
+        } else if (requestCode == 734) {
+            if (grantResults.any { it == android.content.pm.PackageManager.PERMISSION_GRANTED }) refreshStopDistances()
+            else Toast.makeText(this, "Permita o acesso à localização para calcular a proximidade.", Toast.LENGTH_LONG).show()
         }
     }
     private fun deliveryRow(item: Delivery) {
@@ -361,6 +2380,63 @@ class MainActivity : Activity() {
         val detail = listOf(item.number.takeIf { it.isNotBlank() }, item.cep.takeIf { it.isNotBlank() }).filterNotNull().joinToString(" • ")
         if (detail.isNotBlank()) row.addView(label(detail, 11f, muted))
         content.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
+    }
+
+    private fun pasteDeliveriesDialog() {
+        val routeId = selectedRouteId ?: return
+        val input = EditText(this).apply {
+            hint = "Cole aqui a lista copiada…\n\nAceita códigos de rastreio e linhas Endereço: com logradouro, número e CEP."
+            minLines = 8
+            maxLines = 16
+            gravity = Gravity.TOP or Gravity.START
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setTextIsSelectable(true)
+        }
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(4), dp(16), 0)
+            addView(label("Cole o conteúdo da lista. O texto será processado no distrito selecionado.", 13f, muted))
+            addView(ScrollView(this@MainActivity).apply { addView(input) },
+                LinearLayout.LayoutParams(-1, dp(230)))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Colar lista de entregas")
+            .setView(wrap)
+            .setNegativeButton("Cancelar", null)
+            .setNeutralButton("Limpar", null)
+            .setPositiveButton("Processar lista", null)
+            .create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val raw = input.text.toString().trim()
+                        if (raw.isBlank()) {
+                            input.error = "Cole o conteúdo da lista."
+                            return@setOnClickListener
+                        }
+                        val found = parseDeliveries(raw)
+                        if (found.isEmpty()) {
+                            AlertDialog.Builder(this)
+                                .setTitle("Não encontrei códigos de rastreio")
+                                .setMessage("Confira se o texto copiado contém códigos no padrão de duas letras, nove dígitos e duas letras (ex.: LZ123455789CN ou YD123456789BR).")
+                                .setPositiveButton("Voltar", null)
+                                .show()
+                            return@setOnClickListener
+                        }
+                        if (selectedRouteId != routeId) {
+                            Toast.makeText(this, "O distrito selecionado mudou. Selecione novamente e cole a lista.", Toast.LENGTH_LONG).show()
+                            dialog.dismiss()
+                            return@setOnClickListener
+                        }
+                        onDeliveryListLoaded(routeId, found)
+                        dialog.dismiss()
+                        render()
+                        Toast.makeText(this, "Lista carregada com sucesso", Toast.LENGTH_LONG).show()
+                    }
+                    dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { input.text?.clear() }
+                }
+                dialog.show()
+            }
     }
 
     private fun choosePdf(routeId: String? = selectedRouteId) {
@@ -379,6 +2455,8 @@ class MainActivity : Activity() {
         if (requestCode == 410 && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
             readPdf(uri)
+        } else if (requestCode == 741 && resultCode == RESULT_OK) {
+            handleCoordinateImport(data?.data)
         }
     }
 
@@ -386,52 +2464,237 @@ class MainActivity : Activity() {
         Toast.makeText(this, "Lendo PDF…", Toast.LENGTH_SHORT).show()
         Thread {
             val result = runCatching {
-                contentResolver.openInputStream(uri).use { input ->
-                    requireNotNull(input) { "Não foi possível abrir o arquivo." }
-                    PDDocument.load(input).use { PDFTextStripper().getText(it) }
+                val native = readPdfText(uri)
+                val nativeText = native.first
+                val pageCount = native.second
+                val codePattern = Regex("(?i)\\b[A-Z]{2}\\d{9}[A-Z]{2}\\b")
+                val nativeCodes = codePattern.findAll(nativeText).map {
+                    it.value.replace(Regex("\\s+"), "").uppercase(Locale.ROOT)
+                }.distinct().count()
+                val nativeFound = parseDeliveries(nativeText)
+                var selectedText = nativeText
+                var source = "texto do PDF"
+                var ocrText = ""
+                var ocrError = ""
+
+                // Aciona OCR quando o PDF não oferece códigos ou endereços utilizáveis.
+                if (nativeCodes == 0 || nativeFound.none { it.address.isNotBlank() }) {
+                    val ocrResult = runCatching { readPdfWithOcr(uri) }
+                    ocrResult.onSuccess { ocr ->
+                        ocrText = ocr.first
+                        val ocrFound = parseDeliveries(ocrText)
+                        val nativeScore = nativeFound.count { it.address.isNotBlank() } * 10 + nativeFound.size
+                        val ocrScore = ocrFound.count { it.address.isNotBlank() } * 10 + ocrFound.size
+                        if (ocrScore > nativeScore || nativeText.isBlank()) {
+                            selectedText = ocrText
+                            source = "OCR (leitura das páginas)"
+                        }
+                    }.onFailure {
+                        ocrError = it.message ?: "Não foi possível executar o OCR."
+                    }
                 }
+
+                PdfReadResult(selectedText, pageCount, source, nativeText, ocrText, ocrError)
             }
             runOnUiThread {
-                result.onSuccess { text ->
+                result.onSuccess { read ->
+                    val text = read.text
+                    val codePattern = Regex("(?i)\\b[A-Z]{2}\\s*\\d{9}\\s*[A-Z]{2}\\b")
+                    val extractedCodes = codePattern.findAll(text).map {
+                        it.value.replace(Regex("\\s+"), "").uppercase(Locale.ROOT)
+                    }.distinct().toList()
                     val found = parseDeliveries(text)
-                    deliveries.clear()
-                    deliveries.addAll(found)
-                    prefs.edit().putString("loaded_route_id", importRouteId ?: "").apply()
-                    saveData()
-                    page = "ROTEIROS"
+                    if (found.isEmpty()) {
+                        val nativeCodes = codePattern.findAll(read.nativeText).count()
+                        val ocrCodes = codePattern.findAll(read.ocrText).count()
+                        val sample = text.take(900).ifBlank { "(nenhum texto foi reconhecido)" }
+                        AlertDialog.Builder(this)
+                            .setTitle("Ainda não foi possível reconhecer os objetos")
+                            .setMessage(
+                                "Páginas: " + read.pages +
+                                "\nTexto nativo: " + read.nativeText.length + " caracteres / " + nativeCodes + " códigos" +
+                                "\nOCR: " + read.ocrText.length + " caracteres / " + ocrCodes + " códigos" +
+                                (if (read.ocrError.isNotBlank()) "\nFalha no OCR: " + read.ocrError else "") +
+                                "\n\nAmostra da leitura escolhida:\n" + sample
+                            )
+                            .setPositiveButton("OK", null)
+                            .show()
+                        return@runOnUiThread
+                    }
+                    // A lista carregada fica associada ao distrito escolhido.
+                    // O fluxo retorna ao dashboard sem abrir telas intermediárias.
+                    val routeId = importRouteId ?: selectedRouteId
+                    if (routeId.isNullOrBlank()) {
+                        Toast.makeText(this, "Selecione um roteiro antes de carregar a lista.", Toast.LENGTH_LONG).show()
+                        return@runOnUiThread
+                    }
+                    onDeliveryListLoaded(routeId, found)
                     render()
-                    Toast.makeText(this, found.size.toString() + " objetos reconhecidos e vinculados ao roteiro. Agora inicie a distribuição.", Toast.LENGTH_LONG).show()
-                    val route = routes.firstOrNull { it.id == importRouteId }
-                    if (route != null) selectedRoutePage(route)
+                    Toast.makeText(this, "Lista carregada com sucesso", Toast.LENGTH_LONG).show()
                 }.onFailure {
-                    Toast.makeText(this, "Falha ao ler PDF: " + (it.message ?: "arquivo inválido"), Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "Falha ao ler PDF/OCR: " + (it.message ?: "arquivo inválido"), Toast.LENGTH_LONG).show()
                 }
             }
         }.start()
     }
 
-    private fun parseDeliveries(raw: String): List<Delivery> {
-        val lines = raw.replace('\u0000', ' ').lines().map { it.replace(Regex("\\s+"), " ").trim() }.filter { it.isNotBlank() }
-        val codePattern = Pattern.compile("\\b[A-Z]{2}\\d{9}[A-Z]{2}\\b", Pattern.CASE_INSENSITIVE)
-        val cepPattern = Regex("\\b\\d{5}[-.]?\\d{3}\\b")
-        val numberPattern = Regex("(?:,|\\s)\\s*(\\d{1,5}[A-Za-z]?)\\b")
-        val streetPattern = Regex("(?i)\\b(?:rua|r\\.|avenida|av\\.?|travessa|tv\\.?|alameda|estrada|rodovia|praça|praca|largo|beco)\\b")
-        val found = linkedMapOf<String, Delivery>()
-        lines.forEachIndexed { index, line ->
-            val matcher = codePattern.matcher(line)
-            while (matcher.find()) {
-                val code = matcher.group().uppercase(Locale.ROOT)
-                val context = ((index - 2).coerceAtLeast(0)..(index + 2).coerceAtMost(lines.lastIndex))
-                    .map { lines[it] }.distinct().joinToString(" ")
-                val cleaned = context.replace(codePattern.toRegex(), " ").replace(Regex("\\s+"), " ").trim()
-                val streetStart = streetPattern.find(cleaned)
-                var address = if (streetStart != null) cleaned.substring(streetStart.range.first).trim() else ""
-                val cep = cepPattern.find(cleaned)?.value ?: ""
-                if (cep.isNotBlank()) address = address.replace(cep, "").trim()
-                val number = numberPattern.find(address)?.groupValues?.getOrNull(1) ?: ""
-                if (number.isNotBlank()) address = address.replace(numberPattern, " ").replace(Regex("\\s+"), " ").trim().trim(',', '-', ' ')
-                found[code] = Delivery(UUID.randomUUID().toString(), code, address, number, cep)
+    private fun readPdfText(uri: Uri): Pair<String, Int> {
+        contentResolver.openInputStream(uri).use { input ->
+            requireNotNull(input) { "Não foi possível abrir o arquivo." }
+            PDDocument.load(input).use { document ->
+                return PDFTextStripper().getText(document) to document.numberOfPages
             }
+        }
+    }
+
+    private fun readPdfWithOcr(uri: Uri): Pair<String, Int> {
+        val descriptor = contentResolver.openFileDescriptor(uri, "r")
+            ?: throw IllegalStateException("Não foi possível abrir o PDF para OCR.")
+        descriptor.use { pfd: ParcelFileDescriptor ->
+            PdfRenderer(pfd).use { renderer ->
+                val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+                try {
+                    val output = StringBuilder()
+                    for (pageIndex in 0 until renderer.pageCount) {
+                        renderer.openPage(pageIndex).use { page ->
+                            // Renderiza em resolução suficiente para ler códigos e endereços.
+                            val scale = minOf(2.5f, 2200f / page.width.toFloat())
+                            val width = (page.width * scale).toInt().coerceAtLeast(1)
+                            val height = (page.height * scale).toInt().coerceAtLeast(1)
+                            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                            try {
+                                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                val visionText = Tasks.await(
+                                    recognizer.process(InputImage.fromBitmap(bitmap, 0))
+                                )
+                                output.append(visionText.text).append('\n')
+                            } finally {
+                                bitmap.recycle()
+                            }
+                        }
+                    }
+                    return output.toString() to renderer.pageCount
+                } finally {
+                    recognizer.close()
+                }
+            }
+        }
+    }
+
+    private fun parseDeliveries(raw: String): List<Delivery> {
+        // Nos relatórios ECT, um ou mais códigos podem anteceder uma única
+        // linha Endereço:. O endereço pode vir quebrado em linhas no PDF.
+        // O texto copiado do PDF ECT frequentemente quebra o código em linhas:
+        // "AP 819 054 532" + "BR". Junta apenas o padrão postal de 9 dígitos.
+        // Normaliza códigos com qualquer sufixo de duas letras (BR, CN etc.)
+        // mesmo quando o PDF/OCR separa os blocos por espaços, pontos ou hífens.
+        val normalizedRaw = raw.replace('\u0000', ' ')
+            .replace(
+                Regex("(?i)(?<![A-Z0-9])([A-Z]{2})[\\s.-]*(\\d{3})[\\s.-]*(\\d{3})[\\s.-]*(\\d{3})[\\s.-]*([A-Z]{2})(?![A-Z0-9])"),
+                "$1$2$3$4$5"
+            )
+        val lines = normalizedRaw.lines()
+            .map { it.replace(Regex("\\s+"), " ").trim() }
+            .filter { it.isNotBlank() }
+
+        val codePattern = Regex("(?i)\\b[A-Z]{2}\\s*\\d{9}\\s*[A-Z]{2}\\b")
+        val cepPattern = Regex("\\b\\d{5}[-.]?\\d{3}\\b")
+        val markerPattern = Regex("(?i)\\bendereço\\s*:")
+        val pendingCodes = linkedSetOf<String>()
+        val found = linkedMapOf<String, Delivery>()
+
+        // Formato copiado diretamente da tabela do SRO Web:
+        // |Objeto|Ordem|Endereço|CEP|AR|OD|MP|...
+        // Ignora o resumo de distritos/carteiros que aparece antes da tabela.
+        for (line in lines) {
+            if (!line.contains("|")) continue
+            val cells = line.trim().trim('|').split("|").map { it.trim() }
+            val code = cells.getOrNull(0)?.let { codePattern.find(it)?.value }
+                ?.replace(Regex("\\s+"), "")?.uppercase(Locale.ROOT)
+                ?: continue
+            val addressCell = cells.getOrNull(2).orEmpty()
+            if (addressCell.isBlank() || addressCell.equals("Endereço", true)) continue
+            val cep = cells.getOrNull(3)?.let { cepPattern.find(it)?.value }
+                ?.replace(".", "-").orEmpty()
+            val address = addressCell.replace(cepPattern, " ").trim()
+            val numberMatch = Regex(
+                "(?i)(?:[,;]\\s*|\\s+)(\\d{1,5}[A-Z]?|S\\s*/?\\s*N|N\\s*/?\\s*A)\\s*$"
+            ).find(address)
+            val number = numberMatch?.groupValues?.get(1)
+                ?.replace(Regex("\\s+"), "")?.uppercase(Locale.ROOT).orEmpty()
+            val street = if (numberMatch != null) {
+                address.substring(0, numberMatch.range.first).trim().trim(',', ';', '-', ' ')
+            } else address.trim()
+            found[code] = Delivery(UUID.randomUUID().toString(), code, street, number, cep)
+        }
+        // Quando há linhas da tabela, elas são a fonte dos objetos. Não tente
+        // interpretar os IDs numéricos do cabeçalho como códigos de entrega.
+        if (found.isNotEmpty()) return found.values.toList()
+
+        fun storeAddress(addressParts: List<String>) {
+            val addressLine = addressParts.joinToString(" ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            val cep = cepPattern.find(addressLine)?.value
+                ?.replace(".", "-")
+                .orEmpty()
+            var addressWithoutCep = addressLine
+                .replace(cepPattern, " ")
+                .replace(Regex("(?i)\\bCEP\\s*:?"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+                .trim(',', ';', '-', ' ')
+
+            val numberMatch = Regex(
+                "(?i)(?:[,;]\\s*|\\s+)(\\d{1,5}[A-Z]?|S\\s*/?\\s*N|N\\s*/?\\s*A)\\s*$"
+            ).find(addressWithoutCep)
+            val number = numberMatch?.groupValues?.get(1)
+                ?.replace(Regex("\\s+"), "")
+                ?.uppercase(Locale.ROOT)
+                .orEmpty()
+
+            if (numberMatch != null) {
+                addressWithoutCep = addressWithoutCep.substring(0, numberMatch.range.first)
+                    .trim().trim(',', ';', '-', ' ')
+            }
+
+            val street = addressWithoutCep.replace(Regex("\\s+"), " ").trim()
+            pendingCodes.forEach { code ->
+                found[code] = Delivery(UUID.randomUUID().toString(), code, street, number, cep)
+            }
+            pendingCodes.clear()
+        }
+
+        var index = 0
+        while (index < lines.size) {
+            val line = lines[index]
+            val marker = markerPattern.find(line)
+            codePattern.findAll(line).forEach {
+                pendingCodes.add(it.value.replace(Regex("\\s+"), "").uppercase(Locale.ROOT))
+            }
+
+            if (marker != null && pendingCodes.isNotEmpty()) {
+                val parts = mutableListOf(line.substring(marker.range.last + 1).trim())
+                var lookAhead = index + 1
+                // Captura CEP/número que o PDFTextStripper eventualmente
+                // posiciona na linha seguinte, sem atravessar o próximo bloco.
+                while (lookAhead < lines.size && lookAhead <= index + 2 && cepPattern.find(parts.joinToString(" ")) == null) {
+                    val next = lines[lookAhead]
+                    if (markerPattern.containsMatchIn(next) || codePattern.containsMatchIn(next)) break
+                    if (Regex("(?i)^(total|página|pagina|lista de objetos|objetos entregues)\\b").containsMatchIn(next)) break
+                    parts.add(next)
+                    lookAhead++
+                }
+                storeAddress(parts)
+                index = lookAhead
+                continue
+            }
+            index++
+        }
+
+        // Códigos sem endereço continuam na lista para correção manual.
+        pendingCodes.forEach { code ->
+            found[code] = Delivery(UUID.randomUUID().toString(), code, "", "", "")
         }
         return found.values.toList()
     }
@@ -486,18 +2749,39 @@ class MainActivity : Activity() {
         deliveries.forEach { d.put(JSONObject().put("id", it.id).put("code", it.code).put("address", it.address).put("number", it.number).put("cep", it.cep).put("completed", it.completed)) }
         val s = JSONArray()
         segments.forEach { s.put(JSONObject().put("id", it.id).put("route", it.route).put("cep", it.cep).put("street", it.street).put("first", it.first).put("last", it.last).put("direction", it.direction).put("parity", it.parity)) }
-        prefs.edit().putString("routes", r.toString()).putString("deliveries", d.toString()).putString("segments", s.toString()).apply()
+        val f = JSONArray()
+        fixedStops.forEach { f.put(JSONObject().put("id", it.id).put("routeId", it.routeId).put("name", it.name).put("address", it.address).put("number", it.number).put("cep", it.cep).put("startTime", it.startTime).put("endTime", it.endTime)) }
+        val editor = prefs.edit()
+            .putString("routes", r.toString())
+            .putString("deliveries", d.toString())
+            .putString("segments", s.toString())
+            .putString("fixed_stops", f.toString())
+        selectedRouteId?.let { editor.putString("deliveries_route_$it", d.toString()).putString("selected_route_id", it) }
+        editor.apply()
+    }
+
+    private fun loadDeliveriesForRoute(routeId: String?) {
+        deliveries.clear()
+        if (routeId.isNullOrBlank()) return
+        val legacyRoute = prefs.getString("loaded_route_id", null)
+        val raw = prefs.getString("deliveries_route_$routeId",
+            if (legacyRoute == routeId) prefs.getString("deliveries", "[]") else "[]")
+        val data = JSONArray(raw)
+        for (i in 0 until data.length()) {
+            val o = data.getJSONObject(i)
+            deliveries.add(Delivery(o.getString("id"), o.getString("code"), o.optString("address"), o.optString("number"), o.optString("cep"), o.optBoolean("completed")))
+        }
     }
 
     private fun loadData() {
         runCatching {
             val r = JSONArray(prefs.getString("routes", "[]"))
             for (i in 0 until r.length()) { val o = r.getJSONObject(i); routes.add(RoutePlan(o.getString("id"), o.getString("name"), o.getString("startStreet"), o.getString("startCep"), o.getString("startNumber"), o.getString("endStreet"), o.getString("endCep"), o.getString("endNumber"))) }
-            val d = JSONArray(prefs.getString("deliveries", "[]"))
-            for (i in 0 until d.length()) {
-                val o = d.getJSONObject(i)
-                deliveries.add(Delivery(o.getString("id"), o.getString("code"), o.optString("address"), o.optString("number"), o.optString("cep"), o.optBoolean("completed")))
-            }
+            selectedRouteId = prefs.getString("selected_route_id", prefs.getString("loaded_route_id", null))
+            if (selectedRouteId == null) selectedRouteId = routes.firstOrNull()?.id
+            loadDeliveriesForRoute(selectedRouteId)
+            val f = JSONArray(prefs.getString("fixed_stops", "[]"))
+            for (i in 0 until f.length()) { val o = f.getJSONObject(i); fixedStops.add(FixedStop(o.getString("id"), o.optString("routeId"), o.getString("name"), o.getString("address"), o.getString("number"), o.optString("cep"), o.optString("startTime", o.optString("time", "08:00")), o.optString("endTime", "09:00"))) }
             val s = JSONArray(prefs.getString("segments", "[]"))
             for (i in 0 until s.length()) {
                 val o = s.getJSONObject(i)
