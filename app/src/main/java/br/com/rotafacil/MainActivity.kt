@@ -1317,6 +1317,43 @@ class MainActivity : Activity() {
                     return Triple(minutes, meters, current)
                 }
 
+                // Incorpora a regra de conclusão regional também nas melhorias 2-opt,
+                // para que a otimização global não desfaça o agrupamento inicial.
+                fun evaluateWithRegions(order: List<Int>): RouteScore {
+                    val base = evaluate(order)
+                    if (!base.cost.isFinite()) return base
+                    var penalty = 0.0
+                    var currentMatrix = 0
+                    order.forEachIndexed { position, candidate ->
+                        val currentRegion = if (position == 0) initialRegion else regionOf[order[position - 1]]
+                        val remainingRegion = if (currentRegion == null) emptyList() else
+                            order.drop(position).filter { regionOf[it] == currentRegion }
+                        if (currentRegion != null && regionOf[candidate] != currentRegion &&
+                            remainingRegion.isNotEmpty() && nodes[candidate].fixed == null) {
+                            val finish = estimateRegion(currentMatrix, remainingRegion)
+                            val finishRow = durations.optJSONArray(finish.third)
+                            val finishSeconds = finishRow?.optDouble(candidate + 1, Double.NaN) ?: Double.NaN
+                            val finishDistanceRow = distances.optJSONArray(finish.third)
+                            val finishMeters = finishDistanceRow?.optDouble(candidate + 1, Double.NaN) ?: Double.NaN
+                            val directRow = durations.optJSONArray(currentMatrix)
+                            val directSeconds = directRow?.optDouble(candidate + 1, Double.NaN) ?: Double.NaN
+                            val directDistanceRow = distances.optJSONArray(currentMatrix)
+                            val directMeters = directDistanceRow?.optDouble(candidate + 1, Double.NaN) ?: Double.NaN
+                            val afterCandidate = estimateRegion(candidate + 1, remainingRegion)
+                            if (finishSeconds.isFinite() && finishMeters.isFinite() &&
+                                directSeconds.isFinite() && directMeters.isFinite()) {
+                                val extraMinutes = finish.first + finishSeconds / 60.0 -
+                                    (directSeconds / 60.0 + afterCandidate.first)
+                                val extraMeters = finish.second + finishMeters -
+                                    (directMeters + afterCandidate.second)
+                                if (extraMinutes <= 20.0 && extraMeters <= 3000.0) penalty += 30.0
+                            }
+                        }
+                        currentMatrix = candidate + 1
+                    }
+                    return base.copy(cost = base.cost + penalty)
+                }
+
                 data class RoadPattern(val repeated: Int, val prematureAnchorPassages: Int)
 
                 // Detecta repetição de ruas e passagem antecipada pelo corredor final
@@ -1449,7 +1486,7 @@ class MainActivity : Activity() {
 
                 // Busca melhorias por troca de trechos (2-opt). A matriz é dirigida:
                 // cada sentido é avaliado novamente, respeitando ruas de mão única.
-                var bestScore = evaluate(order)
+                var bestScore = evaluateWithRegions(order)
                 var improved = true
                 var passes = 0
                 while (improved && passes < 10 && order.size >= 3) {
@@ -1461,7 +1498,7 @@ class MainActivity : Activity() {
                         for (j in i + 1 until order.size) {
                             val candidate = order.toMutableList()
                             candidate.subList(i, j + 1).reverse()
-                            val score = evaluate(candidate)
+                            val score = evaluateWithRegions(candidate)
                             if (score.cost + 0.01 < candidateBest.cost) {
                                 candidateBest = score
                                 bestOrder = candidate
@@ -1479,13 +1516,13 @@ class MainActivity : Activity() {
                 // percorridas, testa alternativas 2-opt e penaliza cada segmento repetido.
                 var roadPattern = runCatching { analyzeRoadPattern(order) }.getOrDefault(RoadPattern(0, 0))
                 if ((roadPattern.repeated > 0 || roadPattern.prematureAnchorPassages > 0) && order.size >= 3) {
-                    var bestAdjustedCost = evaluate(order).cost + roadPattern.repeated * 2.5 +
+                    var bestAdjustedCost = evaluateWithRegions(order).cost + roadPattern.repeated * 2.5 +
                         roadPattern.prematureAnchorPassages * 500.0
                     val alternatives = mutableListOf<Pair<List<Int>, Double>>()
                     for (i in 0 until order.size - 1) for (j in i + 1 until order.size) {
                         val candidate = order.toMutableList()
                         candidate.subList(i, j + 1).reverse()
-                        alternatives.add(candidate to evaluate(candidate).cost)
+                        alternatives.add(candidate to evaluateWithRegions(candidate).cost)
                     }
                     for ((candidate, matrixCost) in alternatives.sortedBy { it.second }.take(16)) {
                         val pattern = runCatching { analyzeRoadPattern(candidate) }
