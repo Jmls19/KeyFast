@@ -1867,7 +1867,7 @@ class MainActivity : Activity() {
         val segmentsJson = JSONArray()
         routeSegments.forEach { segmentsJson.put(JSONObject().put("id", it.id).put("cep", it.cep).put("street", it.street).put("first", it.first).put("last", it.last).put("direction", it.direction).put("parity", it.parity)) }
         return JSONObject().put("app", "ROTA_FACIL").put("version", 1).put("route", routeJson)
-            .put("fixedStops", fixedJson).put("segments", segmentsJson).put("coordinates", coordinates)
+            .put("dailyPoints", fixedJson).put("fixedStops", fixedJson).put("segments", segmentsJson).put("coordinates", coordinates)
             .put("deliveryLearning", deliveryHistory).put("fixedLearning", fixedHistory)
             .put("gpsLearning", gps).put("serviceLearning", serviceLearning).toString()
     }
@@ -1912,7 +1912,7 @@ class MainActivity : Activity() {
                             }
                             val finalRoute = importedRoute.copy(name = uniqueName)
                             val fixedIdMap = mutableMapOf<String, String>()
-                            val fixedJson = parsed.optJSONArray("fixedStops") ?: JSONArray()
+                            val fixedJson = parsed.optJSONArray("dailyPoints") ?: parsed.optJSONArray("fixedStops") ?: JSONArray()
                             for (i in 0 until fixedJson.length()) {
                                 val item = fixedJson.getJSONObject(i)
                                 val oldId = item.optString("id")
