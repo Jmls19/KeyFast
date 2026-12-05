@@ -2313,6 +2313,16 @@ class MainActivity : Activity() {
         render()
     }
 
+    private fun selectedRoutePage(route: RoutePlan) {
+        selectedRouteId = route.id
+        prefs.edit().putString("selected_route_id", route.id).apply()
+        loadDeliveriesForRoute(route.id)
+        stopDistances.clear()
+        stopOrder.clear()
+        activeRoute = route
+        render()
+    }
+
     private var pendingRouteId: String = ""
 
     private fun addRoute(existing: RoutePlan? = null) {
