@@ -1018,18 +1018,19 @@ class MainActivity : Activity() {
     }
 
     private fun onDeliveryListLoaded(routeId: String, found: List<Delivery>) {
-        selectedRouteId = routeId
-        activeRoute = routes.firstOrNull { it.id == routeId }
-        deliveries.clear()
-        deliveries.addAll(found)
-        // Força um novo cálculo conjunto: entregas importadas + pontos diários
-        // diários vinculados ao roteiro selecionado.
-        stopDistances.clear()
-        stopOrder.clear()
-        prefs.edit()
-            .putString("loaded_route_id", routeId)
-            .putString("selected_route_id", routeId)
-            .apply()
+        val combined=if(appendNextLoad) deliveries.toList()+found else found
+        val unique=linkedMapOf<String,Delivery>()
+        combined.forEach { item ->
+            val code=item.code.trim().uppercase(Locale.ROOT)
+            if(code.isBlank()) return@forEach
+            val previous=unique[code]
+            if(previous==null) unique[code]=item
+            else if(previous.address.isBlank()&&item.address.isNotBlank()) unique[code]=item.copy(id=previous.id,completed=previous.completed||item.completed)
+        }
+        deliveries.clear();deliveries.addAll(unique.values)
+        appendNextLoad=false
+        stopDistances.clear();stopOrder.clear()
+        prefs.edit().putString("loaded_route_id",routeId).putString("selected_route_id",routeId).apply()
         saveData()
     }
 
@@ -1966,7 +1967,7 @@ class MainActivity : Activity() {
         startActivityForResult(intent, 742)
     }
 
-    private fun importRouteJson(raw: String) {
+    private fun importRouteJson(raw: String, targetRouteId: String? = null) {
         val jsonText = raw.trim().substringAfter("ROTAFACIL_ROUTE_V1", raw.trim()).trim()
         val parsed = runCatching { JSONObject(jsonText) }.getOrNull()
         if (parsed == null || parsed.optString("app") != "ROTA_FACIL" || parsed.optInt("version") != 1 || !parsed.has("route")) {
@@ -2060,7 +2061,7 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Não foi possível ler o arquivo selecionado.", Toast.LENGTH_LONG).show()
             return
         }
-        importRouteJson(raw)
+        importRouteJson(raw, importRouteTargetId)\n        importRouteTargetId = null
     }
     private fun deleteRoute(route: RoutePlan) {
         val removedFixedIds = fixedStops.filter { it.routeId == route.id }.map { it.id }
@@ -2110,34 +2111,35 @@ class MainActivity : Activity() {
     }
 
     private fun addRoute(existing: RoutePlan? = null) {
-        loadSavedStopCoordinates()
-        pendingRouteId = existing?.id ?: UUID.randomUUID().toString()
-        fun field(h: String, v: String) = EditText(this).apply { hint = h; setText(v); textSize = 15f; setSingleLine(true) }
-        val name = field("Nome do roteiro", existing?.name ?: "")
-        val ss = field("Logradouro inicial", existing?.startStreet ?: "")
-        val sc = field("CEP inicial", existing?.startCep ?: "")
-        val sn = field("Número inicial", existing?.startNumber ?: "")
-        val es = field("Logradouro final", existing?.endStreet ?: "")
-        val ec = field("CEP final", existing?.endCep ?: "")
-        val en = field("Número final", existing?.endNumber ?: "")
-        listOf(sc, sn, ec, en).forEach { it.inputType = 2 }
-        val startMap = modernButton("⌖  Escolher referência inicial no Google Maps", { launchGoogleMapsPicker("Referência inicial", stopCoordinates["route-start:" + pendingRouteId], "route-start:" + pendingRouteId) }, false)
-        val endMap = modernButton("⌖  Escolher referência final no Google Maps", { launchGoogleMapsPicker("Referência final", stopCoordinates["route-end:" + pendingRouteId], "route-end:" + pendingRouteId) }, false)
-        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(4), dp(18), 0); addView(name); addView(label("REFERÊNCIA INICIAL", 12f, blue, true)); addView(ss); addView(sc); addView(sn); addView(startMap); addView(label("REFERÊNCIA FINAL", 12f, blue, true)); addView(es); addView(ec); addView(en); addView(endMap) }
-        AlertDialog.Builder(this).setTitle(if (existing == null) "Novo roteiro" else "Editar roteiro").setView(ScrollView(this).apply { addView(form) }).setNegativeButton("Cancelar", null).setPositiveButton("Salvar") { _, _ ->
-            val v = listOf(name, ss, sc, sn, es, ec, en).map { it.text.toString().trim() }
-            if (v.any { it.isBlank() }) Toast.makeText(this, "Preencha todos os campos.", Toast.LENGTH_LONG).show() else {
-                val item = RoutePlan(existing?.id ?: pendingRouteId, v[0], v[1], v[2], v[3], v[4], v[5], v[6])
-                saveData()
-                routes.removeAll { it.id == item.id }
-                routes.add(item)
-                selectedRouteId = item.id
-                if (existing == null) loadDeliveriesForRoute(item.id)
-                prefs.edit().putString("selected_route_id", item.id).apply()
-                saveData()
-                selectedRoutePage(item)
-            }
-        }.show()
+        if(existing!=null) { configureRoute(existing); return }
+        val name=EditText(this).apply{hint="Nome da rota (ex.: 303)";textSize=16f;setSingleLine(true)}
+        val form=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(8),dp(18),0);addView(name)}
+        AlertDialog.Builder(dialogContext()).setTitle("Nova rota").setView(form).setNegativeButton("Cancelar",null)
+            .setPositiveButton("Criar") { _,_ ->
+                val value=name.text.toString().trim()
+                if(value.isBlank()){Toast.makeText(this,"Informe o nome da rota.",Toast.LENGTH_LONG).show();return@setPositiveButton}
+                if(routes.any{it.name.equals(value,true)}){Toast.makeText(this,"Já existe uma rota com esse nome.",Toast.LENGTH_LONG).show();return@setPositiveButton}
+                val route=RoutePlan(UUID.randomUUID().toString(),value,"","","","","","")
+                routes.add(route);saveData();configureRoute(route)
+            }.show()
+    }
+
+    private fun configureRoute(route: RoutePlan) {
+        val ss=EditText(this).apply{hint="Logradouro inicial";setText(route.startStreet)}
+        val sc=EditText(this).apply{hint="CEP inicial";setText(route.startCep);inputType=2}
+        val sn=EditText(this).apply{hint="Número inicial";setText(route.startNumber)}
+        val es=EditText(this).apply{hint="Logradouro final";setText(route.endStreet)}
+        val ec=EditText(this).apply{hint="CEP final";setText(route.endCep);inputType=2}
+        val en=EditText(this).apply{hint="Número final";setText(route.endNumber)}
+        val form=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(6),dp(16),0)
+            addView(label("REFERÊNCIA INICIAL",12f,secondaryTextColor,true));addView(ss);addView(sc);addView(sn)
+            addView(label("REFERÊNCIA FINAL",12f,secondaryTextColor,true));addView(es);addView(ec);addView(en)}
+        AlertDialog.Builder(dialogContext()).setTitle("Configurar rota "+route.name).setView(ScrollView(this).apply{addView(form)})
+            .setNegativeButton("Fechar",null).setPositiveButton("Salvar") { _,_ ->
+                val updated=route.copy(startStreet=ss.text.toString().trim(),startCep=sc.text.toString().trim(),startNumber=sn.text.toString().trim(),endStreet=es.text.toString().trim(),endCep=ec.text.toString().trim(),endNumber=en.text.toString().trim())
+                routes.removeAll{it.id==route.id};routes.add(updated);saveData()
+                Toast.makeText(this,"Referências salvas. Cadastre os trechos pelo editor de trechos.",Toast.LENGTH_SHORT).show()
+            }.show()
     }
 
     private fun startDistribution(route: RoutePlan) {
