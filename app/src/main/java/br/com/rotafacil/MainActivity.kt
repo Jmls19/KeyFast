@@ -2130,15 +2130,44 @@ class MainActivity : Activity() {
         val es=EditText(this).apply{hint="Logradouro final";setText(route.endStreet)}
         val ec=EditText(this).apply{hint="CEP final";setText(route.endCep);inputType=2}
         val en=EditText(this).apply{hint="Número final";setText(route.endNumber)}
+        val startMap=modernButton("⌖  Marcar referência inicial",{launchGoogleMapsPicker("Referência inicial",stopCoordinates["route-start:"+route.id],"route-start:"+route.id)})
+        val endMap=modernButton("⌖  Marcar referência final",{launchGoogleMapsPicker("Referência final",stopCoordinates["route-end:"+route.id],"route-end:"+route.id)})
         val form=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(6),dp(16),0)
-            addView(label("REFERÊNCIA INICIAL",12f,secondaryTextColor,true));addView(ss);addView(sc);addView(sn)
-            addView(label("REFERÊNCIA FINAL",12f,secondaryTextColor,true));addView(es);addView(ec);addView(en)}
+            addView(label("REFERÊNCIA INICIAL",12f,secondaryTextColor,true));addView(ss);addView(sc);addView(sn);addView(startMap)
+            addView(label("REFERÊNCIA FINAL",12f,secondaryTextColor,true));addView(es);addView(ec);addView(en);addView(endMap)}
         AlertDialog.Builder(dialogContext()).setTitle("Configurar rota "+route.name).setView(ScrollView(this).apply{addView(form)})
-            .setNegativeButton("Fechar",null).setPositiveButton("Salvar") { _,_ ->
+            .setNegativeButton("Fechar",null).setNeutralButton("Trechos") { _,_ -> manageRouteSegments(route) }
+            .setPositiveButton("Salvar") { _,_ ->
                 val updated=route.copy(startStreet=ss.text.toString().trim(),startCep=sc.text.toString().trim(),startNumber=sn.text.toString().trim(),endStreet=es.text.toString().trim(),endCep=ec.text.toString().trim(),endNumber=en.text.toString().trim())
                 routes.removeAll{it.id==route.id};routes.add(updated);saveData()
-                Toast.makeText(this,"Referências salvas. Cadastre os trechos pelo editor de trechos.",Toast.LENGTH_SHORT).show()
+                Toast.makeText(this,"Referências salvas.",Toast.LENGTH_SHORT).show()
             }.show()
+    }
+
+    private fun manageRouteSegments(route: RoutePlan) {
+        val dialog=android.app.Dialog(dialogContext())
+        val outer=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(14),dp(16),dp(14));background=rounded(screenColor,18)}
+        outer.addView(label("Trechos • Rota "+route.name,18f,primaryTextColor,true))
+        val list=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        fun refresh() {
+            list.removeAllViews()
+            val items=segments.filter{it.route==route.id}
+            items.forEach { segment ->
+                list.addView(modernButton(segment.street+" • "+segment.first+"–"+segment.last+" • "+segment.direction+" • "+segment.parity,{
+                    showStyledMenu(segment.street,listOf("Editar","Excluir")) { action ->
+                        if(action==0) addSegment(segment,route.id)
+                        else AlertDialog.Builder(dialogContext()).setMessage("Excluir este trecho?").setNegativeButton("Cancelar",null).setPositiveButton("Excluir"){_,_->segments.removeAll{it.id==segment.id};saveData();refresh()}.show()
+                    }
+                }),LinearLayout.LayoutParams(-1,dp(48)).apply{bottomMargin=dp(6)})
+            }
+            if(items.isEmpty()) list.addView(label("Nenhum trecho cadastrado.",13f,secondaryTextColor))
+        }
+        refresh()
+        outer.addView(ScrollView(this).apply{addView(list)},LinearLayout.LayoutParams(-1,0,1f))
+        outer.addView(modernButton("+ Adicionar trecho",{dialog.dismiss();addSegment(null,route.id)},true),LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(8)})
+        outer.addView(modernButton("Fechar",{dialog.dismiss()}),LinearLayout.LayoutParams(-1,dp(40)).apply{topMargin=dp(6)})
+        dialog.setContentView(outer);dialog.show();dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dialog.window?.setLayout((resources.displayMetrics.widthPixels*.90f).toInt(),(resources.displayMetrics.heightPixels*.78f).toInt())
     }
 
     private fun startDistribution(route: RoutePlan) {
@@ -2592,8 +2621,8 @@ class MainActivity : Activity() {
         return found.values.toList()
     }
 
-    private fun addSegment(existing: RouteSegment? = null) {
-        val route = EditText(this).apply { hint = "Nome do roteiro (ex.: Centro)"; setText(existing?.route ?: "") }
+    private fun addSegment(existing: RouteSegment? = null, routeId: String? = null) {
+        val route = EditText(this).apply { hint = "Nome do trecho (ex.: Centro)"; setText(existing?.route ?: routeId.orEmpty()) }
         val cep = EditText(this).apply { hint = "CEP"; setText(existing?.cep ?: ""); inputType = 2 }
         val street = EditText(this).apply { hint = "Logradouro (ex.: Rua das Flores)"; setText(existing?.street ?: "") }
         val first = EditText(this).apply { hint = "Número inicial"; setText(existing?.first?.toString() ?: ""); inputType = 2 }
