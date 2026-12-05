@@ -362,7 +362,8 @@ class MainActivity : Activity() {
         coordinateKey: String,
         missingMessage: String
     ) {
-        val savedPoint = stopCoordinates[coordinateKey]?.takeIf { (lat, lon) ->
+        val sharedKey = sharedCoordinateKey(address, number, cep)
+        val savedPoint = (stopCoordinates[coordinateKey] ?: stopCoordinates[sharedKey])?.takeIf { (lat, lon) ->
             lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0
         }
         if (savedPoint == null && address.isBlank()) {
@@ -1010,6 +1011,16 @@ class MainActivity : Activity() {
         content.addView(box, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
     }
 
+    private fun normalizedGeoPart(value: String): String =
+        java.text.Normalizer.normalize(value.trim().lowercase(Locale.ROOT), java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{Mn}+"), "")
+            .replace(Regex("[^a-z0-9]+"), " ")
+            .trim()
+
+    // Chave geográfica global: não contém ID de rota, pois o endereço físico é compartilhado.
+    private fun sharedCoordinateKey(address: String, number: String, cep: String): String =
+        "shared:" + listOf(normalizedGeoPart(address), normalizedGeoPart(number), normalizedGeoPart(cep)).joinToString("|")
+
     private fun stopKey(items: List<Delivery>): String {
         val first = items.first()
         return listOf(first.address.trim().lowercase(Locale.ROOT), first.number.trim().lowercase(Locale.ROOT), first.cep.trim()).joinToString("|")
@@ -1149,17 +1160,19 @@ class MainActivity : Activity() {
                     return point
                 }
 
+                // O histórico geográfico é global: aproveita confirmações de todas as rotas.
+                // Sequência, horários e hábitos continuam filtrados pela rota em seus próprios módulos.
                 val coordinateSamples = mutableMapOf<String, MutableList<Triple<Double, Double, Double>>>()
                 for (i in 0 until confirmations.length()) {
                     val record = confirmations.optJSONObject(i) ?: continue
-                    if (record.optString("routeId") != route.id) continue
-                    val key = record.optString("stopKey")
                     val lat = record.optDouble("latitude", Double.NaN)
                     val lon = record.optDouble("longitude", Double.NaN)
                     val accuracy = record.optDouble("accuracy", Double.POSITIVE_INFINITY)
-                    if (key.isBlank() || !lat.isFinite() || !lon.isFinite() ||
+                    val address = record.optString("address")
+                    if (address.isBlank() || !lat.isFinite() || !lon.isFinite() ||
                         lat !in -90.0..90.0 || lon !in -180.0..180.0 || accuracy > 50.0) continue
-                    coordinateSamples.getOrPut(key) { mutableListOf() }.add(Triple(lat, lon, accuracy))
+                    val sharedKey = sharedCoordinateKey(address, record.optString("number"), record.optString("cep"))
+                    coordinateSamples.getOrPut(sharedKey) { mutableListOf() }.add(Triple(lat, lon, accuracy))
                 }
                 coordinateSamples.forEach { (key, samples) ->
                     val weights = samples.map { 1.0 / (it.third.coerceAtLeast(5.0) * it.third.coerceAtLeast(5.0)) }
@@ -1172,30 +1185,29 @@ class MainActivity : Activity() {
                 }
 
                 pendingGroups.forEach { (key, group) ->
+                    val first = group.first()
+                    val sharedKey = sharedCoordinateKey(first.address, first.number, first.cep)
                     if (stopCoordinates[key] == null) {
-                        val first = group.first()
-                        val street = normalizeAddressPart(first.address)
-                        val number = normalizeAddressPart(first.number)
-                        val cep = normalizeAddressPart(first.cep)
-                        val historical = (0 until confirmations.length()).mapNotNull { i ->
-                            val record = confirmations.optJSONObject(i) ?: return@mapNotNull null
-                            if (record.optString("routeId") != route.id) return@mapNotNull null
-                            val lat = record.optDouble("latitude", Double.NaN)
-                            val lon = record.optDouble("longitude", Double.NaN)
-                            val accuracy = record.optDouble("accuracy", Double.POSITIVE_INFINITY)
-                            if (!lat.isFinite() || !lon.isFinite() || accuracy > 50.0 ||
-                                lat !in -90.0..90.0 || lon !in -180.0..180.0) return@mapNotNull null
-                            val oldStreet = normalizeAddressPart(record.optString("address"))
-                            val oldCep = normalizeAddressPart(record.optString("cep"))
-                            val oldNumber = normalizeAddressPart(record.optString("number"))
-                            val sameStreet = street.isNotBlank() && oldStreet == street
-                            val sameCep = cep.isBlank() || oldCep.isBlank() || oldCep == cep
-                            if (!sameStreet || !sameCep) return@mapNotNull null
-                            Triple(if (number.isNotBlank() && number == oldNumber) 0 else 1, lat to lon, accuracy)
-                        }.sortedWith(compareBy<Triple<Int, Pair<Double, Double>, Double>> { it.first }.thenBy { it.third })
-                            .firstOrNull()
-                        if (historical != null) stopCoordinates[key] = historical.second
-                        else geocode(key, first.address, first.number, first.cep)
+                        stopCoordinates[sharedKey]?.let { stopCoordinates[key] = it }
+                    }
+                    if (stopCoordinates[key] == null) {
+                        val historical = coordinateSamples[sharedKey]?.let { samples ->
+                            val weights = samples.map { 1.0 / (it.third.coerceAtLeast(5.0) * it.third.coerceAtLeast(5.0)) }
+                            val totalWeight = weights.sum()
+                            if (totalWeight > 0.0) {
+                                val latitude = samples.indices.sumOf { samples[it].first * weights[it] } / totalWeight
+                                val longitude = samples.indices.sumOf { samples[it].second * weights[it] } / totalWeight
+                                latitude to longitude
+                            } else null
+                        }
+                        if (historical != null) {
+                            stopCoordinates[sharedKey] = historical
+                            stopCoordinates[key] = historical
+                        } else {
+                            geocode(key, first.address, first.number, first.cep)?.let { stopCoordinates[sharedKey] = it }
+                        }
+                    } else {
+                        stopCoordinates[sharedKey] = stopCoordinates[key]!!
                     }
                 }
 
@@ -2468,6 +2480,10 @@ class MainActivity : Activity() {
             .put("referenceStart", route.startStreet + ", " + route.startNumber + ", " + route.startCep)
             .put("referenceEnd", route.endStreet + ", " + route.endNumber + ", " + route.endCep))
         finishStopService(route, key)
+        // A confirmação GPS alimenta o cadastro geográfico comum a todos os roteiros.
+        stopCoordinates[sharedCoordinateKey(item.address, item.number, item.cep)] =
+            location.latitude to location.longitude
+        persistStopCoordinates()
         val index = deliveries.indexOfFirst { it.id == item.id }
         if (index >= 0) deliveries[index] = deliveries[index].copy(completed = true)
         prefs.edit().putString("delivery_confirmations", confirmations.toString()).apply()
