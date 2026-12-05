@@ -743,14 +743,18 @@ class MainActivity : Activity() {
         Toast.makeText(this, "Ponto diário confirmado. GPS atualizado e rota recalculada; ele volta amanhã.", Toast.LENGTH_LONG).show()
     }
 
+    private var pendingNewDailyPointId: String = ""
+
     private fun editFixedStop(existing: FixedStop?) {
+        if (existing == null) pendingNewDailyPointId = UUID.randomUUID().toString()
         val name = EditText(this).apply { hint = "Nome do ponto"; setText(existing?.name ?: "") }
         val address = EditText(this).apply { hint = "Logradouro"; setText(existing?.address ?: "") }
         val number = EditText(this).apply { hint = "Número"; setText(existing?.number ?: "") }
         val cep = EditText(this).apply { hint = "CEP"; setText(existing?.cep ?: ""); inputType = 2 }
         val startTime = EditText(this).apply { hint = "Horário previsto (HH:MM)"; setText(existing?.startTime ?: "08:00"); inputType = android.text.InputType.TYPE_CLASS_DATETIME or android.text.InputType.TYPE_DATETIME_VARIATION_TIME }
         val endTime = EditText(this).apply { hint = "Limite de chegada (HH:MM)"; setText(existing?.endTime ?: "09:00"); inputType = android.text.InputType.TYPE_CLASS_DATETIME or android.text.InputType.TYPE_DATETIME_VARIATION_TIME }
-        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(6), dp(18), 0); addView(name); addView(address); addView(number); addView(cep); addView(label("PREVISÃO DE CHEGADA", 11f, blue, true)); addView(startTime); addView(endTime) }
+        val mapButton = modernButton("⌖  Marcar no mapa", { showCoordinatePicker("Marcar ponto diário no mapa", existing?.let { stopCoordinates["fixed:" + it.id] }) { lat, lon -> stopCoordinates["fixed:" + (existing?.id ?: pendingNewDailyPointId)] = lat to lon; persistStopCoordinates() } }, true)
+        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(6), dp(18), 0); addView(name); addView(address); addView(number); addView(cep); addView(mapButton); addView(label("PREVISÃO DE CHEGADA", 11f, blue, true)); addView(startTime); addView(endTime) }
         AlertDialog.Builder(this).setTitle(if (existing == null) "Nova parada fixa" else "Editar parada fixa").setView(form)
             .setNegativeButton("Cancelar", null).setPositiveButton("Salvar") { _, _ ->
                 val start = startTime.text.toString().trim()
@@ -759,7 +763,7 @@ class MainActivity : Activity() {
                 if (name.text.isBlank() || address.text.isBlank() || number.text.isBlank() || (!Regex("^(?:[01][0-9]|2[0-3]):[0-5][0-9]$").matches(start) || !Regex("^(?:[01][0-9]|2[0-3]):[0-5][0-9]$").matches(end) || start >= end)) {
                     Toast.makeText(this, "Informe nome, endereço, número e uma janela válida (início antes do fim).", Toast.LENGTH_LONG).show(); return@setPositiveButton
                 }
-                val item = FixedStop(existing?.id ?: UUID.randomUUID().toString(), selectedRouteId.orEmpty(), name.text.toString().trim(), address.text.toString().trim(), number.text.toString().trim(), cep.text.toString().trim(), start, end)
+                val item = FixedStop(existing?.id ?: pendingNewDailyPointId, selectedRouteId.orEmpty(), name.text.toString().trim(), address.text.toString().trim(), number.text.toString().trim(), cep.text.toString().trim(), start, end)
                 fixedStops.removeAll { it.id == item.id }; fixedStops.add(item); saveData(); render()
             }.show()
     }
@@ -1892,7 +1896,10 @@ class MainActivity : Activity() {
         render()
     }
 
+    private var pendingRouteId: String = ""
+
     private fun addRoute(existing: RoutePlan? = null) {
+        pendingRouteId = existing?.id ?: UUID.randomUUID().toString()
         fun field(h: String, v: String) = EditText(this).apply { hint = h; setText(v); textSize = 15f; setSingleLine(true) }
         val name = field("Nome do roteiro", existing?.name ?: "")
         val ss = field("Logradouro inicial", existing?.startStreet ?: "")
@@ -1902,11 +1909,13 @@ class MainActivity : Activity() {
         val ec = field("CEP final", existing?.endCep ?: "")
         val en = field("Número final", existing?.endNumber ?: "")
         listOf(sc, sn, ec, en).forEach { it.inputType = 2 }
-        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(4), dp(18), 0); addView(name); addView(label("REFERÊNCIA INICIAL", 12f, blue, true)); addView(ss); addView(sc); addView(sn); addView(label("REFERÊNCIA FINAL", 12f, blue, true)); addView(es); addView(ec); addView(en) }
+        val startMap = modernButton("⌖  Marcar referência inicial no mapa", { showCoordinatePicker("Referência inicial", stopCoordinates["route-start:" + pendingRouteId]) { lat, lon -> stopCoordinates["route-start:" + pendingRouteId] = lat to lon; persistStopCoordinates() } }, false)
+        val endMap = modernButton("⌖  Marcar referência final no mapa", { showCoordinatePicker("Referência final", stopCoordinates["route-end:" + pendingRouteId]) { lat, lon -> stopCoordinates["route-end:" + pendingRouteId] = lat to lon; persistStopCoordinates() } }, false)
+        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(4), dp(18), 0); addView(name); addView(label("REFERÊNCIA INICIAL", 12f, blue, true)); addView(ss); addView(sc); addView(sn); addView(startMap); addView(label("REFERÊNCIA FINAL", 12f, blue, true)); addView(es); addView(ec); addView(en); addView(endMap) }
         AlertDialog.Builder(this).setTitle(if (existing == null) "Novo roteiro" else "Editar roteiro").setView(ScrollView(this).apply { addView(form) }).setNegativeButton("Cancelar", null).setPositiveButton("Salvar") { _, _ ->
             val v = listOf(name, ss, sc, sn, es, ec, en).map { it.text.toString().trim() }
             if (v.any { it.isBlank() }) Toast.makeText(this, "Preencha todos os campos.", Toast.LENGTH_LONG).show() else {
-                val item = RoutePlan(existing?.id ?: UUID.randomUUID().toString(), v[0], v[1], v[2], v[3], v[4], v[5], v[6])
+                val item = RoutePlan(existing?.id ?: pendingRouteId, v[0], v[1], v[2], v[3], v[4], v[5], v[6])
                 saveData()
                 routes.removeAll { it.id == item.id }
                 routes.add(item)
