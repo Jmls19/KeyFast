@@ -1987,14 +1987,23 @@ class MainActivity : Activity() {
         val serviceMax = deliveryStopCount * 5 + dailyStopCount * 10
         val estimateMin = travelMinutes + serviceMin
         val estimateMax = travelMinutes + serviceMax
+        fun formatDuration(totalMinutes: Int): String {
+            val hours = totalMinutes / 60
+            val minutes = totalMinutes % 60
+            return when {
+                hours == 0 -> "${minutes} min"
+                minutes == 0 -> "${hours}h"
+                else -> "${hours}h ${minutes.toString().padStart(2, '0')}min"
+            }
+        }
         val finishFormat = java.text.SimpleDateFormat("HH:mm", Locale.ROOT)
         val etaText = if (travelMinutes > 0 || estimateMax > 0) {
             val now = System.currentTimeMillis()
             val finishMin = finishFormat.format(java.util.Date(now + estimateMin * 60000L))
             val finishMax = finishFormat.format(java.util.Date(now + estimateMax * 60000L))
-            " • tempo estimado: ${estimateMin}–${estimateMax} min • término: ${finishMin}–${finishMax}"
+            " • tempo estimado: ${formatDuration(estimateMin)}–${formatDuration(estimateMax)} • término: ${finishMin}–${finishMax}"
         } else {
-            " • tempo estimado: ${serviceMin}–${serviceMax} min"
+            " • tempo estimado: ${formatDuration(serviceMin)}–${formatDuration(serviceMax)}"
         }
         val summary = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
