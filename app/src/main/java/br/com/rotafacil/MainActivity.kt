@@ -87,7 +87,8 @@ class MainActivity : Activity() {
         val location = if (hasLocationPermission()) currentDeviceLocation() else null
         val previous = lastAutoRecalcLocation
         val moved = location != null && previous != null && previous.distanceTo(location) >= 150f
-        if (route != null && location != null && moved &&
+        val retryPending = route != null && prefs.getBoolean("route_recalc_pending_" + route.id, false)
+        if (route != null && location != null && (moved || retryPending) &&
             System.currentTimeMillis() - lastAutoRecalcAt >= 120000L &&
             !distanceLookupRunning && stopOrder.isNotEmpty()) {
             lastAutoRecalcAt = System.currentTimeMillis()
@@ -1107,7 +1108,8 @@ class MainActivity : Activity() {
                 }
                 prefs.edit().putString("stop_coordinates", cacheJson.toString())
                     .putInt("route_eta_minutes_" + route.id, bestScore.elapsed.toInt())
-                    .putLong("route_eta_updated_" + route.id, System.currentTimeMillis()).apply()
+                    .putLong("route_eta_updated_" + route.id, System.currentTimeMillis())
+                    .remove("route_recalc_pending_" + route.id).apply()
                 saveRoutePlanCache(route.id, bestScore.elapsed)
 
                 runOnUiThread {
@@ -1119,6 +1121,7 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     distanceLookupRunning = false
                     val restored = restoreRoutePlanCache(route.id)
+                    prefs.edit().putBoolean("route_recalc_pending_" + route.id, true).apply()
                     val message = if (restored) {
                         "Sem conexão: usando o último planejamento salvo. A sequência pode precisar de atualização."
                     } else {
