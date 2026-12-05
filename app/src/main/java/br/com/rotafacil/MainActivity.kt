@@ -407,7 +407,7 @@ class MainActivity : Activity() {
 
     private fun navigateToNextStop() {
         val nextGroup = deliveries.filter { !it.completed }.groupBy {
-            listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|")
+            deliveryAddressKey(it.address,it.number,it.cep)
         }.values.sortedBy { group -> stopOrder[stopKey(group)] ?: Int.MAX_VALUE }.firstOrNull()
 
         if (nextGroup == null) {
@@ -586,7 +586,8 @@ class MainActivity : Activity() {
 
     private fun handleCoordinateImport(uri: Uri?) {
         if (uri == null) return
-        val route = routes.firstOrNull { it.id == selectedRouteId } ?: return
+        val route = routes.firstOrNull { it.id == (coordinateImportRouteId ?: selectedRouteId) } ?: return
+        coordinateImportRouteId = null
         val raw = runCatching { contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }.getOrNull()
         if (raw.isNullOrBlank()) {
             Toast.makeText(this, "Não consegui ler o arquivo.", Toast.LENGTH_LONG).show()
@@ -734,12 +735,12 @@ class MainActivity : Activity() {
         val message = "Objetos importados: ${deliveries.size}\nEntregues: $done\nPendentes: $pending" +
             "\n\nÚltimos dias:\n" + historyText.ifBlank { "Sem histórico suficiente." } +
             "\n\nAtendimentos mais demorados (paradas cronometradas):\n" + slowText.ifBlank { "Ainda sem medições." }
-        AlertDialog.Builder(this).setTitle("Relatório do roteiro")
+        AlertDialog.Builder(dialogContext()).setTitle("Relatório do roteiro")
             .setMessage(message).setPositiveButton("Fechar", null).show()
     }
 
     private fun showStyledMenu(title: String, options: List<String>, footer: String? = null, onFooter: (() -> Unit)? = null, onSelect: (Int) -> Unit) {
-        val dialog = android.app.Dialog(this)
+        val dialog = android.app.Dialog(dialogContext())
         val outer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(14), dp(16), dp(14))
@@ -1728,7 +1729,8 @@ class MainActivity : Activity() {
         fun norm(v:String)=java.text.Normalizer.normalize(v.trim().lowercase(Locale.ROOT),java.text.Normalizer.Form.NFD)
             .replace(Regex("\\p{Mn}+"),"").replace(Regex("[^a-z0-9]+")," ").trim()
         val street=norm(address).replace(Regex("^(rua|r|av|avenida|travessa|tv|estrada|est)\\s+"),"")
-        return street+"|"+norm(number).replace(" ","")+"|"+cep.filter{it.isDigit()}
+        val n=norm(number).replace(" ","")
+        return if(street.isNotBlank() && n.isNotBlank()) street+"|"+n else street+"|"+n+"|"+cep.filter{it.isDigit()}
     }
 
     private fun showAllStopsDialog(route: RoutePlan?) {
@@ -2043,12 +2045,9 @@ class MainActivity : Activity() {
                     .put("updatedAt", System.currentTimeMillis()))
             }
             prefs.edit().putString("stop_service_stats", importedServiceStats.toString()).apply()
-            selectedRouteId = newId
-            prefs.edit().putString("selected_route_id", newId).apply()
             saveData()
-            loadDeliveriesForRoute(newId)
             render()
-            Toast.makeText(this, "Roteiro importado com sucesso. O aprendizado local continuará a partir de agora.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Novo roteiro importado. Selecione-o no cabeçalho quando quiser colocá-lo em operação.", Toast.LENGTH_LONG).show()
         }.onFailure {
             Toast.makeText(this, it.message ?: "Não foi possível importar o roteiro.", Toast.LENGTH_LONG).show()
         }
