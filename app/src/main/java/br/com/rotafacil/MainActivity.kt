@@ -1595,6 +1595,17 @@ class MainActivity : Activity() {
             val item = sourceGps.optJSONObject(i) ?: continue
             if (item.optString("routeId") == route.id) gps.put(JSONObject(item.toString()).put("routeId", "ROUTE_ID"))
         }
+        val serviceLearning = JSONArray()
+        val allServiceStats = runCatching { JSONObject(prefs.getString("stop_service_stats", "{}") ?: "{}") }.getOrDefault(JSONObject())
+        val serviceKeys = allServiceStats.keys()
+        while (serviceKeys.hasNext()) {
+            val key = serviceKeys.next()
+            if (!key.startsWith(route.id + "::")) continue
+            val stopKey = key.removePrefix(route.id + "::")
+            serviceLearning.put(JSONObject().put("stopKey", stopKey)
+                .put("samples", allServiceStats.optJSONObject(key)?.optInt("samples", 0) ?: 0)
+                .put("averageMinutes", allServiceStats.optJSONObject(key)?.optDouble("averageMinutes", 5.0) ?: 5.0))
+        }
         val routeJson = JSONObject()
             .put("id", "ROUTE_ID").put("name", route.name)
             .put("startStreet", route.startStreet).put("startCep", route.startCep).put("startNumber", route.startNumber)
@@ -1605,7 +1616,8 @@ class MainActivity : Activity() {
         routeSegments.forEach { segmentsJson.put(JSONObject().put("id", it.id).put("cep", it.cep).put("street", it.street).put("first", it.first).put("last", it.last).put("direction", it.direction).put("parity", it.parity)) }
         return JSONObject().put("app", "ROTA_FACIL").put("version", 1).put("route", routeJson)
             .put("fixedStops", fixedJson).put("segments", segmentsJson).put("coordinates", coordinates)
-            .put("deliveryLearning", deliveryHistory).put("fixedLearning", fixedHistory).put("gpsLearning", gps).toString()
+            .put("deliveryLearning", deliveryHistory).put("fixedLearning", fixedHistory)
+            .put("gpsLearning", gps).put("serviceLearning", serviceLearning).toString()
     }
 
     private fun shareRoute(route: RoutePlan) {
@@ -1684,6 +1696,21 @@ class MainActivity : Activity() {
                             appendLearning("delivery_confirmations", "deliveryLearning")
                             appendLearning("fixed_stop_confirmations", "fixedLearning", true)
                             appendLearning("gps_observations", "gpsLearning")
+                            val importedServiceStats = runCatching { JSONObject(prefs.getString("stop_service_stats", "{}") ?: "{}") }.getOrDefault(JSONObject())
+                            val serviceLearning = parsed.optJSONArray("serviceLearning") ?: JSONArray()
+                            for (i in 0 until serviceLearning.length()) {
+                                val item = serviceLearning.optJSONObject(i) ?: continue
+                                var stopKey = item.optString("stopKey")
+                                if (stopKey.startsWith("fixed:")) {
+                                    val oldFixedId = stopKey.removePrefix("fixed:")
+                                    stopKey = "fixed:" + (fixedIdMap[oldFixedId] ?: oldFixedId)
+                                }
+                                importedServiceStats.put(newId + "::" + stopKey, JSONObject()
+                                    .put("samples", item.optInt("samples", 0))
+                                    .put("averageMinutes", item.optDouble("averageMinutes", 5.0))
+                                    .put("updatedAt", System.currentTimeMillis()))
+                            }
+                            prefs.edit().putString("stop_service_stats", importedServiceStats.toString()).apply()
                             selectedRouteId = newId
                             prefs.edit().putString("selected_route_id", newId).apply()
                             saveData()
