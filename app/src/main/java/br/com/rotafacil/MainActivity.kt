@@ -815,9 +815,30 @@ class MainActivity : Activity() {
     }
 
     private fun showSettingsDialog() {
-        showStyledMenu("Configurações", listOf("Pontos diários", "Liberar novo carregamento", "Finalizar rota e apagar lista atual")) { which ->
-            when (which) { 0 -> manageFixedStops(); 1 -> chooseNewLoad(); 2 -> finishCurrentRoute() }
+        val locationEnabled = prefs.getBoolean("location_enabled", true)
+        showStyledMenu("Configurações", listOf(
+            "Localização: " + if (locationEnabled) "Ativada" else "Desativada",
+            "Liberar novo carregamento",
+            "Finalizar rota e apagar lista atual"
+        )) { which ->
+            when (which) {
+                0 -> toggleLocationMode()
+                1 -> chooseNewLoad()
+                2 -> finishCurrentRoute()
+            }
         }
+    }
+
+    private fun toggleLocationMode() {
+        val enabled = !prefs.getBoolean("location_enabled", true)
+        prefs.edit().putBoolean("location_enabled", enabled).apply()
+        if (!enabled) {
+            stopGpsLearning()
+            Toast.makeText(this, "Localização desativada. O ordenamento usará os dados históricos salvos.", Toast.LENGTH_LONG).show()
+        } else {
+            Toast.makeText(this, "Localização ativada. O GPS poderá atualizar o aprendizado da rota.", Toast.LENGTH_LONG).show()
+        }
+        showSettingsDialog()
     }
 
 
@@ -1057,6 +1078,18 @@ class MainActivity : Activity() {
         val pendingFixed = fixedStops.filter { it.routeId == route.id && !isFixedStopConfirmed(it) }
         if (pendingGroups.isEmpty() && pendingFixed.isEmpty()) {
             Toast.makeText(this, "Não há paradas pendentes para calcular.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        // No modo sem localização, não consulta GPS, geocodificador ou serviço externo.
+        // Reaproveita a última sequência calculada e armazenada localmente para esta rota.
+        if (!prefs.getBoolean("location_enabled", true)) {
+            if (restoreRoutePlanCache(route.id)) {
+                render()
+                Toast.makeText(this, "Modo offline: sequência histórica carregada do banco local.", Toast.LENGTH_LONG).show()
+            } else {
+                Toast.makeText(this, "Ainda não há ordenamento histórico salvo para esta rota. Ative a localização e calcule uma vez para criar a referência.", Toast.LENGTH_LONG).show()
+            }
             return
         }
 
