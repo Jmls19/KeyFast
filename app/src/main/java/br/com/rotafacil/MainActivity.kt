@@ -1739,14 +1739,6 @@ class MainActivity : Activity() {
         }
         stopHeader.addView(label("⊕  Próximas Paradas", 16f, Color.WHITE, true).apply { setPadding(0, 0, 0, 0) }, LinearLayout.LayoutParams(0, -2, 1f))
         stopHeader.addView(label("${minOf(5, grouped.size + fixedForRoute.size)} de ${grouped.size + fixedForRoute.size}", 11f, Color.WHITE, true))
-        stopHeader.addView(TextView(this).apply {
-            text = if (distanceLookupRunning) "…" else "⟳"
-            textSize = 20f
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            setPadding(dp(10), 0, 0, 0)
-            setOnClickListener { refreshStopDistances() }
-        })
         content.addView(stopHeader, LinearLayout.LayoutParams(-1, dp(40)).apply { bottomMargin = dp(5) })
 
         val routeEntries = mutableListOf<Pair<Int, Any>>()
@@ -1923,20 +1915,18 @@ class MainActivity : Activity() {
         shortcut("▥", "Estatísticas", navy) {
             showReportsDialog()
         }
-        shortcut("⌖＋", "Adicionar\nParada", navy) {
-            val options = arrayOf("Carregar PDF", "Colar lista", "Adicionar distrito / rota", "Gerenciar paradas fixas", "Liberar novo carregamento", "Finalizar rota e apagar lista atual")
-            showStyledMenu("Adicionar parada", options.toList()) { which ->
+        shortcut("▣", "Carga", navy) {
+            val options = arrayOf("Carregar PDF", "Colar lista", "+ Carga", "Finalizar rota")
+            showStyledMenu("Carga", options.toList()) { which ->
                 when (which) {
                     0 -> if (selectedRouteId == null) addRoute() else choosePdf(selectedRouteId)
                     1 -> if (selectedRouteId == null) addRoute() else pasteDeliveriesDialog()
-                    2 -> addRoute()
-                    3 -> manageFixedStops()
-                    4 -> chooseNewLoad()
-                    5 -> finishCurrentRoute()
+                    2 -> chooseNewLoad()
+                    3 -> finishCurrentRoute()
                 }
             }
         }
-        shortcut("⇥", "Sair", Color.rgb(218, 34, 34)) { finish() }
+        shortcut("⌖", "Mapa", Color.rgb(40, 170, 120)) { openOverviewMap() }
         content.addView(shortcuts, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(3) })
 
         val etaMinutes = selected?.let { prefs.getInt("route_eta_minutes_" + it.id, 0) } ?: 0
