@@ -1778,7 +1778,7 @@ class MainActivity : Activity() {
                         val stop = item
                         val card = LinearLayout(this).apply {
                             orientation = LinearLayout.VERTICAL; setPadding(dp(9), dp(7), dp(9), dp(7))
-                            background = rounded(darkTheme ? cardColor : Color.rgb(255, 249, 232), 12)
+                            background = rounded(if (darkTheme) cardColor else Color.rgb(255, 249, 232), 12)
                         }
                         card.addView(label("${index + 1}. PARADA DIÁRIA • ${stop.name}", 12f, navy, true))
                         card.addView(label("${stop.startTime}–${stop.endTime} • ${stop.address}, ${stop.number}", 10f, ink))
