@@ -686,10 +686,12 @@ class MainActivity : Activity() {
         outer.addView(modernButton("＋  Novo", { dialog.dismiss(); addRoute() }, true), LinearLayout.LayoutParams(-1, dp(46)).apply { bottomMargin = dp(10) })
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val actionPanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(10), 0, 0) }
+        val importButton = modernButton("⇩  Importar roteiro", { dialog.dismiss(); importRouteDialog() }, false)
         val orderedRoutes = routes.sortedWith(compareBy<RoutePlan> { it.name.trim().toIntOrNull() ?: Int.MAX_VALUE }.thenBy { it.name.trim().lowercase(Locale.ROOT) })
         var selectedRoute: RoutePlan? = null
         fun showActions(route: RoutePlan?) {
             actionPanel.removeAllViews()
+            importButton.visibility = if (route == null) View.VISIBLE else View.GONE
             if (route == null) return
             actionPanel.addView(label("Ações • " + route.name, 13f, muted, true))
             val rows = listOf(
@@ -729,7 +731,7 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply { isFillViewport = true; addView(list) }
         outer.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         outer.addView(actionPanel, LinearLayout.LayoutParams(-1, -2))
-        outer.addView(modernButton("⇩  Importar roteiro", { dialog.dismiss(); importRouteDialog() }, false), LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(10) })
+        outer.addView(importButton, LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(10) })
         outer.addView(modernButton("Fechar", { dialog.dismiss() }, false), LinearLayout.LayoutParams(-1, dp(40)).apply { topMargin = dp(6) })
         dialog.setContentView(outer)
         dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
@@ -813,8 +815,8 @@ class MainActivity : Activity() {
     }
 
     private fun showSettingsDialog() {
-        showStyledMenu("Configurações", listOf("Gerenciar rotas", "Pontos diários", "Importar coordenadas", "Liberar novo carregamento", "Finalizar rota e apagar lista atual")) { which ->
-            when (which) { 0 -> routesPageDialog(); 1 -> manageFixedStops(); 2 -> importRouteCoordinates(); 3 -> chooseNewLoad(); 4 -> finishCurrentRoute() }
+        showStyledMenu("Configurações", listOf("Pontos diários", "Liberar novo carregamento", "Finalizar rota e apagar lista atual")) { which ->
+            when (which) { 0 -> manageFixedStops(); 1 -> chooseNewLoad(); 2 -> finishCurrentRoute() }
         }
     }
 
@@ -2308,40 +2310,6 @@ class MainActivity : Activity() {
         }
         editor.apply()
         saveData()
-        render()
-    }
-
-    private fun routesPage() {
-        panel("Meus roteiros", "Cadastre um ponto inicial e um ponto final para cada roteiro.")
-        content.addView(button("＋  NOVO ROTEIRO", { addRoute() }, true))
-        content.addView(button("⇩  IMPORTAR ROTEIRO", { importRouteDialog() }))
-        if (routes.isEmpty()) content.addView(label("Nenhum roteiro cadastrado. Toque em Novo roteiro ou importe um roteiro recebido.", 13f, muted))
-        routes.forEach { route ->
-            val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(10), dp(12), dp(10)); setBackgroundColor(Color.WHITE) }
-            card.addView(label(route.name, 16f, navy, true))
-            card.addView(label("INÍCIO • " + route.startStreet + ", " + route.startNumber + " • CEP " + route.startCep, 12f, muted))
-            card.addView(label("FINAL • " + route.endStreet + ", " + route.endNumber + " • CEP " + route.endCep, 12f, muted))
-            card.addView(button("SELECIONAR ROTEIRO", { selectedRouteId = route.id; selectedRoutePage(route) }, true))
-            card.addView(button("⋯  OPÇÕES DO ROTEIRO", {
-                showStyledMenu(route.name, listOf("Compartilhar", "Editar", "Excluir")) { action ->
-                    when (action) {
-                        0 -> shareRoute(route)
-                        1 -> addRoute(route)
-                        2 -> AlertDialog.Builder(this).setMessage("Excluir este roteiro e os dados de aprendizado associados a ele? Esta ação não poderá ser desfeita.")
-                            .setNegativeButton("Cancelar", null).setPositiveButton("Excluir") { _, _ -> deleteRoute(route) }.show()
-                    }
-                }
-            }))
-            content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
-        }
-    }
-
-    private fun selectedRoutePage(route: RoutePlan) {
-        // Selecionar/editar uma rota nunca troca a página: atualiza o painel principal.
-        selectedRouteId = route.id
-        loadDeliveriesForRoute(route.id)
-        stopDistances.clear(); stopOrder.clear()
-        activeRoute = route
         render()
     }
 
