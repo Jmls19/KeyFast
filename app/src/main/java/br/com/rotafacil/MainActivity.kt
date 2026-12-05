@@ -405,6 +405,18 @@ class MainActivity : Activity() {
     }
 
 
+    private fun loadSavedStopCoordinates() {
+        runCatching {
+            val saved = JSONObject(prefs.getString("stop_coordinates", "{}") ?: "{}")
+            val keys = saved.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val point = saved.optJSONObject(key) ?: continue
+                if (point.has("lat") && point.has("lon")) stopCoordinates[key] = point.optDouble("lat") to point.optDouble("lon")
+            }
+        }
+    }
+
     private fun persistStopCoordinates() {
         val json = JSONObject()
         stopCoordinates.forEach { (key, point) ->
@@ -824,6 +836,7 @@ class MainActivity : Activity() {
     private var pendingNewDailyPointId: String = ""
 
     private fun editFixedStop(existing: FixedStop?) {
+        loadSavedStopCoordinates()
         if (existing == null) pendingNewDailyPointId = UUID.randomUUID().toString()
         val name = EditText(this).apply { hint = "Nome do ponto"; setText(existing?.name ?: "") }
         val address = EditText(this).apply { hint = "Logradouro"; setText(existing?.address ?: "") }
@@ -2050,6 +2063,7 @@ class MainActivity : Activity() {
     private var pendingRouteId: String = ""
 
     private fun addRoute(existing: RoutePlan? = null) {
+        loadSavedStopCoordinates()
         pendingRouteId = existing?.id ?: UUID.randomUUID().toString()
         fun field(h: String, v: String) = EditText(this).apply { hint = h; setText(v); textSize = 15f; setSingleLine(true) }
         val name = field("Nome do roteiro", existing?.name ?: "")
