@@ -824,18 +824,35 @@ class MainActivity : Activity() {
     }
 
     private fun manageFixedStops() {
-        val current = fixedStops.filter { it.routeId == selectedRouteId }.sortedBy { it.startTime }
-        val entries = current.map { "${it.startTime}–${it.endTime} • ${it.name}" }.toTypedArray()
-        if (current.isEmpty()) {
-            showStyledMenu("Pontos diários", emptyList(), "＋ Adicionar", { editFixedStop(null) }) { }
-        } else {
-            showStyledMenu("Pontos diários", entries.toList(), "＋ Adicionar", { editFixedStop(null) }) { which ->
-                val item = current[which]
-                showStyledMenu(item.name, listOf("Editar", "Excluir")) { action ->
-                    if (action == 0) editFixedStop(item)
-                    else AlertDialog.Builder(dialogContext()).setMessage("Excluir esta parada recorrente?")
-                        .setNegativeButton("Cancelar", null).setPositiveButton("Excluir") { _, _ -> fixedStops.removeAll { it.id == item.id }; saveData(); render() }.show()
+        showStyledMenu("Pontos diários", listOf("Adicionar", "Editar", "Excluir")) { action ->
+            if (action == 0) {
+                editFixedStop(null)
+            } else {
+                val current = fixedStops.filter { it.routeId == selectedRouteId }.sortedBy { it.startTime }
+                if (current.isEmpty()) {
+                    Toast.makeText(this, "Não há pontos diários cadastrados.", Toast.LENGTH_SHORT).show()
+                    return@showStyledMenu
                 }
+                val entries = current.map { "${it.startTime}–${it.endTime} • ${it.name}" }.toTypedArray()
+                AlertDialog.Builder(dialogContext())
+                    .setTitle(if (action == 1) "Editar ponto diário" else "Excluir ponto diário")
+                    .setItems(entries) { _, which ->
+                        val item = current[which]
+                        if (action == 1) {
+                            editFixedStop(item)
+                        } else {
+                            AlertDialog.Builder(dialogContext())
+                                .setMessage("Excluir o ponto diário \"${item.name}\"?")
+                                .setNegativeButton("Cancelar", null)
+                                .setPositiveButton("Excluir") { _, _ ->
+                                    fixedStops.removeAll { it.id == item.id }
+                                    saveData()
+                                    render()
+                                }.show()
+                        }
+                    }
+                    .setNegativeButton("Cancelar", null)
+                    .show()
             }
         }
     }
@@ -1849,7 +1866,7 @@ class MainActivity : Activity() {
                             details.addView(deliveryAddressLine)
                             details.addView(label("📍  " + distanceLabel(stopDistances[stopKey(items)]), 12f, blue, true).apply { setPadding(0, 0, 0, 0) })
                             details.addView(label("▥  " + first.cep + "  •  " + items.size + " " +
-                                if (items.size == 1) "objeto identificado" else "objetos identificados", 11f, ink).apply {
+                                if (items.size == 1) "objeto" else "objetos", 11f, ink).apply {
                                 setPadding(0, 0, 0, 0)
                                 maxLines = 1
                                 ellipsize = android.text.TextUtils.TruncateAt.END
@@ -1928,10 +1945,24 @@ class MainActivity : Activity() {
         shortcut("⌖", "Mapa", Color.rgb(40, 170, 120)) { openOverviewMap() }
         content.addView(shortcuts, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(3) })
 
-        val etaMinutes = selected?.let { prefs.getInt("route_eta_minutes_" + it.id, 0) } ?: 0
-        val etaFinish = if (etaMinutes > 0) java.text.SimpleDateFormat("HH:mm", Locale.ROOT)
-            .format(java.util.Date(System.currentTimeMillis() + etaMinutes * 60000L)) else ""
-        val etaText = if (etaMinutes > 0) " • término estimado: $etaFinish" else " • previsão pendente"
+        // A estimativa soma o deslocamento viário calculado com o tempo de atendimento
+        // por parada: entrega 3–5 min; ponto diário 5–10 min.
+        val travelMinutes = selected?.let { prefs.getInt("route_eta_minutes_" + it.id, 0) } ?: 0
+        val deliveryStopCount = grouped.size
+        val dailyStopCount = fixedForRoute.size
+        val serviceMin = deliveryStopCount * 3 + dailyStopCount * 5
+        val serviceMax = deliveryStopCount * 5 + dailyStopCount * 10
+        val estimateMin = travelMinutes + serviceMin
+        val estimateMax = travelMinutes + serviceMax
+        val finishFormat = java.text.SimpleDateFormat("HH:mm", Locale.ROOT)
+        val etaText = if (travelMinutes > 0 || estimateMax > 0) {
+            val now = System.currentTimeMillis()
+            val finishMin = finishFormat.format(java.util.Date(now + estimateMin * 60000L))
+            val finishMax = finishFormat.format(java.util.Date(now + estimateMax * 60000L))
+            " • tempo estimado: ${estimateMin}–${estimateMax} min • término: ${finishMin}–${finishMax}"
+        } else {
+            " • tempo estimado: ${serviceMin}–${serviceMax} min"
+        }
         val summary = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
