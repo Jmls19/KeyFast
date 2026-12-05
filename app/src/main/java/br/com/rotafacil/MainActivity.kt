@@ -55,11 +55,11 @@ data class RoutePlan(val id: String, val name: String, val startStreet: String, 
 data class FixedStop(val id: String, val routeId: String, val name: String, val address: String, val number: String, val cep: String, val startTime: String, val endTime: String)
 
 class MainActivity : Activity() {
-    private val navy = Color.rgb(8, 43, 75)
+    private val navy: Int get() = if (darkTheme) Color.rgb(35, 61, 96) else Color.rgb(8, 43, 75)
     private val blue = Color.rgb(0, 103, 190)
     private val cyan = Color.rgb(255, 184, 0)
-    private val ink = Color.rgb(32, 43, 56)
-    private val muted = Color.rgb(104, 119, 135)
+    private val ink: Int get() = if (darkTheme) Color.rgb(242, 246, 252) else Color.rgb(32, 43, 56)
+    private val muted: Int get() = if (darkTheme) Color.rgb(166, 181, 202) else Color.rgb(104, 119, 135)
     private val darkTheme: Boolean get() = prefs.getBoolean("dark_theme", false)
     private val screenColor: Int get() = if (darkTheme) Color.rgb(8, 12, 22) else Color.rgb(248, 250, 252)
     private val cardColor: Int get() = if (darkTheme) Color.rgb(19, 28, 45) else Color.WHITE
@@ -1884,6 +1884,7 @@ class MainActivity : Activity() {
             val copy = JSONObject(item.toString()).apply { remove("deliveryId"); remove("code"); put("routeId", "ROUTE_ID") }
             deliveryHistory.put(copy)
             item.optString("stopKey").takeIf { it.isNotBlank() }?.let { coordinateKeys.add(it) }
+            coordinateKeys.add(sharedCoordinateKey(item.optString("address"), item.optString("number"), item.optString("cep")) )
         }
         val fixedHistory = JSONArray()
         val sourceFixedHistory = JSONArray(prefs.getString("fixed_stop_confirmations", "[]"))
