@@ -676,30 +676,48 @@ class MainActivity : Activity() {
     }
 
     private fun routesPageDialog() {
-        if (routes.isEmpty()) {
-            showStyledMenu("Meus roteiros", listOf("＋ Novo roteiro", "⇩ Importar roteiro")) { which ->
-                if (which == 0) addRoute() else importRouteDialog()
-            }
-            return
+        val list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(8))
         }
-        val names = routes.map { it.name }.toTypedArray()
-        AlertDialog.Builder(this).setTitle("Gerenciar roteiros").setItems(names) { _, which ->
-            val route = routes.getOrNull(which) ?: return@setItems
-            showStyledMenu(route.name, listOf("Selecionar roteiro", "📤 Compartilhar arquivo", "Editar", "Excluir")) { action ->
-                when (action) {
-                    0 -> selectedRoutePage(route)
-                    1 -> shareRoute(route)
-                    2 -> addRoute(route)
-                    3 -> AlertDialog.Builder(this)
+        if (routes.isEmpty()) {
+            list.addView(label("Nenhum roteiro cadastrado. Crie um novo roteiro ou importe um arquivo recebido.", 14f, muted))
+        } else {
+            routes.forEach { route ->
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    setBackgroundColor(Color.WHITE)
+                }
+                card.addView(label(route.name, 16f, navy, true))
+                card.addView(label("INÍCIO • " + route.startStreet + ", " + route.startNumber + " • CEP " + route.startCep, 12f, muted))
+                card.addView(label("FINAL • " + route.endStreet + ", " + route.endNumber + " • CEP " + route.endCep, 12f, muted))
+                card.addView(button("📤  COMPARTILHAR ARQUIVO", { shareRoute(route) }, true))
+                card.addView(button("SELECIONAR ROTEIRO", { selectedRoutePage(route) }))
+                val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                actions.addView(button("✎ EDITAR", { addRoute(route) }), LinearLayout.LayoutParams(0, -2, 1f))
+                actions.addView(button("EXCLUIR", {
+                    AlertDialog.Builder(this@MainActivity)
                         .setMessage("Excluir este roteiro e os dados de aprendizado associados a ele? Esta ação não poderá ser desfeita.")
                         .setNegativeButton("Cancelar", null)
                         .setPositiveButton("Excluir") { _, _ -> deleteRoute(route) }
                         .show()
-                }
+                }), LinearLayout.LayoutParams(0, -2, 1f))
+                card.addView(actions)
+                list.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
             }
-        }.setPositiveButton("＋ Novo roteiro") { _, _ -> addRoute() }
+        }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            addView(list)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Meus roteiros")
+            .setView(scroll)
+            .setPositiveButton("＋ Novo roteiro") { _, _ -> addRoute() }
             .setNeutralButton("⇩ Importar") { _, _ -> importRouteDialog() }
-            .setNegativeButton("Fechar", null).show()
+            .setNegativeButton("Fechar", null)
+            .show()
     }
 
     private fun showReportsDialog() {
