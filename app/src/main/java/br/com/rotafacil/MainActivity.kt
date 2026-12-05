@@ -478,9 +478,38 @@ class MainActivity : Activity() {
     private fun showReportsDialog() {
         val done = deliveries.count { it.completed }
         val pending = deliveries.size - done
-        AlertDialog.Builder(this).setTitle("Relatório do dia")
-            .setMessage("Objetos importados: ${deliveries.size}\nEntregues: $done\nPendentes: $pending")
-            .setPositiveButton("Fechar", null).show()
+        val routeId = selectedRouteId.orEmpty()
+        val confirmations = JSONArray(prefs.getString("delivery_confirmations", "[]"))
+        val byDay = (0 until confirmations.length()).mapNotNull { confirmations.optJSONObject(it) }
+            .filter { it.optString("routeId") == routeId }
+            .groupBy { it.optString("dayKey", "") }
+        val historyText = byDay.entries.sortedByDescending { it.key }.take(7).joinToString("\n") { entry ->
+            val day = entry.key
+            val records = entry.value
+            val times = records.map { it.optLong("confirmedAt", 0L) }.filter { it > 0L }
+            val elapsed = if (times.size >= 2) (times.max() - times.min()) / 60000L else 0L
+            val date = if (day.length == 8) day.substring(6, 8) + "/" + day.substring(4, 6) + "/" + day.substring(0, 4) else day
+            date + " • " + records.size + " confirmações" +
+                if (elapsed > 0) " • " + (elapsed / 60) + "h " + (elapsed % 60) + "min entre a primeira e a última" else ""
+        }
+        val stats = runCatching { JSONObject(prefs.getString("stop_service_stats", "{}") ?: "{}") }.getOrDefault(JSONObject())
+        val slowStops = mutableListOf<Pair<String, Double>>()
+        val keys = stats.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            if (key.startsWith(routeId + "::")) {
+                val average = stats.optJSONObject(key)?.optDouble("averageMinutes", 0.0) ?: 0.0
+                slowStops.add(key.removePrefix(routeId + "::").replace('|', ' ') to average)
+            }
+        }
+        val slowText = slowStops.sortedByDescending { it.second }.take(3).joinToString("\n") {
+            "• " + it.first + ": " + String.format(Locale("pt", "BR"), "%.1f min", it.second)
+        }
+        val message = "Objetos importados: ${deliveries.size}\nEntregues: $done\nPendentes: $pending" +
+            "\n\nÚltimos dias:\n" + historyText.ifBlank { "Sem histórico suficiente." } +
+            "\n\nAtendimentos mais demorados (paradas cronometradas):\n" + slowText.ifBlank { "Ainda sem medições." }
+        AlertDialog.Builder(this).setTitle("Relatório do roteiro")
+            .setMessage(message).setPositiveButton("Fechar", null).show()
     }
 
     private fun showStyledMenu(title: String, options: List<String>, footer: String? = null, onFooter: (() -> Unit)? = null, onSelect: (Int) -> Unit) {
