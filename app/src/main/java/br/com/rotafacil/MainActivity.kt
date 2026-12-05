@@ -14,6 +14,7 @@ import android.view.View
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.webkit.WebChromeClient
+import android.webkit.JavascriptInterface
 import android.widget.*
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
@@ -63,6 +64,8 @@ class MainActivity : Activity() {
     private lateinit var content: LinearLayout
     private var mapWebView: WebView? = null
     private var mapLocationListener: android.location.LocationListener? = null
+    private var pendingCoordinateCallback: ((Double, Double) -> Unit)? = null
+    private var coordinatePickerDialog: AlertDialog? = null
     private var page = "INÍCIO"
     private val deliveries = mutableListOf<Delivery>()
     private val segments = mutableListOf<RouteSegment>()
@@ -399,6 +402,56 @@ class MainActivity : Activity() {
             first.address, first.number, first.cep, stopKey(nextGroup),
             "Esta parada está sem endereço e ainda não possui coordenadas salvas. Corrija o cadastro antes de navegar."
         )
+    }
+
+
+    private fun persistStopCoordinates() {
+        val json = JSONObject()
+        stopCoordinates.forEach { (key, point) ->
+            if (point.first.isFinite() && point.second.isFinite() && point.first in -90.0..90.0 && point.second in -180.0..180.0)
+                json.put(key, JSONObject().put("lat", point.first).put("lon", point.second))
+        }
+        prefs.edit().putString("stop_coordinates", json.toString()).apply()
+    }
+
+    private fun showCoordinatePicker(title: String, initial: Pair<Double, Double>?, onPicked: (Double, Double) -> Unit) {
+        pendingCoordinateCallback = onPicked
+        val center = initial ?: currentDeviceLocation()?.let { it.latitude to it.longitude } ?: (-22.25 to -42.53)
+        val web = WebView(this).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            addJavascriptInterface(object {
+                @JavascriptInterface
+                fun picked(lat: Double, lon: Double) {
+                    runOnUiThread {
+                        if (lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0) {
+                            pendingCoordinateCallback?.invoke(lat, lon)
+                            pendingCoordinateCallback = null
+                            coordinatePickerDialog?.dismiss()
+                            Toast.makeText(this@MainActivity, "Coordenadas salvas.", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }, "RotaFacil")
+            val html = """
+                <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+                <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+                <style>html,body,#map{height:100%;margin:0}.confirm{position:absolute;z-index:1000;bottom:18px;left:5%;width:90%;padding:14px;border:0;border-radius:12px;background:#0867be;color:white;font-size:16px;font-weight:bold}</style>
+                </head><body><div id="map"></div><button class="confirm" onclick="confirmPoint()">USAR ESTA LOCALIZAÇÃO</button>
+                <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script><script>
+                const map=L.map('map').setView([${center.first},${center.second}],16);
+                L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
+                let marker=L.marker([${center.first},${center.second}],{draggable:true}).addTo(map);
+                map.on('click',e=>marker.setLatLng(e.latlng));
+                function confirmPoint(){const p=marker.getLatLng();RotaFacil.picked(p.lat,p.lng);}
+                </script></body></html>
+            """.trimIndent()
+            loadDataWithBaseURL("https://openstreetmap.org/", html, "text/html", "UTF-8", null)
+        }
+        coordinatePickerDialog = AlertDialog.Builder(this).setTitle(title).setView(web)
+            .setNegativeButton("Cancelar") { _, _ -> pendingCoordinateCallback = null }.create()
+        coordinatePickerDialog?.show()
+        coordinatePickerDialog?.window?.setLayout((resources.displayMetrics.widthPixels * 0.94f).toInt(), dp(540))
     }
 
     private fun loadMapEmbed(latitude: Double, longitude: Double, zoom: Int) {
