@@ -415,6 +415,15 @@ class MainActivity : Activity() {
     }
 
     private fun showCoordinatePicker(title: String, initial: Pair<Double, Double>?, onPicked: (Double, Double) -> Unit) {
+        runCatching {
+            val saved = JSONObject(prefs.getString("stop_coordinates", "{}") ?: "{}")
+            val keys = saved.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val point = saved.optJSONObject(key) ?: continue
+                if (point.has("lat") && point.has("lon")) stopCoordinates[key] = point.optDouble("lat") to point.optDouble("lon")
+            }
+        }
         pendingCoordinateCallback = onPicked
         val center = initial ?: currentDeviceLocation()?.let { it.latitude to it.longitude } ?: (-22.25 to -42.53)
         val web = WebView(this).apply {
