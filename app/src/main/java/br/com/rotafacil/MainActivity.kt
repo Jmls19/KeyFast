@@ -824,7 +824,7 @@ class MainActivity : Activity() {
     }
 
     private fun manageFixedStops(routeId: String? = selectedRouteId) {
-        showStyledMenu("Pontos diários", listOf("Adicionar", "Editar", "Excluir")) { action ->
+        showStyledMenu("Pontos Diários", listOf("Adicionar", "Editar", "Excluir")) { action ->
             if (action == 0) {
                 editFixedStop(null, routeId)
             } else {
@@ -2483,7 +2483,7 @@ class MainActivity : Activity() {
     }
 
     private fun selectedRoutePage(route: RoutePlan) {
-        showStyledMenu("Rota "+route.name,listOf("Pontos diários","Editar","Excluir","Compartilhar","Importar dados","Receber coordenadas")) { which ->
+        showStyledMenu("Rota "+route.name,listOf("Pontos Diários","Editar","Excluir","Compartilhar","Importar dados","Receber coordenadas")) { which ->
             when(which) {
                 0 -> manageFixedStops(route.id)
                 1 -> addRoute(route)
