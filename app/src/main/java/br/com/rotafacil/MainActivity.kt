@@ -78,6 +78,28 @@ class MainActivity : Activity() {
     private val stopDistances = mutableMapOf<String, Float>()
     private val stopOrder = mutableMapOf<String, Int>()
     @Volatile private var distanceLookupRunning = false
+    private var lastAutoRecalcAt = 0L
+    private var lastAutoRecalcLocation: android.location.Location? = null
+
+    private fun gpsFreshnessLabel(routeId: String?): String {
+        if (!hasLocationPermission()) return "GPS sem permissão"
+        val samples = JSONArray(prefs.getString("gps_observations", "[]"))
+        val latest = (0 until samples.length()).mapNotNull { samples.optJSONObject(it) }
+            .filter { routeId.isNullOrBlank() || it.optString("routeId") == routeId }
+            .maxByOrNull { it.optLong("time") }
+        val location = currentDeviceLocation()
+        val timestamp = maxOf(latest?.optLong("time") ?: 0L, location?.time ?: 0L)
+        if (timestamp <= 0L) return "Aguardando sinal GPS"
+        val ageMinutes = ((System.currentTimeMillis() - timestamp).coerceAtLeast(0L) / 60000L)
+        val accuracy = location?.accuracy ?: latest?.optDouble("accuracy", Double.NaN)?.toFloat()
+        val accuracyText = if (accuracy != null && accuracy.isFinite()) " • ±${accuracy.toInt()} m" else ""
+        val ageText = when {
+            ageMinutes < 1 -> "GPS atualizado agora"
+            ageMinutes < 60 -> "GPS atualizado há ${ageMinutes} min"
+            else -> "GPS desatualizado há ${ageMinutes / 60} h"
+        }
+        return ageText + accuracyText + if (ageMinutes >= 10) " • sinal antigo" else ""
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -1022,7 +1044,7 @@ class MainActivity : Activity() {
         val locationText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         locationText.addView(label("Minha localização", 14f, ink, true).apply { setPadding(0, 0, 0, 0) })
         val currentAddress = label(
-            if (hasLocationPermission()) "Obtendo endereço…" else "Toque em Atualizar para ativar o GPS",
+            if (hasLocationPermission()) gpsFreshnessLabel(selectedRouteId) else "Toque em Atualizar para ativar o GPS",
             11f, navy
         ).apply { setPadding(0, 0, 0, 0) }
         locationText.addView(currentAddress)
@@ -1048,11 +1070,11 @@ class MainActivity : Activity() {
                             }
                     }.getOrNull().orEmpty()
                     runOnUiThread {
-                        currentAddress.text = address.ifBlank { "GPS ativo • endereço indisponível" }
+                        currentAddress.text = address.ifBlank { "GPS ativo • endereço indisponível" } + "\n" + gpsFreshnessLabel(selectedRouteId)
                     }
                 }.start()
             } else {
-                currentAddress.text = "GPS ativo • toque em Atualizar"
+                currentAddress.text = "GPS ativo • toque em Atualizar\n" + gpsFreshnessLabel(selectedRouteId)
             }
         }
         content.addView(locationPanel, LinearLayout.LayoutParams(-1, dp(50)).apply { bottomMargin = dp(5) })
