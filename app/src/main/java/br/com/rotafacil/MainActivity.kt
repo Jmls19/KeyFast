@@ -80,6 +80,45 @@ class MainActivity : Activity() {
     @Volatile private var distanceLookupRunning = false
     private var lastAutoRecalcAt = 0L
     private var lastAutoRecalcLocation: android.location.Location? = null
+    private val gpsUpdateAction = "br.com.rotafacil.GPS_LOCATION_UPDATED"
+    private var gpsReceiverRegistered = false
+    private val gpsUpdateReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: Intent?) {
+            val route = activeRoute ?: return
+            val location = currentDeviceLocation() ?: return
+            val previous = lastAutoRecalcLocation
+            val moved = previous != null && previous.distanceTo(location) >= 150f
+            if (moved && System.currentTimeMillis() - lastAutoRecalcAt >= 120000L && !distanceLookupRunning) {
+                lastAutoRecalcAt = System.currentTimeMillis()
+                lastAutoRecalcLocation = android.location.Location(location)
+                content.post { refreshStopDistances() }
+            } else if (previous == null) {
+                lastAutoRecalcLocation = android.location.Location(location)
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!gpsReceiverRegistered) {
+            val filter = android.content.IntentFilter(gpsUpdateAction)
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(gpsUpdateReceiver, filter, android.content.Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("DEPRECATION")
+                registerReceiver(gpsUpdateReceiver, filter)
+            }
+            gpsReceiverRegistered = true
+        }
+    }
+
+    override fun onStop() {
+        if (gpsReceiverRegistered) {
+            runCatching { unregisterReceiver(gpsUpdateReceiver) }
+            gpsReceiverRegistered = false
+        }
+        super.onStop()
+    }
 
     override fun onResume() {
         super.onResume()
@@ -90,7 +129,7 @@ class MainActivity : Activity() {
         val retryPending = route != null && prefs.getBoolean("route_recalc_pending_" + route.id, false)
         if (route != null && location != null && (moved || retryPending) &&
             System.currentTimeMillis() - lastAutoRecalcAt >= 120000L &&
-            !distanceLookupRunning && stopOrder.isNotEmpty()) {
+            !distanceLookupRunning && (stopOrder.isNotEmpty() || retryPending)) {
             lastAutoRecalcAt = System.currentTimeMillis()
             lastAutoRecalcLocation = android.location.Location(location)
             content.post { refreshStopDistances() }
@@ -1863,6 +1902,8 @@ class MainActivity : Activity() {
         activeRoute = route
         selectedRouteId = route.id
         saveGpsSample(route.id, loc)
+        lastAutoRecalcLocation = android.location.Location(loc)
+        lastAutoRecalcAt = System.currentTimeMillis()
         render()
     }
 
