@@ -2220,7 +2220,12 @@ class MainActivity : Activity() {
             val keys = coordinateJson.keys()
             while (keys.hasNext()) {
                 val oldKey = keys.next()
-                val newKey = if (oldKey.startsWith("fixed:")) "fixed:" + (fixedIdMap[oldKey.removePrefix("fixed:")] ?: oldKey.removePrefix("fixed:")) else oldKey
+                val newKey = when {
+                    oldKey.startsWith("fixed:") -> "fixed:" + (fixedIdMap[oldKey.removePrefix("fixed:")] ?: oldKey.removePrefix("fixed:"))
+                    oldKey.startsWith("route-start:") -> "route-start:" + newId
+                    oldKey.startsWith("route-end:") -> "route-end:" + newId
+                    else -> oldKey
+                }
                 currentCoordinates.put(newKey, coordinateJson.getJSONObject(oldKey))
             }
             prefs.edit().putString("stop_coordinates", currentCoordinates.toString()).apply()
