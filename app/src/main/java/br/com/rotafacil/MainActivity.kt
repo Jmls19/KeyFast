@@ -1372,10 +1372,10 @@ class MainActivity : Activity() {
                         setRequestProperty("User-Agent", "RotaFacil-Android/1.0")
                     }
                     val response = try {
-                        if (connection.responseCode !in 200..299) return 0
+                        if (connection.responseCode !in 200..299) return RoadPattern(0, 0)
                         connection.inputStream.bufferedReader().use { it.readText() }
                     } finally { connection.disconnect() }
-                    val routeArray = JSONObject(response).optJSONArray("routes") ?: return 0
+                    val routeArray = JSONObject(response).optJSONArray("routes") ?: return RoadPattern(0, 0)
                     val legs = routeArray.optJSONObject(0)?.optJSONArray("legs") ?: return RoadPattern(0, 0)
                     val seen = mutableSetOf<String>()
                     val legSegments = mutableListOf<List<String>>()
