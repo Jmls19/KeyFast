@@ -617,7 +617,8 @@ class MainActivity : Activity() {
         activeRoute = route
         saveGpsSample(route.id, location)
         showDistribution(route, location)
-        Toast.makeText(this, "Ponto fixo confirmado. GPS atualizado; ele volta amanhã.", Toast.LENGTH_LONG).show()
+        content.post { if (!distanceLookupRunning) refreshStopDistances() }
+        Toast.makeText(this, "Ponto fixo confirmado. GPS atualizado e rota recalculada; ele volta amanhã.", Toast.LENGTH_LONG).show()
     }
 
     private fun editFixedStop(existing: FixedStop?) {
@@ -1845,7 +1846,8 @@ class MainActivity : Activity() {
         prefs.edit().putString("delivery_confirmations", confirmations.toString()).apply()
         saveData()
         showDistribution(route, location)
-        Toast.makeText(this, "Entrega confirmada. Coordenadas GPS e horário salvos no histórico.", Toast.LENGTH_LONG).show()
+        content.post { if (!distanceLookupRunning) refreshStopDistances() }
+        Toast.makeText(this, "Entrega confirmada. GPS atualizado e próxima decisão recalculada.", Toast.LENGTH_LONG).show()
     }
 
     private fun openGoogleRoute(route: RoutePlan, loc: android.location.Location) {
