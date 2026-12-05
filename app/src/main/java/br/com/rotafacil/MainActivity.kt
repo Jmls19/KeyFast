@@ -937,11 +937,13 @@ class MainActivity : Activity() {
                                 clock += wait
                             }
                             if (clock > windowEnd) late += clock - windowEnd
-                            elapsed += 10.0
-                            clock += 10.0
+                            val serviceMinutes = learnedServiceMinutes(route.id, nodes[nodeIndex].key, 10.0)
+                            elapsed += serviceMinutes
+                            clock += serviceMinutes
                         } else {
-                            elapsed += 5.0
-                            clock += 5.0
+                            val serviceMinutes = learnedServiceMinutes(route.id, nodes[nodeIndex].key, 5.0)
+                            elapsed += serviceMinutes
+                            clock += serviceMinutes
                         }
                         current = target
                     }
@@ -982,8 +984,8 @@ class MainActivity : Activity() {
                     clockEstimate += travelMinutes
                     val fixed = nodes[next].fixed
                     if (fixed != null) {
-                        clockEstimate = maxOf(clockEstimate, parseClock(fixed.startTime, 0).toDouble()) + 10.0
-                    } else clockEstimate += 5.0
+                        clockEstimate = maxOf(clockEstimate, parseClock(fixed.startTime, 0).toDouble()) + learnedServiceMinutes(route.id, nodes[next].key, 10.0)
+                    } else clockEstimate += learnedServiceMinutes(route.id, nodes[next].key, 5.0)
                     order.add(next)
                     remaining.remove(next)
                     currentIndex = next + 1
