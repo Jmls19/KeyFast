@@ -1854,8 +1854,7 @@ class MainActivity : Activity() {
                                 maxLines = 1
                                 ellipsize = android.text.TextUtils.TruncateAt.END
                             })
-                            val examples = items.take(2).joinToString(" · ") { it.code } +
-                                if (items.size > 2) "  ·  +${items.size - 2}" else ""
+                            val examples = items.firstOrNull()?.code.orEmpty()
                             details.addView(label("▣  $examples", 10f, muted).apply {
                                 setPadding(0, 0, 0, 0)
                                 maxLines = 1
@@ -1875,7 +1874,7 @@ class MainActivity : Activity() {
                             }, true)
                             confirm.background = rounded(Color.rgb(16, 164, 55), 14)
                             actions.addView(confirm, LinearLayout.LayoutParams(dp(52), dp(50)))
-                            card.addView(View(this).apply { setBackgroundColor(borderColor) },
+                            card.addView(View(this).apply { setBackgroundColor(if (darkTheme) Color.rgb(65, 78, 98) else Color.rgb(220, 226, 235)) },
                                 LinearLayout.LayoutParams(dp(1), dp(42)).apply { rightMargin = dp(3) })
                             card.addView(actions)
                             content.addView(card, LinearLayout.LayoutParams(-1, dp(82)).apply { bottomMargin = dp(7) })
@@ -1946,39 +1945,7 @@ class MainActivity : Activity() {
             }, LinearLayout.LayoutParams(0, -2, 1f))
         }
         content.addView(summary, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
-    }        shortcut("▣", "Carga", navy) {
-            val options = arrayOf("Carregar PDF", "Colar lista", "+ Carga", "Finalizar rota")
-            showStyledMenu("Carga", options.toList()) { which ->
-                when (which) {
-                    0 -> if (selectedRouteId == null) addRoute() else choosePdf(selectedRouteId)
-                    1 -> if (selectedRouteId == null) addRoute() else pasteDeliveriesDialog()
-                    2 -> chooseNewLoad()
-                    3 -> finishCurrentRoute()
-                }
-            }
-        }
-        shortcut("⌖", "Mapa", Color.rgb(40, 170, 120)) { openOverviewMap() }
-        content.addView(shortcuts, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(3) })
-
-        val etaMinutes = selected?.let { prefs.getInt("route_eta_minutes_" + it.id, 0) } ?: 0
-        val etaFinish = if (etaMinutes > 0) java.text.SimpleDateFormat("HH:mm", Locale.ROOT)
-            .format(java.util.Date(System.currentTimeMillis() + etaMinutes * 60000L)) else ""
-        val etaText = if (etaMinutes > 0) " • término estimado: $etaFinish" else " • previsão pendente"
-        val summary = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(9), dp(7), dp(9), dp(7))
-            minimumHeight = dp(44)
-            background = rounded(Color.rgb(231, 238, 255), 16)
-            addView(label("✓", 22f, navy, true))
-            addView(label("  Rota planejada: ${grouped.size + fixedForRoute.size} paradas" + etaText, 11f, ink, true).apply {
-                maxLines = 3
-                ellipsize = android.text.TextUtils.TruncateAt.END
-            }, LinearLayout.LayoutParams(0, -2, 1f))
-        }
-        content.addView(summary, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
     }
-
 
     private fun showActiveRouteSelector() {
         val ordered=routes.sortedWith(compareBy<RoutePlan>{it.name.trim().toIntOrNull()?:Int.MAX_VALUE}.thenBy{it.name.trim().lowercase(Locale.ROOT)})
