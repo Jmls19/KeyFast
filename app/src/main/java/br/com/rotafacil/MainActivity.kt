@@ -748,7 +748,7 @@ class MainActivity : Activity() {
         }
         outer.addView(label(title, 19f, Color.WHITE, true).apply {
             setPadding(dp(16), dp(14), dp(16), dp(14))
-            background = rounded(navy, 14)
+            background = rounded(if (darkTheme) Color.rgb(23,35,55) else navy, 14)
         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
         options.forEachIndexed { index, option ->
             val item = modernButton(option + "   ›", {
@@ -935,7 +935,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        line.addView(label(value, 16f, navy, true), LinearLayout.LayoutParams(0, -2, 1f))
+        line.addView(label(value, 16f, primaryTextColor, true), LinearLayout.LayoutParams(0, -2, 1f))
         if (trailing != null) line.addView(label(trailing, 11f, muted))
         return line
     }
@@ -968,8 +968,8 @@ class MainActivity : Activity() {
             setPadding(dp(14), dp(12), dp(14), dp(12))
             setBackgroundColor(cardColor)
         }
-        box.addView(label(title, 17f, navy, true))
-        if (subtitle != null) box.addView(label(subtitle, 13f, muted))
+        box.addView(label(title, 17f, primaryTextColor, true))
+        if (subtitle != null) box.addView(label(subtitle, 13f, secondaryTextColor))
         content.addView(box, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
     }
 
@@ -985,7 +985,7 @@ class MainActivity : Activity() {
 
     private fun stopKey(items: List<Delivery>): String {
         val first = items.first()
-        return listOf(first.address.trim().lowercase(Locale.ROOT), first.number.trim().lowercase(Locale.ROOT), first.cep.trim()).joinToString("|")
+        return deliveryAddressKey(first.address,first.number,first.cep)
     }
 
     private fun distanceLabel(meters: Float?): String {
@@ -1743,7 +1743,7 @@ class MainActivity : Activity() {
             // A lista completa espelha a sequência calculada pelo roteirizador:
             // entregas e pontos diários são intercalados pelo mesmo stopOrder da tela principal.
             val all = deliveries.filter { !it.completed }.groupBy {
-                listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|")
+                deliveryAddressKey(it.address,it.number,it.cep)
             }.values
             val routeFixed = fixedStops.filter { it.routeId == route?.id && !isFixedStopConfirmed(it) }
             val orderedEntries = mutableListOf<Pair<Int, Any>>()
@@ -2725,8 +2725,8 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(4), dp(18), 0)
             addView(route); addView(cep); addView(street); addView(first); addView(last)
-            addView(label("Sentido", 12f, muted)); addView(direction)
-            addView(label("Numeração", 12f, muted)); addView(parity)
+            addView(label("Sentido", 12f, secondaryTextColor)); addView(direction)
+            addView(label("Numeração", 12f, secondaryTextColor)); addView(parity)
         }
         AlertDialog.Builder(this)
             .setTitle(if (existing == null) "Novo trecho" else "Editar trecho")
