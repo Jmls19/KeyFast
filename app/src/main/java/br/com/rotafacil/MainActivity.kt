@@ -833,7 +833,7 @@ class MainActivity : Activity() {
                 val item = current[which]
                 showStyledMenu(item.name, listOf("Editar", "Excluir")) { action ->
                     if (action == 0) editFixedStop(item)
-                    else AlertDialog.Builder(this).setMessage("Excluir esta parada recorrente?")
+                    else AlertDialog.Builder(dialogContext()).setMessage("Excluir esta parada recorrente?")
                         .setNegativeButton("Cancelar", null).setPositiveButton("Excluir") { _, _ -> fixedStops.removeAll { it.id == item.id }; saveData(); render() }.show()
                 }
             }
@@ -911,7 +911,7 @@ class MainActivity : Activity() {
         val endTime = EditText(this).apply { hint = "Limite de chegada (HH:MM)"; setText(existing?.endTime ?: "09:00"); inputType = android.text.InputType.TYPE_CLASS_DATETIME or android.text.InputType.TYPE_DATETIME_VARIATION_TIME }
         val mapButton = modernButton("⌖  Escolher no Google Maps", { launchGoogleMapsPicker("Ponto diário", existing?.let { stopCoordinates["fixed:" + it.id] }, "fixed:" + (existing?.id ?: pendingNewDailyPointId)) }, true)
         val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(6), dp(18), 0); addView(name); addView(address); addView(number); addView(cep); addView(mapButton); addView(label("PREVISÃO DE CHEGADA", 11f, blue, true)); addView(startTime); addView(endTime) }
-        AlertDialog.Builder(this).setTitle(if (existing == null) "Novo ponto diário" else "Editar ponto diário").setView(form)
+        AlertDialog.Builder(dialogContext()).setTitle(if (existing == null) "Novo ponto diário" else "Editar ponto diário").setView(form)
             .setNegativeButton("Cancelar", null).setPositiveButton("Salvar") { _, _ ->
                 val start = startTime.text.toString().trim()
                 val end = endTime.text.toString().trim()
@@ -1734,7 +1734,7 @@ class MainActivity : Activity() {
     }
 
     private fun showAllStopsDialog(route: RoutePlan?) {
-        val dialog = AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(dialogContext())
             .setTitle("Lista completa" + (route?.let { " · ${it.name}" } ?: ""))
             .setPositiveButton("Fechar", null)
             .create()
@@ -1808,7 +1808,7 @@ class MainActivity : Activity() {
                         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
                         actions.addView(modernButton("▶ Navegar", { navigateToStop(group) }), LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
                         actions.addView(modernButton("✕ Excluir", {
-                            AlertDialog.Builder(this).setMessage("Excluir esta parada e seus objetos somente da lista atual? O histórico GPS será preservado.")
+                            AlertDialog.Builder(dialogContext()).setMessage("Excluir esta parada e seus objetos somente da lista atual? O histórico GPS será preservado.")
                                 .setNegativeButton("Cancelar", null).setPositiveButton("Excluir") { _, _ ->
                                     val ids = group.map { it.id }.toSet(); deliveries.removeAll { it.id in ids }
                                     saveData(); dialog.dismiss(); render()
@@ -1862,7 +1862,7 @@ class MainActivity : Activity() {
         content.addView(label("Objetos reconhecidos: " + deliveries.size, 16f, navy, true))
         if (deliveries.isNotEmpty()) {
             content.addView(button("LIMPAR LISTA DO DIA", {
-                AlertDialog.Builder(this).setMessage("Remover os objetos importados desta lista diária?")
+                AlertDialog.Builder(dialogContext()).setMessage("Remover os objetos importados desta lista diária?")
                     .setNegativeButton("Cancelar", null)
                     .setPositiveButton("Limpar") { _, _ -> deliveries.clear(); saveData(); render() }.show()
             }))
@@ -2259,7 +2259,7 @@ class MainActivity : Activity() {
 
     private fun startDistribution(route: RoutePlan) {
         if (deliveries.isEmpty() || prefs.getString("loaded_route_id", null) != route.id) {
-            AlertDialog.Builder(this).setMessage("Carregue o PDF deste roteiro antes de iniciar a distribuição.")
+            AlertDialog.Builder(dialogContext()).setMessage("Carregue o PDF deste roteiro antes de iniciar a distribuição.")
                 .setNegativeButton("Cancelar", null).setPositiveButton("Carregar PDF") { _, _ -> choosePdf(route.id) }.show()
             return
         }
@@ -2407,7 +2407,7 @@ class MainActivity : Activity() {
             addView(ScrollView(this@MainActivity).apply { addView(input) },
                 LinearLayout.LayoutParams(-1, dp(230)))
         }
-        AlertDialog.Builder(this)
+        AlertDialog.Builder(dialogContext())
             .setTitle("Colar lista de entregas")
             .setView(wrap)
             .setNegativeButton("Cancelar", null)
@@ -2423,7 +2423,7 @@ class MainActivity : Activity() {
                         }
                         val found = parseDeliveries(raw)
                         if (found.isEmpty()) {
-                            AlertDialog.Builder(this)
+                            AlertDialog.Builder(dialogContext())
                                 .setTitle("Não encontrei códigos de rastreio")
                                 .setMessage("Confira se o texto copiado contém códigos no padrão de duas letras, nove dígitos e duas letras (ex.: LZ123455789CN ou YD123456789BR).")
                                 .setPositiveButton("Voltar", null)
@@ -2517,7 +2517,7 @@ class MainActivity : Activity() {
                         val nativeCodes = codePattern.findAll(read.nativeText).count()
                         val ocrCodes = codePattern.findAll(read.ocrText).count()
                         val sample = text.take(900).ifBlank { "(nenhum texto foi reconhecido)" }
-                        AlertDialog.Builder(this)
+                        AlertDialog.Builder(dialogContext())
                             .setTitle("Ainda não foi possível reconhecer os objetos")
                             .setMessage(
                                 "Páginas: " + read.pages +
@@ -2729,7 +2729,7 @@ class MainActivity : Activity() {
             addView(label("Sentido", 12f, secondaryTextColor)); addView(direction)
             addView(label("Numeração", 12f, secondaryTextColor)); addView(parity)
         }
-        AlertDialog.Builder(this)
+        AlertDialog.Builder(dialogContext())
             .setTitle(if (existing == null) "Novo trecho" else "Editar trecho")
             .setView(form)
             .setNegativeButton("Cancelar", null)
