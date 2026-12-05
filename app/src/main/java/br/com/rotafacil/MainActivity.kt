@@ -824,13 +824,13 @@ class MainActivity : Activity() {
         val endTime = EditText(this).apply { hint = "Limite de chegada (HH:MM)"; setText(existing?.endTime ?: "09:00"); inputType = android.text.InputType.TYPE_CLASS_DATETIME or android.text.InputType.TYPE_DATETIME_VARIATION_TIME }
         val mapButton = modernButton("⌖  Marcar no mapa", { showCoordinatePicker("Marcar ponto diário no mapa", existing?.let { stopCoordinates["fixed:" + it.id] }) { lat, lon -> stopCoordinates["fixed:" + (existing?.id ?: pendingNewDailyPointId)] = lat to lon; persistStopCoordinates() } }, true)
         val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(6), dp(18), 0); addView(name); addView(address); addView(number); addView(cep); addView(mapButton); addView(label("PREVISÃO DE CHEGADA", 11f, blue, true)); addView(startTime); addView(endTime) }
-        AlertDialog.Builder(this).setTitle(if (existing == null) "Nova parada fixa" else "Editar parada fixa").setView(form)
+        AlertDialog.Builder(this).setTitle(if (existing == null) "Novo ponto diário" else "Editar ponto diário").setView(form)
             .setNegativeButton("Cancelar", null).setPositiveButton("Salvar") { _, _ ->
                 val start = startTime.text.toString().trim()
                 val end = endTime.text.toString().trim()
-                if (selectedRouteId.isNullOrBlank()) { Toast.makeText(this, "Selecione um roteiro antes de cadastrar uma parada fixa.", Toast.LENGTH_LONG).show(); return@setPositiveButton }
+                if (selectedRouteId.isNullOrBlank()) { Toast.makeText(this, "Selecione um roteiro antes de cadastrar um ponto diário.", Toast.LENGTH_LONG).show(); return@setPositiveButton }
                 if (name.text.isBlank() || address.text.isBlank() || number.text.isBlank() || (!Regex("^(?:[01][0-9]|2[0-3]):[0-5][0-9]$").matches(start) || !Regex("^(?:[01][0-9]|2[0-3]):[0-5][0-9]$").matches(end) || start >= end)) {
-                    Toast.makeText(this, "Informe nome, endereço, número e uma janela válida (início antes do fim).", Toast.LENGTH_LONG).show(); return@setPositiveButton
+                    Toast.makeText(this, "Informe nome, endereço, número e uma previsão válida (horário previsto antes do limite).", Toast.LENGTH_LONG).show(); return@setPositiveButton
                 }
                 val item = FixedStop(existing?.id ?: pendingNewDailyPointId, selectedRouteId.orEmpty(), name.text.toString().trim(), address.text.toString().trim(), number.text.toString().trim(), cep.text.toString().trim(), start, end)
                 fixedStops.removeAll { it.id == item.id }; fixedStops.add(item); saveData(); render()
@@ -926,7 +926,7 @@ class MainActivity : Activity() {
         activeRoute = routes.firstOrNull { it.id == routeId }
         deliveries.clear()
         deliveries.addAll(found)
-        // Força um novo cálculo conjunto: entregas importadas + pontos fixos
+        // Força um novo cálculo conjunto: entregas importadas + pontos diários
         // diários vinculados ao roteiro selecionado.
         stopDistances.clear()
         stopOrder.clear()
@@ -1603,7 +1603,7 @@ class MainActivity : Activity() {
 
         fun populateList() {
             // A lista completa espelha a sequência calculada pelo roteirizador:
-            // entregas e pontos fixos são intercalados pelo mesmo stopOrder da tela principal.
+            // entregas e pontos diários são intercalados pelo mesmo stopOrder da tela principal.
             val all = deliveries.filter { !it.completed }.groupBy {
                 listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|")
             }.values
@@ -1741,6 +1741,8 @@ class MainActivity : Activity() {
         val deliveryHistory = JSONArray()
         val sourceDeliveryHistory = JSONArray(prefs.getString("delivery_confirmations", "[]"))
         val coordinateKeys = mutableSetOf<String>()
+        coordinateKeys.add("route-start:" + route.id)
+        coordinateKeys.add("route-end:" + route.id)
         for (i in 0 until sourceDeliveryHistory.length()) {
             val item = sourceDeliveryHistory.optJSONObject(i) ?: continue
             if (item.optString("routeId") != route.id) continue
@@ -2197,6 +2199,8 @@ class MainActivity : Activity() {
         if (requestCode == 410 && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
             readPdf(uri)
+        } else if (requestCode == 741 && resultCode == RESULT_OK) {
+            handleCoordinateImport(data?.data)
         }
     }
 
