@@ -1383,15 +1383,17 @@ class MainActivity : Activity() {
         shortcut("⇥", "Sair", Color.rgb(218, 34, 34)) { finish() }
         content.addView(shortcuts, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(3) })
 
+        val etaMinutes = selected?.let { prefs.getInt("route_eta_minutes_" + it.id, 0) } ?: 0
+        val etaText = if (etaMinutes > 0) " • previsão de duração: ${etaMinutes / 60}h ${etaMinutes % 60}min" else " • previsão pendente"
         val summary = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             setPadding(dp(7), dp(4), dp(7), dp(4))
             background = rounded(Color.rgb(231, 238, 255), 16)
             addView(label("✓", 22f, navy, true))
-            addView(label("  Rota planejada: ${grouped.size + fixedForRoute.size} paradas", 12f, ink, true))
+            addView(label("  Rota planejada: ${grouped.size + fixedForRoute.size} paradas" + etaText, 11f, ink, true))
         }
-        content.addView(summary, LinearLayout.LayoutParams(-1, dp(30)).apply { bottomMargin = dp(1) })
+        content.addView(summary, LinearLayout.LayoutParams(-1, dp(34)).apply { bottomMargin = dp(1) })
     }
 
     private fun showAllStopsDialog(route: RoutePlan?) {
