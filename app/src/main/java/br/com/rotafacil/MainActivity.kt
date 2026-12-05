@@ -233,7 +233,14 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         PDFBoxResourceLoader.init(applicationContext)
         loadData()
+        handleSharedGoogleMapsIntent(intent)
         render()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleSharedGoogleMapsIntent(intent)
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density + 0.5f).toInt()
@@ -426,90 +433,91 @@ class MainActivity : Activity() {
         prefs.edit().putString("stop_coordinates", json.toString()).apply()
     }
 
-    private fun showCoordinatePicker(title: String, initial: Pair<Double, Double>?, onPicked: (Double, Double) -> Unit) {
-        loadSavedStopCoordinates()
-        pendingCoordinateCallback = onPicked
+    private fun launchGoogleMapsPicker(title: String, initial: Pair<Double, Double>?, coordinateKey: String) {
         val center = initial ?: currentDeviceLocation()?.let { it.latitude to it.longitude } ?: (-22.25 to -42.53)
-        val web = WebView(this).apply {
-            layoutParams = android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-            setBackgroundColor(android.graphics.Color.WHITE)
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.allowContentAccess = true
-            settings.loadsImagesAutomatically = true
-            settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            webViewClient = object : WebViewClient() {
-                override fun onPageFinished(view: WebView?, url: String?) {
-                    super.onPageFinished(view, url)
-                    view?.postDelayed({ view.evaluateJavascript("if(window.mapInstance){mapInstance.invalidateSize(true)}", null) }, 350)
-                }
-                override fun onReceivedError(view: WebView?, request: android.webkit.WebResourceRequest?, error: android.webkit.WebResourceError?) {
-                    super.onReceivedError(view, request, error)
-                    if (request?.isForMainFrame == true) Toast.makeText(this@MainActivity, "Falha ao carregar o mapa. Verifique a conexão com a internet.", Toast.LENGTH_LONG).show()
-                }
-            }
-            webChromeClient = WebChromeClient()
-            addJavascriptInterface(object {
-                @JavascriptInterface
-                fun picked(lat: Double, lon: Double) {
-                    runOnUiThread {
-                        if (lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0) {
-                            pendingCoordinateCallback?.invoke(lat, lon)
-                            pendingCoordinateCallback = null
-                            coordinatePickerDialog?.dismiss()
-                            Toast.makeText(this@MainActivity, "Coordenadas salvas.", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                }
-            }, "RotaFacil")
-            val html = """
-                <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-                <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" onerror="this.onerror=null;this.href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'">
-                <style>html,body,#map{height:100%;width:100%;margin:0;padding:0;overflow:hidden}
-                .confirm{position:absolute;z-index:1000;bottom:16px;left:5%;width:90%;padding:15px;border:0;border-radius:12px;background:#0867be;color:white;font-size:16px;font-weight:bold;box-shadow:0 2px 8px #555}
-                #status{position:absolute;z-index:1200;top:12px;left:8px;right:8px;padding:10px;background:#fff;color:#333;border-radius:8px;text-align:center;font:14px sans-serif;box-shadow:0 1px 5px #777}</style>
-                </head><body><div id="map"></div><div id="status">Carregando mapa…</div>
-                <button class="confirm" onclick="confirmPoint()">GRAVAR COORDENADAS</button>
-                <script>
-                function showError(msg){document.getElementById('status').innerText=msg;}
-                function initMap(){
-                  if(!window.L){showError('Não foi possível carregar o mapa. Confira sua internet e tente novamente.');return;}
-                  try{
-                    window.mapInstance=L.map('map',{zoomControl:true}).setView([${center.first},${center.second}],16);
-                    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(mapInstance)
-                      .on('tileerror',function(){showError('Carregando mapa… se não aparecer, verifique a conexão.');})
-                      .on('load',function(){document.getElementById('status').style.display='none';});
-                    window.marker=L.marker([${center.first},${center.second}],{draggable:true}).addTo(mapInstance);
-                    mapInstance.on('click',function(e){marker.setLatLng(e.latlng);});
-                    setTimeout(function(){mapInstance.invalidateSize(true);},300);
-                  }catch(e){showError('Erro ao abrir o mapa. Verifique a conexão e tente novamente.');}
-                }
-                window.onerror=function(){showError('Falha ao iniciar o mapa. Verifique sua conexão.');};
-                function confirmPoint(){if(!window.marker){showError('O mapa ainda está carregando. Aguarde um instante.');return;}var p=marker.getLatLng();RotaFacil.picked(p.lat,p.lng);}
-                </script>
-                <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" onload="initMap()" onerror="var s=document.createElement('script');s.src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';s.onload=initMap;s.onerror=function(){showError('Biblioteca do mapa indisponível. Verifique a conexão.');};document.head.appendChild(s);"></script>
-                </body></html>
-            """.trimIndent()
-            loadDataWithBaseURL("https://rotafacil.local/", html, "text/html", "UTF-8", null)
+        prefs.edit().putString("pending_google_coordinate_key", coordinateKey).apply()
+        val uri = Uri.parse("geo:${center.first},${center.second}?q=${center.first},${center.second}(${Uri.encode(title)})")
+        val intent = Intent(Intent.ACTION_VIEW, uri).setPackage("com.google.android.apps.maps")
+        try {
+            startActivity(intent)
+            Toast.makeText(this, "No Google Maps, mantenha o dedo no local desejado e toque em Compartilhar. Depois escolha Rota Fácil.", Toast.LENGTH_LONG).show()
+        } catch (_: Exception) {
+            val fallback = Intent(Intent.ACTION_VIEW, uri)
+            if (fallback.resolveActivity(packageManager) != null) startActivity(fallback)
+            else Toast.makeText(this, "Google Maps não encontrado. Instale ou atualize o aplicativo.", Toast.LENGTH_LONG).show()
         }
-        val content = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
-            setBackgroundColor(android.graphics.Color.WHITE)
-            val heading = android.widget.TextView(this@MainActivity).apply {
-                text = title
-                textSize = 22f
-                setTextColor(android.graphics.Color.rgb(35, 35, 35))
-                setPadding(dp(20), dp(16), dp(20), dp(12))
-            }
-            addView(heading, android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
-            addView(web, android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+    }
+
+    private fun extractCoordinatesFromMapText(raw: String): Pair<Double, Double>? {
+        val patterns = listOf(
+            Regex("@(-?\\d+(?:\\.\\d+)?),\\s*(-?\\d+(?:\\.\\d+)?)"),
+            Regex("!3d(-?\\d+(?:\\.\\d+)?)!4d(-?\\d+(?:\\.\\d+)?)"),
+            Regex("(?:q|query|ll|center)=(-?\\d+(?:\\.\\d+)?)[,%20]+(-?\\d+(?:\\.\\d+)?)", RegexOption.IGNORE_CASE),
+            Regex("geo:([-?\\d.]+),([-?\\d.]+)", RegexOption.IGNORE_CASE)
+        )
+        for (pattern in patterns) {
+            val match = pattern.find(raw) ?: continue
+            val lat = match.groupValues[1].toDoubleOrNull()
+            val lon = match.groupValues[2].toDoubleOrNull()
+            if (lat != null && lon != null && lat in -90.0..90.0 && lon in -180.0..180.0) return lat to lon
         }
-        coordinatePickerDialog = AlertDialog.Builder(this).setView(content)
-            .setNegativeButton("Cancelar") { _, _ -> pendingCoordinateCallback = null }.create()
-        coordinatePickerDialog?.setOnDismissListener { pendingCoordinateCallback = null }
-        coordinatePickerDialog?.show()
-        coordinatePickerDialog?.window?.setLayout((resources.displayMetrics.widthPixels * 0.96f).toInt(), (resources.displayMetrics.heightPixels * 0.84f).toInt())
-        web.postDelayed({ web.evaluateJavascript("if(window.mapInstance){mapInstance.invalidateSize(true)}", null) }, 500)
+        return null
+    }
+
+    private fun handleSharedGoogleMapsIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND) return
+        val shared = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+        if (shared.isBlank()) {
+            Toast.makeText(this, "O Google Maps não enviou um link de localização.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val key = prefs.getString("pending_google_coordinate_key", null)
+        if (key.isNullOrBlank()) {
+            Toast.makeText(this, "Não há ponto aguardando coordenadas. Abra Marcar no mapa primeiro.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val direct = extractCoordinatesFromMapText(shared)
+        if (direct != null) {
+            saveSharedCoordinates(key, direct.first, direct.second)
+            return
+        }
+        val link = Regex("https?://[^\\s]+").find(shared)?.value?.trimEnd('.', ',', ')', ']')
+        if (link == null) {
+            Toast.makeText(this, "Não encontrei coordenadas nesse compartilhamento. No Maps, compartilhe o pino selecionado.", Toast.LENGTH_LONG).show()
+            return
+        }
+        Thread {
+            val resolved = runCatching {
+                val connection = (URL(link).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = true
+                    connectTimeout = 10000
+                    readTimeout = 10000
+                    requestMethod = "GET"
+                    setRequestProperty("User-Agent", "Mozilla/5.0 RotaFacil Android")
+                }
+                try {
+                    connection.responseCode
+                    extractCoordinatesFromMapText(connection.url.toString())
+                } finally { connection.disconnect() }
+            }.getOrNull()
+            runOnUiThread {
+                if (resolved != null) saveSharedCoordinates(key, resolved.first, resolved.second)
+                else Toast.makeText(this, "Não consegui extrair as coordenadas desse link. Tente compartilhar novamente o pino do Google Maps.", Toast.LENGTH_LONG).show()
+            }
+        }.start()
+    }
+
+    private fun saveSharedCoordinates(key: String, lat: Double, lon: Double) {
+        if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) {
+            Toast.makeText(this, "Coordenadas inválidas.", Toast.LENGTH_LONG).show()
+            return
+        }
+        loadSavedStopCoordinates()
+        stopCoordinates[key] = lat to lon
+        persistStopCoordinates()
+        prefs.edit().remove("pending_google_coordinate_key").apply()
+        Toast.makeText(this, "Coordenadas gravadas no ponto selecionado.", Toast.LENGTH_LONG).show()
+        render()
     }
 
     private fun importRouteCoordinates() {
@@ -880,7 +888,7 @@ class MainActivity : Activity() {
         val cep = EditText(this).apply { hint = "CEP"; setText(existing?.cep ?: ""); inputType = 2 }
         val startTime = EditText(this).apply { hint = "Horário previsto (HH:MM)"; setText(existing?.startTime ?: "08:00"); inputType = android.text.InputType.TYPE_CLASS_DATETIME or android.text.InputType.TYPE_DATETIME_VARIATION_TIME }
         val endTime = EditText(this).apply { hint = "Limite de chegada (HH:MM)"; setText(existing?.endTime ?: "09:00"); inputType = android.text.InputType.TYPE_CLASS_DATETIME or android.text.InputType.TYPE_DATETIME_VARIATION_TIME }
-        val mapButton = modernButton("⌖  Marcar no mapa", { showCoordinatePicker("Marcar ponto diário no mapa", existing?.let { stopCoordinates["fixed:" + it.id] }) { lat, lon -> stopCoordinates["fixed:" + (existing?.id ?: pendingNewDailyPointId)] = lat to lon; persistStopCoordinates() } }, true)
+        val mapButton = modernButton("⌖  Escolher no Google Maps", { launchGoogleMapsPicker("Ponto diário", existing?.let { stopCoordinates["fixed:" + it.id] }, "fixed:" + (existing?.id ?: pendingNewDailyPointId)) }, true)
         val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(6), dp(18), 0); addView(name); addView(address); addView(number); addView(cep); addView(mapButton); addView(label("PREVISÃO DE CHEGADA", 11f, blue, true)); addView(startTime); addView(endTime) }
         AlertDialog.Builder(this).setTitle(if (existing == null) "Novo ponto diário" else "Editar ponto diário").setView(form)
             .setNegativeButton("Cancelar", null).setPositiveButton("Salvar") { _, _ ->
@@ -2110,8 +2118,8 @@ class MainActivity : Activity() {
         val ec = field("CEP final", existing?.endCep ?: "")
         val en = field("Número final", existing?.endNumber ?: "")
         listOf(sc, sn, ec, en).forEach { it.inputType = 2 }
-        val startMap = modernButton("⌖  Marcar referência inicial no mapa", { showCoordinatePicker("Referência inicial", stopCoordinates["route-start:" + pendingRouteId]) { lat, lon -> stopCoordinates["route-start:" + pendingRouteId] = lat to lon; persistStopCoordinates() } }, false)
-        val endMap = modernButton("⌖  Marcar referência final no mapa", { showCoordinatePicker("Referência final", stopCoordinates["route-end:" + pendingRouteId]) { lat, lon -> stopCoordinates["route-end:" + pendingRouteId] = lat to lon; persistStopCoordinates() } }, false)
+        val startMap = modernButton("⌖  Escolher referência inicial no Google Maps", { launchGoogleMapsPicker("Referência inicial", stopCoordinates["route-start:" + pendingRouteId], "route-start:" + pendingRouteId) }, false)
+        val endMap = modernButton("⌖  Escolher referência final no Google Maps", { launchGoogleMapsPicker("Referência final", stopCoordinates["route-end:" + pendingRouteId], "route-end:" + pendingRouteId) }, false)
         val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(4), dp(18), 0); addView(name); addView(label("REFERÊNCIA INICIAL", 12f, blue, true)); addView(ss); addView(sc); addView(sn); addView(startMap); addView(label("REFERÊNCIA FINAL", 12f, blue, true)); addView(es); addView(ec); addView(en); addView(endMap) }
         AlertDialog.Builder(this).setTitle(if (existing == null) "Novo roteiro" else "Editar roteiro").setView(ScrollView(this).apply { addView(form) }).setNegativeButton("Cancelar", null).setPositiveButton("Salvar") { _, _ ->
             val v = listOf(name, ss, sc, sn, es, ec, en).map { it.text.toString().trim() }
