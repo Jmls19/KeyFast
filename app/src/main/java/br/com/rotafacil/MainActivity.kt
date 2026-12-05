@@ -2468,8 +2468,11 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == 410 && resultCode == RESULT_OK) {
-            val uri = data?.data ?: return
+            val uri = data?.data ?: run { appendNextLoad = false; return }
             readPdf(uri)
+        } else if (requestCode == 410) {
+            appendNextLoad = false
+            importRouteId = null
         } else if (requestCode == 741 && resultCode == RESULT_OK) {
             handleCoordinateImport(data?.data)
         } else if (requestCode == 742 && resultCode == RESULT_OK) {
@@ -2522,6 +2525,7 @@ class MainActivity : Activity() {
                     }.distinct().toList()
                     val found = parseDeliveries(text)
                     if (found.isEmpty()) {
+                        appendNextLoad = false
                         val nativeCodes = codePattern.findAll(read.nativeText).count()
                         val ocrCodes = codePattern.findAll(read.ocrText).count()
                         val sample = text.take(900).ifBlank { "(nenhum texto foi reconhecido)" }
