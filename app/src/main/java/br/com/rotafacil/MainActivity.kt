@@ -80,6 +80,9 @@ class MainActivity : Activity() {
     private val fixedStopConfirmations = mutableListOf<JSONObject>()
     private var selectedRouteId: String? = null
     private var importRouteId: String? = null
+    private var importRouteTargetId: String? = null
+    private var coordinateImportRouteId: String? = null
+    private var appendNextLoad: Boolean = false
     private var startRouteId: String? = null
     private var activeRoute: RoutePlan? = null
     private val prefs by lazy { getSharedPreferences("rota_facil_data", MODE_PRIVATE) }
@@ -683,69 +686,21 @@ class MainActivity : Activity() {
     }
 
     private fun routesPageDialog() {
-        val dialog = android.app.Dialog(dialogContext())
-        val outer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(14), dp(16), dp(14))
-            background = rounded(screenColor, 18)
-        }
-        outer.addView(label("Gestão de Roteiros", 20f, navy, true).apply { setPadding(dp(4), dp(2), dp(4), dp(10)) })
-        outer.addView(modernButton("＋  Novo", { dialog.dismiss(); addRoute() }, true), LinearLayout.LayoutParams(-1, dp(46)).apply { bottomMargin = dp(10) })
-        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val actionPanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(10), 0, 0) }
-        val importButton = modernButton("⇩  Importar roteiro", { dialog.dismiss(); importRouteDialog() }, false)
-        val orderedRoutes = routes.sortedWith(compareBy<RoutePlan> { it.name.trim().toIntOrNull() ?: Int.MAX_VALUE }.thenBy { it.name.trim().lowercase(Locale.ROOT) })
-        var selectedRoute: RoutePlan? = null
-        fun showActions(route: RoutePlan?) {
-            actionPanel.removeAllViews()
-            importButton.visibility = if (route == null) View.VISIBLE else View.GONE
-            if (route == null) return
-            actionPanel.addView(label("Ações • " + route.name, 13f, muted, true))
-            val rows = listOf(
-                listOf("＋ Ponto Diário", "✎ Editar", "Excluir"),
-                listOf("⇧ Compartilhar", "⇩ Importar dados", "⌖ Receber coordenadas")
-            )
-            rows.forEachIndexed { rowIndex, labels ->
-                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                labels.forEachIndexed { index, title ->
-                    val actionIndex = rowIndex * 3 + index
-                    val action: () -> Unit = when (actionIndex) {
-                        0 -> { { selectedRouteId = route.id; prefs.edit().putString("selected_route_id", route.id).apply(); dialog.dismiss(); editFixedStop(null) } }
-                        1 -> { { dialog.dismiss(); addRoute(route) } }
-                        2 -> { { AlertDialog.Builder(this@MainActivity).setMessage("Excluir este roteiro e os dados de aprendizado associados a ele? Esta ação não poderá ser desfeita.").setNegativeButton("Cancelar", null).setPositiveButton("Excluir") { _, _ -> dialog.dismiss(); deleteRoute(route) }.show() } }
-                        3 -> { { dialog.dismiss(); shareRoute(route) } }
-                        4 -> { { selectedRouteId = route.id; prefs.edit().putString("selected_route_id", route.id).apply(); dialog.dismiss(); importRouteDialog() } }
-                        else -> { { selectedRouteId = route.id; prefs.edit().putString("selected_route_id", route.id).apply(); dialog.dismiss(); importRouteCoordinates() } }
-                    }
-                    row.addView(modernButton(title, action, actionIndex == 0), LinearLayout.LayoutParams(0, dp(46), 1f).apply { if (index > 0) leftMargin = dp(5); if (index < 2) rightMargin = dp(5) })
-                }
-                actionPanel.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = if (rowIndex == 0) dp(5) else dp(7) })
-            }
-        }
-        fun renderRouteList() {
-            list.removeAllViews()
-            if (orderedRoutes.isEmpty()) { list.addView(label("Nenhum roteiro cadastrado. Toque em Novo ou importe um arquivo.", 14f, muted)); return }
-            orderedRoutes.forEach { route ->
-                val active = selectedRoute?.id == route.id
-                list.addView(modernButton((if (active) "●  " else "") + route.name, {
-                    selectedRoute = route
-                    renderRouteList()
-                    showActions(route)
-                }, active), LinearLayout.LayoutParams(-1, dp(46)).apply { bottomMargin = dp(6) })
-            }
-        }
-        renderRouteList()
-        val scroll = ScrollView(this).apply { isFillViewport = true; addView(list) }
-        outer.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        outer.addView(actionPanel, LinearLayout.LayoutParams(-1, -2))
-        outer.addView(importButton, LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(10) })
-        outer.addView(modernButton("Fechar", { dialog.dismiss() }, false), LinearLayout.LayoutParams(-1, dp(40)).apply { topMargin = dp(6) })
-        dialog.setContentView(outer)
-        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
-        dialog.show()
-        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
-        dialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.92f).toInt(), (resources.displayMetrics.heightPixels * 0.80f).toInt())
+        val dialog=android.app.Dialog(dialogContext())
+        val outer=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(14),dp(16),dp(14));background=rounded(screenColor,18) }
+        outer.addView(label("Rotas cadastradas",20f,primaryTextColor,true))
+        outer.addView(modernButton("＋  Novo +",{dialog.dismiss();addRoute()},true),LinearLayout.LayoutParams(-1,dp(48)).apply{topMargin=dp(10);bottomMargin=dp(8)})
+        val ordered=routes.sortedWith(compareBy<RoutePlan>{it.name.trim().toIntOrNull()?:Int.MAX_VALUE}.thenBy{it.name.trim().lowercase(Locale.ROOT)})
+        val list=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        ordered.forEach { route -> list.addView(modernButton("Rota "+route.name+"   ›",{dialog.dismiss();selectedRoutePage(route)}),LinearLayout.LayoutParams(-1,dp(48)).apply{bottomMargin=dp(7)}) }
+        if(ordered.isEmpty()) list.addView(label("Nenhuma rota cadastrada.",14f,secondaryTextColor))
+        outer.addView(ScrollView(this).apply{isFillViewport=true;addView(list)},LinearLayout.LayoutParams(-1,0,1f))
+        outer.addView(modernButton("⇩  Importar roteiro",{dialog.dismiss();importRouteDialog()}),LinearLayout.LayoutParams(-1,dp(44)).apply{topMargin=dp(8)})
+        outer.addView(modernButton("Fechar",{dialog.dismiss()}),LinearLayout.LayoutParams(-1,dp(40)).apply{topMargin=dp(6)})
+        dialog.setContentView(outer);dialog.show();dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dialog.window?.setLayout((resources.displayMetrics.widthPixels*.90f).toInt(),(resources.displayMetrics.heightPixels*.82f).toInt())
     }
+
     private fun showReportsDialog() {
         val done = deliveries.count { it.completed }
         val pending = deliveries.size - done
@@ -822,32 +777,32 @@ class MainActivity : Activity() {
     }
 
     private fun showSettingsDialog() {
-        val locationEnabled = prefs.getBoolean("location_enabled", true)
-        showStyledMenu("Configurações", listOf(
-            "Localização: " + if (locationEnabled) "Ativada" else "Desativada",
-            "Liberar novo carregamento",
-            "Finalizar rota e apagar lista atual"
+        val locationEnabled=prefs.getBoolean("location_enabled",true)
+        showStyledMenu("Configurações",listOf(
+            "Localização: "+if(locationEnabled) "Ligada" else "Desligada",
+            "Comando de Voz",
+            "Tema: "+if(darkTheme) "Escuro" else "Claro"
         )) { which ->
-            when (which) {
+            when(which) {
                 0 -> toggleLocationMode()
-                1 -> chooseNewLoad()
-                2 -> finishCurrentRoute()
+                1 -> Toast.makeText(this,"Comando de voz será implementado futuramente.",Toast.LENGTH_LONG).show()
+                2 -> { prefs.edit().putBoolean("dark_theme",!darkTheme).apply(); render(); showSettingsDialog() }
             }
         }
     }
 
     private fun toggleLocationMode() {
-        val enabled = !prefs.getBoolean("location_enabled", true)
-        prefs.edit().putBoolean("location_enabled", enabled).apply()
-        if (!enabled) {
-            stopGpsLearning()
-            Toast.makeText(this, "Localização desativada. O ordenamento usará os dados históricos salvos.", Toast.LENGTH_LONG).show()
-        } else {
-            Toast.makeText(this, "Localização ativada. O GPS poderá atualizar o aprendizado da rota.", Toast.LENGTH_LONG).show()
-        }
+        if(!prefs.getBoolean("location_enabled",true)) { requestLocationPermissionForSetting(); return }
+        prefs.edit().putBoolean("location_enabled",false).apply()
+        stopGpsLearning()
+        Toast.makeText(this,"Localização desligada. Serão usados os dados armazenados.",Toast.LENGTH_LONG).show()
         showSettingsDialog()
     }
 
+    private fun requestLocationPermissionForSetting() {
+        if(!hasLocationPermission()) requestPermissions(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION,android.Manifest.permission.ACCESS_COARSE_LOCATION),735)
+        else { prefs.edit().putBoolean("location_enabled",true).apply(); showSettingsDialog() }
+    }
 
     private fun chooseNewLoad() {
         val routeId = selectedRouteId ?: run { Toast.makeText(this, "Selecione um roteiro primeiro.", Toast.LENGTH_LONG).show(); return }
@@ -944,7 +899,7 @@ class MainActivity : Activity() {
 
     private var pendingNewDailyPointId: String = ""
 
-    private fun editFixedStop(existing: FixedStop?) {
+    private fun editFixedStop(existing: FixedStop?, routeId: String? = selectedRouteId) {
         loadSavedStopCoordinates()
         if (existing == null) pendingNewDailyPointId = UUID.randomUUID().toString()
         val name = EditText(this).apply { hint = "Nome do ponto"; setText(existing?.name ?: "") }
@@ -959,11 +914,11 @@ class MainActivity : Activity() {
             .setNegativeButton("Cancelar", null).setPositiveButton("Salvar") { _, _ ->
                 val start = startTime.text.toString().trim()
                 val end = endTime.text.toString().trim()
-                if (selectedRouteId.isNullOrBlank()) { Toast.makeText(this, "Selecione um roteiro antes de cadastrar um ponto diário.", Toast.LENGTH_LONG).show(); return@setPositiveButton }
+                if (routeId.isNullOrBlank()) { Toast.makeText(this, "Selecione uma rota para cadastrar o ponto diário.", Toast.LENGTH_LONG).show(); return@setPositiveButton }
                 if (name.text.isBlank() || address.text.isBlank() || number.text.isBlank() || (!Regex("^(?:[01][0-9]|2[0-3]):[0-5][0-9]$").matches(start) || !Regex("^(?:[01][0-9]|2[0-3]):[0-5][0-9]$").matches(end) || start >= end)) {
                     Toast.makeText(this, "Informe nome, endereço, número e uma previsão válida (horário previsto antes do limite).", Toast.LENGTH_LONG).show(); return@setPositiveButton
                 }
-                val item = FixedStop(existing?.id ?: pendingNewDailyPointId, selectedRouteId.orEmpty(), name.text.toString().trim(), address.text.toString().trim(), number.text.toString().trim(), cep.text.toString().trim(), start, end)
+                val item = FixedStop(existing?.id ?: pendingNewDailyPointId, routeId.orEmpty(), name.text.toString().trim(), address.text.toString().trim(), number.text.toString().trim(), cep.text.toString().trim(), start, end)
                 fixedStops.removeAll { it.id == item.id }; fixedStops.add(item); saveData(); render()
             }.show()
     }
@@ -2365,16 +2320,17 @@ class MainActivity : Activity() {
     }
 
     private fun selectedRoutePage(route: RoutePlan) {
-        selectedRouteId = route.id
-        prefs.edit().putString("selected_route_id", route.id).apply()
-        loadDeliveriesForRoute(route.id)
-        stopDistances.clear()
-        stopOrder.clear()
-        activeRoute = route
-        render()
+        showStyledMenu("Rota "+route.name,listOf("+ Ponto Diário","Editar","Excluir","Compartilhar","Importar dados","Receber coordenadas")) { which ->
+            when(which) {
+                0 -> editFixedStop(null,route.id)
+                1 -> addRoute(route)
+                2 -> AlertDialog.Builder(dialogContext()).setMessage("Excluir a rota "+route.name+"?").setNegativeButton("Cancelar",null).setPositiveButton("Excluir") { _,_ -> deleteRoute(route) }.show()
+                3 -> shareRoute(route)
+                4 -> { importRouteTargetId=route.id; importRouteDialog() }
+                5 -> { coordinateImportRouteId=route.id; importRouteCoordinates() }
+            }
+        }
     }
-
-    private var pendingRouteId: String = ""
 
     private fun addRoute(existing: RoutePlan? = null) {
         loadSavedStopCoordinates()
@@ -2513,7 +2469,8 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == 731) {
+        if (requestCode == 735) { if(grantResults.any { it == android.content.pm.PackageManager.PERMISSION_GRANTED }) { prefs.edit().putBoolean("location_enabled",true).apply(); showSettingsDialog() } else Toast.makeText(this,"Permissão de localização não concedida.",Toast.LENGTH_LONG).show()
+        } else if (requestCode == 731) {
             val ok = grantResults.any { it == android.content.pm.PackageManager.PERMISSION_GRANTED }
             val route = routes.firstOrNull { it.id == startRouteId }
             if (ok && route != null) locateAndOpenMaps(route) else Toast.makeText(this, "Permissão de localização necessária.", Toast.LENGTH_LONG).show()
