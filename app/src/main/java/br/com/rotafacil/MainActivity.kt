@@ -98,6 +98,42 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun saveRoutePlanCache(routeId: String, etaMinutes: Double) {
+        val orderJson = JSONObject()
+        stopOrder.forEach { (key, value) -> orderJson.put(key, value) }
+        val distanceJson = JSONObject()
+        stopDistances.forEach { (key, value) -> distanceJson.put(key, value.toDouble()) }
+        val cache = JSONObject().put("order", orderJson).put("distances", distanceJson)
+            .put("etaMinutes", etaMinutes).put("savedAt", System.currentTimeMillis())
+        prefs.edit().putString("route_plan_cache_" + routeId, cache.toString()).apply()
+    }
+
+    private fun restoreRoutePlanCache(routeId: String): Boolean {
+        val cache = runCatching {
+            JSONObject(prefs.getString("route_plan_cache_" + routeId, "{}") ?: "{}")
+        }.getOrNull() ?: return false
+        val savedAt = cache.optLong("savedAt", 0L)
+        if (savedAt <= 0L || System.currentTimeMillis() - savedAt > 7L * 24L * 60L * 60L * 1000L) return false
+        stopOrder.clear()
+        stopDistances.clear()
+        val order = cache.optJSONObject("order") ?: JSONObject()
+        val orderKeys = order.keys()
+        while (orderKeys.hasNext()) {
+            val key = orderKeys.next()
+            stopOrder[key] = order.optInt(key)
+        }
+        val distances = cache.optJSONObject("distances") ?: JSONObject()
+        val distanceKeys = distances.keys()
+        while (distanceKeys.hasNext()) {
+            val key = distanceKeys.next()
+            stopDistances[key] = distances.optDouble(key).toFloat()
+        }
+        prefs.edit()
+            .putInt("route_eta_minutes_" + routeId, cache.optDouble("etaMinutes", 0.0).toInt())
+            .putLong("route_eta_updated_" + routeId, savedAt).apply()
+        return stopOrder.isNotEmpty()
+    }
+
     private fun serviceStatsKey(routeId: String, stopKey: String) = routeId + "::" + stopKey
 
     private fun startStopService(route: RoutePlan, stopKey: String) {
@@ -1039,7 +1075,10 @@ class MainActivity : Activity() {
                 stopCoordinates.forEach { (key, point) ->
                     cacheJson.put(key, JSONObject().put("lat", point.first).put("lon", point.second))
                 }
-                prefs.edit().putString("stop_coordinates", cacheJson.toString()).apply()
+                prefs.edit().putString("stop_coordinates", cacheJson.toString())
+                    .putInt("route_eta_minutes_" + route.id, bestScore.elapsed.toInt())
+                    .putLong("route_eta_updated_" + route.id, System.currentTimeMillis()).apply()
+                saveRoutePlanCache(route.id, bestScore.elapsed)
 
                 runOnUiThread {
                     distanceLookupRunning = false
@@ -1049,7 +1088,13 @@ class MainActivity : Activity() {
             } catch (error: Exception) {
                 runOnUiThread {
                     distanceLookupRunning = false
-                    Toast.makeText(this, "Não consegui recalcular a rota: " + (error.message ?: "erro de conexão") + ". Confira os endereços e a internet.", Toast.LENGTH_LONG).show()
+                    val restored = restoreRoutePlanCache(route.id)
+                    val message = if (restored) {
+                        "Sem conexão: usando o último planejamento salvo. A sequência pode precisar de atualização."
+                    } else {
+                        "Não consegui recalcular a rota: " + (error.message ?: "erro de conexão") + ". Confira os endereços e a internet."
+                    }
+                    Toast.makeText(this, message, Toast.LENGTH_LONG).show()
                     render()
                 }
             }
