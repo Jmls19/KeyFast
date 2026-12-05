@@ -427,20 +427,28 @@ class MainActivity : Activity() {
     }
 
     private fun showCoordinatePicker(title: String, initial: Pair<Double, Double>?, onPicked: (Double, Double) -> Unit) {
-        runCatching {
-            val saved = JSONObject(prefs.getString("stop_coordinates", "{}") ?: "{}")
-            val keys = saved.keys()
-            while (keys.hasNext()) {
-                val key = keys.next()
-                val point = saved.optJSONObject(key) ?: continue
-                if (point.has("lat") && point.has("lon")) stopCoordinates[key] = point.optDouble("lat") to point.optDouble("lon")
-            }
-        }
+        loadSavedStopCoordinates()
         pendingCoordinateCallback = onPicked
         val center = initial ?: currentDeviceLocation()?.let { it.latitude to it.longitude } ?: (-22.25 to -42.53)
         val web = WebView(this).apply {
+            layoutParams = android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, dp(520))
+            setBackgroundColor(android.graphics.Color.WHITE)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            settings.allowContentAccess = true
+            settings.loadsImagesAutomatically = true
+            settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    view?.postDelayed({ view.evaluateJavascript("if(window.mapInstance){mapInstance.invalidateSize(true)}", null) }, 350)
+                }
+                override fun onReceivedError(view: WebView?, request: android.webkit.WebResourceRequest?, error: android.webkit.WebResourceError?) {
+                    super.onReceivedError(view, request, error)
+                    if (request?.isForMainFrame == true) Toast.makeText(this@MainActivity, "Falha ao carregar o mapa. Verifique a conexão com a internet.", Toast.LENGTH_LONG).show()
+                }
+            }
+            webChromeClient = WebChromeClient()
             addJavascriptInterface(object {
                 @JavascriptInterface
                 fun picked(lat: Double, lon: Double) {
@@ -455,26 +463,42 @@ class MainActivity : Activity() {
                 }
             }, "RotaFacil")
             val html = """
-                <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
-                <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-                <style>html,body,#map{height:100%;margin:0}.confirm{position:absolute;z-index:1000;bottom:18px;left:5%;width:90%;padding:14px;border:0;border-radius:12px;background:#0867be;color:white;font-size:16px;font-weight:bold}</style>
-                </head><body><div id="map"></div><button class="confirm" onclick="confirmPoint()">USAR ESTA LOCALIZAÇÃO</button>
-                <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script><script>
-                const map=L.map('map').setView([${center.first},${center.second}],16);
-                L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
-                let marker=L.marker([${center.first},${center.second}],{draggable:true}).addTo(map);
-                map.on('click',e=>marker.setLatLng(e.latlng));
-                function confirmPoint(){const p=marker.getLatLng();RotaFacil.picked(p.lat,p.lng);}
-                </script></body></html>
+                <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+                <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" onerror="this.onerror=null;this.href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'">
+                <style>html,body,#map{height:100%;width:100%;margin:0;padding:0;overflow:hidden}
+                .confirm{position:absolute;z-index:1000;bottom:16px;left:5%;width:90%;padding:15px;border:0;border-radius:12px;background:#0867be;color:white;font-size:16px;font-weight:bold;box-shadow:0 2px 8px #555}
+                #status{position:absolute;z-index:1200;top:12px;left:8px;right:8px;padding:10px;background:#fff;color:#333;border-radius:8px;text-align:center;font:14px sans-serif;box-shadow:0 1px 5px #777}</style>
+                </head><body><div id="map"></div><div id="status">Carregando mapa…</div>
+                <button class="confirm" onclick="confirmPoint()">USAR ESTA LOCALIZAÇÃO</button>
+                <script>
+                function showError(msg){document.getElementById('status').innerText=msg;}
+                function initMap(){
+                  if(!window.L){showError('Não foi possível carregar o mapa. Confira sua internet e tente novamente.');return;}
+                  try{
+                    window.mapInstance=L.map('map',{zoomControl:true}).setView([${center.first},${center.second}],16);
+                    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(mapInstance)
+                      .on('tileerror',function(){showError('Carregando mapa… se não aparecer, verifique a conexão.');})
+                      .on('load',function(){document.getElementById('status').style.display='none';});
+                    window.marker=L.marker([${center.first},${center.second}],{draggable:true}).addTo(mapInstance);
+                    mapInstance.on('click',function(e){marker.setLatLng(e.latlng);});
+                    setTimeout(function(){mapInstance.invalidateSize(true);},300);
+                  }catch(e){showError('Erro ao abrir o mapa. Verifique a conexão e tente novamente.');}
+                }
+                window.onerror=function(){showError('Falha ao iniciar o mapa. Verifique sua conexão.');};
+                function confirmPoint(){if(!window.marker){showError('O mapa ainda está carregando. Aguarde um instante.');return;}var p=marker.getLatLng();RotaFacil.picked(p.lat,p.lng);}
+                </script>
+                <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" onload="initMap()" onerror="var s=document.createElement('script');s.src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';s.onload=initMap;s.onerror=function(){showError('Biblioteca do mapa indisponível. Verifique a conexão.');};document.head.appendChild(s);"></script>
+                </body></html>
             """.trimIndent()
-            loadDataWithBaseURL("https://openstreetmap.org/", html, "text/html", "UTF-8", null)
+            loadDataWithBaseURL("https://rotafacil.local/", html, "text/html", "UTF-8", null)
         }
         coordinatePickerDialog = AlertDialog.Builder(this).setTitle(title).setView(web)
             .setNegativeButton("Cancelar") { _, _ -> pendingCoordinateCallback = null }.create()
+        coordinatePickerDialog?.setOnDismissListener { pendingCoordinateCallback = null }
         coordinatePickerDialog?.show()
-        coordinatePickerDialog?.window?.setLayout((resources.displayMetrics.widthPixels * 0.94f).toInt(), dp(540))
+        coordinatePickerDialog?.window?.setLayout((resources.displayMetrics.widthPixels * 0.96f).toInt(), dp(600))
+        web.postDelayed({ web.evaluateJavascript("if(window.mapInstance){mapInstance.invalidateSize(true)}", null) }, 500)
     }
-
 
     private fun importRouteCoordinates() {
         val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
