@@ -60,6 +60,12 @@ class MainActivity : Activity() {
     private val cyan = Color.rgb(255, 184, 0)
     private val ink = Color.rgb(32, 43, 56)
     private val muted = Color.rgb(104, 119, 135)
+    private val darkTheme: Boolean get() = prefs.getBoolean("dark_theme", false)
+    private val screenColor: Int get() = if (darkTheme) Color.rgb(8, 12, 22) else Color.rgb(248, 250, 252)
+    private val cardColor: Int get() = if (darkTheme) Color.rgb(19, 28, 45) else Color.WHITE
+    private val primaryTextColor: Int get() = if (darkTheme) Color.rgb(245, 247, 252) else ink
+    private val secondaryTextColor: Int get() = if (darkTheme) Color.rgb(169, 183, 205) else muted
+    private fun dialogContext(): android.content.Context = android.view.ContextThemeWrapper(this, if (darkTheme) android.R.style.Theme_Material else android.R.style.Theme_Material_Light)
     private lateinit var root: LinearLayout
     private lateinit var content: LinearLayout
     private var mapWebView: WebView? = null
@@ -244,7 +250,7 @@ class MainActivity : Activity() {
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density + 0.5f).toInt()
-    private fun label(value: String, size: Float = 14f, color: Int = ink, bold: Boolean = false): TextView =
+    private fun label(value: String, size: Float = 14f, color: Int = primaryTextColor, bold: Boolean = false): TextView =
         TextView(this).apply {
             text = value
             textSize = size
@@ -264,8 +270,8 @@ class MainActivity : Activity() {
         }
 
     private fun render() {
-        window.statusBarColor = navy
-        window.navigationBarColor = navy
+        window.statusBarColor = if (darkTheme) Color.rgb(8,12,22) else navy
+        window.navigationBarColor = if (darkTheme) Color.rgb(8,12,22) else navy
         window.decorView.systemUiVisibility = 0
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -289,7 +295,7 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = true
-            setBackgroundColor(Color.rgb(248, 250, 252))
+            setBackgroundColor(screenColor)
             addView(content)
         }
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -326,7 +332,7 @@ class MainActivity : Activity() {
                 manager.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER)
         }.getOrDefault(false)
         if (!enabled) {
-            AlertDialog.Builder(this)
+            AlertDialog.Builder(dialogContext())
                 .setTitle("Ativar localização")
                 .setMessage("Ative a localização do aparelho para mostrar sua posição no mapa e atualizar as distâncias.")
                 .setNegativeButton("Agora não", null)
@@ -677,11 +683,11 @@ class MainActivity : Activity() {
     }
 
     private fun routesPageDialog() {
-        val dialog = android.app.Dialog(this)
+        val dialog = android.app.Dialog(dialogContext())
         val outer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(14), dp(16), dp(14))
-            background = rounded(Color.rgb(248, 250, 252), 18)
+            background = rounded(screenColor, 18)
         }
         outer.addView(label("Gestão de Roteiros", 20f, navy, true).apply { setPadding(dp(4), dp(2), dp(4), dp(10)) })
         outer.addView(modernButton("＋  Novo", { dialog.dismiss(); addRoute() }, true), LinearLayout.LayoutParams(-1, dp(46)).apply { bottomMargin = dp(10) })
@@ -782,7 +788,7 @@ class MainActivity : Activity() {
         val outer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(14), dp(16), dp(14))
-            background = rounded(Color.rgb(248, 250, 252), 20)
+            background = rounded(screenColor, 20)
         }
         outer.addView(label(title, 19f, Color.WHITE, true).apply {
             setPadding(dp(16), dp(14), dp(16), dp(14))
@@ -796,7 +802,7 @@ class MainActivity : Activity() {
                 textSize = 14f
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(16), dp(12), dp(12), dp(12))
-                background = rounded(Color.WHITE, 13)
+                background = rounded(cardColor, 13)
                 elevation = dp(1).toFloat()
             }
             outer.addView(item, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(7) })
@@ -985,9 +991,9 @@ class MainActivity : Activity() {
             includeFontPadding = false
             gravity = Gravity.CENTER
             setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setTextColor(if (primary) Color.WHITE else navy)
+            setTextColor(if (primary) Color.WHITE else if (darkTheme) primaryTextColor else navy)
             setPadding(dp(12), dp(7), dp(12), dp(7))
-            background = rounded(if (primary) blue else Color.rgb(232, 239, 246), 14)
+            background = rounded(if (primary) blue else if (darkTheme) Color.rgb(31, 43, 64) else Color.rgb(232, 239, 246), 14)
             isClickable = true
             isFocusable = true
             setOnClickListener { action() }
@@ -996,7 +1002,7 @@ class MainActivity : Activity() {
     private fun surface(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(14), dp(14), dp(14), dp(14))
-        background = rounded(Color.WHITE, 20)
+        background = rounded(cardColor, 20)
         elevation = dp(2).toFloat()
     }
 
@@ -1004,7 +1010,7 @@ class MainActivity : Activity() {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(12), dp(14), dp(12))
-            setBackgroundColor(Color.WHITE)
+            setBackgroundColor(cardColor)
         }
         box.addView(label(title, 17f, navy, true))
         if (subtitle != null) box.addView(label(subtitle, 13f, muted))
@@ -1855,7 +1861,7 @@ class MainActivity : Activity() {
                                 orientation = LinearLayout.HORIZONTAL
                                 gravity = Gravity.CENTER_VERTICAL
                                 setPadding(dp(6), dp(4), dp(5), dp(4))
-                                background = rounded(Color.WHITE, 17)
+                                background = rounded(cardColor, 17)
                                 elevation = dp(1).toFloat()
                             }
                             card.addView(TextView(this).apply {
@@ -2059,7 +2065,7 @@ class MainActivity : Activity() {
                         val card = LinearLayout(this).apply {
                             orientation = LinearLayout.VERTICAL
                             setPadding(dp(10), dp(9), dp(10), dp(9))
-                            background = rounded(Color.WHITE, 14)
+                            background = rounded(cardColor, 14)
                         }
                         card.addView(label("${index + 1}. ${listOf(first.address.ifBlank { "Endereço não identificado" }, first.number).filter { it.isNotBlank() }.joinToString(", ")}", 13f, navy, true))
                         card.addView(label("${group.size} objetos  ·  CEP ${first.cep}  ·  PENDENTE", 11f, muted, true))
