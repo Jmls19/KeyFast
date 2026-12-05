@@ -1390,6 +1390,8 @@ class MainActivity : Activity() {
                         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
                         actions.addView(modernButton("➤ Navegar", { navigateToFixedStop(stop) }, true),
                             LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
+                        actions.addView(modernButton("Iniciar atendimento", { route?.let { startStopService(it, "fixed:" + stop.id) } }, true),
+                            LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
                         actions.addView(modernButton("✓ Confirmar", {
                             val selectedRoute = route
                             if (selectedRoute == null) Toast.makeText(this, "Selecione um roteiro.", Toast.LENGTH_SHORT).show()
@@ -1419,6 +1421,7 @@ class MainActivity : Activity() {
                         card.addView(label(group.joinToString("  ·  ") { it.code }, 10f, muted))
                         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
                         actions.addView(modernButton("▶ Navegar", { navigateToStop(group) }), LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+                        actions.addView(modernButton("Iniciar atendimento", { route?.let { startStopService(it, stopKey(group)) } }, true), LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
                         actions.addView(modernButton("✕ Excluir", {
                             AlertDialog.Builder(this).setMessage("Excluir esta parada e seus objetos somente da lista atual? O histórico GPS será preservado.")
                                 .setNegativeButton("Cancelar", null).setPositiveButton("Excluir") { _, _ ->
