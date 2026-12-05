@@ -1807,8 +1807,8 @@ class MainActivity : Activity() {
                             }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(4) })
                         }
                         details.addView(fixedAddressLine)
-                        details.addView(label("Ponto diário: " + stop.name, 12f, navy, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
-                        details.addView(label(stop.startTime + "–" + stop.endTime + "  •  " + distanceLabel(stopDistances["fixed:" + stop.id]) + if (stop.cep.isNotBlank()) "  •  CEP " + stop.cep else "", 11f, blue, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+                        details.addView(label((if (stop.cep.isNotBlank()) stop.cep + " / " else "") + stop.name, 12f, navy, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+                        details.addView(label(stop.startTime + "–" + stop.endTime + "  •  " + distanceLabel(stopDistances["fixed:" + stop.id]), 11f, blue, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
                         card.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
                         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
                         actions.addView(modernButton("➤", { navigateToFixedStop(stop) }, true), LinearLayout.LayoutParams(dp(50), dp(50)).apply { rightMargin = dp(3) })
