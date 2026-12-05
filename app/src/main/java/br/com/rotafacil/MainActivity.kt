@@ -823,12 +823,12 @@ class MainActivity : Activity() {
             }.show()
     }
 
-    private fun manageFixedStops() {
+    private fun manageFixedStops(routeId: String? = selectedRouteId) {
         showStyledMenu("Pontos diários", listOf("Adicionar", "Editar", "Excluir")) { action ->
             if (action == 0) {
-                editFixedStop(null)
+                editFixedStop(null, routeId)
             } else {
-                val current = fixedStops.filter { it.routeId == selectedRouteId }.sortedBy { it.startTime }
+                val current = fixedStops.filter { it.routeId == routeId }.sortedBy { it.startTime }
                 if (current.isEmpty()) {
                     Toast.makeText(this, "Não há pontos diários cadastrados.", Toast.LENGTH_SHORT).show()
                     return@showStyledMenu
@@ -2483,9 +2483,9 @@ class MainActivity : Activity() {
     }
 
     private fun selectedRoutePage(route: RoutePlan) {
-        showStyledMenu("Rota "+route.name,listOf("+ Ponto Diário","Editar","Excluir","Compartilhar","Importar dados","Receber coordenadas")) { which ->
+        showStyledMenu("Rota "+route.name,listOf("Pontos diários","Editar","Excluir","Compartilhar","Importar dados","Receber coordenadas")) { which ->
             when(which) {
-                0 -> editFixedStop(null,route.id)
+                0 -> manageFixedStops(route.id)
                 1 -> addRoute(route)
                 2 -> AlertDialog.Builder(dialogContext()).setMessage("Excluir a rota "+route.name+"?").setNegativeButton("Cancelar",null).setPositiveButton("Excluir") { _,_ -> deleteRoute(route) }.show()
                 3 -> shareRoute(route)
