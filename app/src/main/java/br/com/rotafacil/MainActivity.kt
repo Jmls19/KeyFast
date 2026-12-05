@@ -569,6 +569,7 @@ class MainActivity : Activity() {
             .put("accuracy", location.accuracy)
             .put("confirmedAt", System.currentTimeMillis()))
         val key = "fixed:" + stop.id
+        finishStopService(route, key)
         stopCoordinates[key] = location.latitude to location.longitude
         val coordinates = JSONObject()
         stopCoordinates.forEach { (k, point) -> coordinates.put(k, JSONObject().put("lat", point.first).put("lon", point.second)) }
@@ -1791,6 +1792,7 @@ class MainActivity : Activity() {
             .put("confirmedAt", System.currentTimeMillis())
             .put("referenceStart", route.startStreet + ", " + route.startNumber + ", " + route.startCep)
             .put("referenceEnd", route.endStreet + ", " + route.endNumber + ", " + route.endCep))
+        finishStopService(route, key)
         val index = deliveries.indexOfFirst { it.id == item.id }
         if (index >= 0) deliveries[index] = deliveries[index].copy(completed = true)
         prefs.edit().putString("delivery_confirmations", confirmations.toString()).apply()
