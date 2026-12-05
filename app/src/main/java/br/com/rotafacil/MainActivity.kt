@@ -685,7 +685,7 @@ class MainActivity : Activity() {
         val names = routes.map { it.name }.toTypedArray()
         AlertDialog.Builder(this).setTitle("Gerenciar roteiros").setItems(names) { _, which ->
             val route = routes.getOrNull(which) ?: return@setItems
-            showStyledMenu(route.name, listOf("Selecionar roteiro", "Compartilhar", "Editar", "Excluir")) { action ->
+            showStyledMenu(route.name, listOf("Selecionar roteiro", "📤 Compartilhar arquivo", "Editar", "Excluir")) { action ->
                 when (action) {
                     0 -> selectedRoutePage(route)
                     1 -> shareRoute(route)
@@ -2105,9 +2105,37 @@ class MainActivity : Activity() {
     }
 
     private fun shareRoute(route: RoutePlan) {
-        val text = "ROTAFACIL_ROUTE_V1\n" + routeExportText(route)
-        val send = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_SUBJECT, "Roteiro Rota Fácil • " + route.name); putExtra(Intent.EXTRA_TEXT, text) }
-        startActivity(Intent.createChooser(send, "Compartilhar roteiro"))
+        runCatching {
+            val exportDir = java.io.File(cacheDir, "roteiros_compartilhados").apply { mkdirs() }
+            val safeName = route.name.replace(Regex("[^A-Za-z0-9._-]+"), "_").trim('_').ifBlank { "roteiro" }
+            val exportFile = java.io.File(exportDir, safeName + ".rotafacil.json")
+            exportFile.writeText(routeExportText(route), Charsets.UTF_8)
+            val contentUri = androidx.core.content.FileProvider.getUriForFile(
+                this, "$packageName.fileprovider", exportFile
+            )
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "application/json"
+                putExtra(Intent.EXTRA_STREAM, contentUri)
+                putExtra(Intent.EXTRA_SUBJECT, "Roteiro Rota Fácil • " + route.name)
+                clipData = android.content.ClipData.newRawUri(exportFile.name, contentUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val whatsappPackages = listOf("com.whatsapp", "com.whatsapp.w4b")
+            val whatsapp = whatsappPackages.firstOrNull { packageName ->
+                send.setPackage(packageName)
+                send.resolveActivity(packageManager) != null
+            }
+            if (whatsapp != null) {
+                send.setPackage(whatsapp)
+                startActivity(send)
+            } else {
+                send.setPackage(null)
+                startActivity(Intent.createChooser(send, "Enviar arquivo do roteiro"))
+                Toast.makeText(this, "WhatsApp não encontrado. Escolha um aplicativo para enviar o arquivo.", Toast.LENGTH_LONG).show()
+            }
+        }.onFailure {
+            Toast.makeText(this, "Não foi possível gerar o arquivo do roteiro: " + (it.message ?: "erro desconhecido"), Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun importRouteDialog() {
