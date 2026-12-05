@@ -785,7 +785,7 @@ class MainActivity : Activity() {
             "Tema: "+if(darkTheme) "Escuro" else "Claro"
         )) { which ->
             when(which) {
-                0 -> toggleLocationMode()
+                0 -> if(locationEnabled && !hasLocationPermission()) requestLocationPermissionForSetting() else toggleLocationMode()
                 1 -> Toast.makeText(this,"Comando de voz será implementado futuramente.",Toast.LENGTH_LONG).show()
                 2 -> { prefs.edit().putBoolean("dark_theme",!darkTheme).apply(); render(); showSettingsDialog() }
             }
@@ -1716,13 +1716,21 @@ class MainActivity : Activity() {
     }
 
     private fun openOverviewMap() {
-        val pending=deliveries.filter{!it.completed}.groupBy{deliveryAddressKey(it.address,it.number,it.cep)}.values
-            .sortedBy{stopOrder[stopKey(it)]?:Int.MAX_VALUE}.take(5)
-        val stops=pending.mapNotNull{g->g.firstOrNull()?.let{listOf(it.address,it.number,it.cep,"Brasil").filter{v->v.isNotBlank()}.joinToString(", ")}}
+        val deliveryStops=deliveries.filter{!it.completed}.groupBy{deliveryAddressKey(it.address,it.number,it.cep)}.values
+            .map { group -> (stopOrder[stopKey(group)]?:Int.MAX_VALUE) to listOf(group.first().address,group.first().number,group.first().cep,"Brasil").filter{it.isNotBlank()}.joinToString(", ") }
+        val dailyStops=fixedStops.filter{it.routeId==selectedRouteId&&!isFixedStopConfirmed(it)}
+            .map { stop -> (stopOrder["fixed:"+stop.id]?:Int.MAX_VALUE) to listOf(stop.address,stop.number,stop.cep,"Brasil").filter{it.isNotBlank()}.joinToString(", ") }
+        val stops=(deliveryStops+dailyStops).sortedBy{it.first}.take(5).map{it.second}
         val origin=if(prefs.getBoolean("location_enabled",true)&&hasLocationPermission()) currentDeviceLocation()?.let{it.latitude.toString()+","+it.longitude}else null
-        val url=if(stops.isEmpty()) { if(origin!=null) "https://www.google.com/maps/search/?api=1&query="+Uri.encode(origin) else "https://www.google.com/maps" }
-        else { val waypoints=stops.dropLast(1).joinToString("|");"https://www.google.com/maps/dir/?api=1"+(origin?.let{"&origin="+Uri.encode(it)}?:"")+"&destination="+Uri.encode(stops.last())+(if(waypoints.isNotBlank()) "&waypoints="+Uri.encode(waypoints) else "")+"&travelmode=driving" }
-        runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}.onFailure{Toast.makeText(this,"Não foi possível abrir o mapa.",Toast.LENGTH_LONG).show()}
+        val url=if(stops.isEmpty()) {
+            if(origin!=null) "https://www.google.com/maps/search/?api=1&query="+Uri.encode(origin) else "https://www.google.com/maps"
+        } else {
+            val waypoints=stops.dropLast(1).joinToString("|")
+            "https://www.google.com/maps/dir/?api=1"+(origin?.let{"&origin="+Uri.encode(it)}?:"")+
+                "&destination="+Uri.encode(stops.last())+(if(waypoints.isNotBlank()) "&waypoints="+Uri.encode(waypoints) else "")+"&travelmode=driving"
+        }
+        runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}
+            .onFailure{Toast.makeText(this,"Não foi possível abrir o mapa.",Toast.LENGTH_LONG).show()}
     }
 
     private fun deliveryAddressKey(address:String,number:String,cep:String):String {
