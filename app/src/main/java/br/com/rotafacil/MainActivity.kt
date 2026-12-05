@@ -813,7 +813,7 @@ class MainActivity : Activity() {
     }
 
     private fun finishCurrentRoute() {
-        AlertDialog.Builder(this).setTitle("Finalizar rota")
+        AlertDialog.Builder(dialogContext()).setTitle("Finalizar rota")
             .setMessage("Apagar a lista atual e liberar uma nova importação? O histórico de entregas e os pontos GPS aprendidos não serão apagados.")
             .setNegativeButton("Cancelar", null).setPositiveButton("Finalizar e limpar") { _, _ ->
                 deliveries.clear(); stopDistances.clear(); stopOrder.clear()
@@ -1047,7 +1047,7 @@ class MainActivity : Activity() {
         }
 
         val pendingGroups = deliveries.filter { !it.completed }.groupBy {
-            listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|")
+            deliveryAddressKey(it.address,it.number,it.cep)
         }
         val pendingFixed = fixedStops.filter { it.routeId == route.id && !isFixedStopConfirmed(it) }
         if (pendingGroups.isEmpty() && pendingFixed.isEmpty()) {
@@ -2145,7 +2145,8 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Não foi possível ler o arquivo selecionado.", Toast.LENGTH_LONG).show()
             return
         }
-        importRouteJson(raw, importRouteTargetId)\n        importRouteTargetId = null
+        importRouteJson(raw, importRouteTargetId)
+        importRouteTargetId = null
     }
     private fun deleteRoute(route: RoutePlan) {
         val removedFixedIds = fixedStops.filter { it.routeId == route.id }.map { it.id }
@@ -2738,7 +2739,7 @@ class MainActivity : Activity() {
                     Toast.makeText(this, "Informe roteiro, logradouro e números válidos.", Toast.LENGTH_LONG).show()
                 } else {
                     val item = RouteSegment(existing?.id ?: UUID.randomUUID().toString(),
-                        route.text.toString().trim(), cep.text.toString().trim(),
+                        (routeId ?: route.text.toString().trim()), cep.text.toString().trim(),
                         street.text.toString().trim(), start, end,
                         direction.selectedItem.toString(), parity.selectedItem.toString())
                     segments.removeAll { it.id == item.id }
