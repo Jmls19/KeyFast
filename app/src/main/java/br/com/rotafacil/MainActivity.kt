@@ -1455,7 +1455,9 @@ class MainActivity : Activity() {
         content.addView(shortcuts, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(3) })
 
         val etaMinutes = selected?.let { prefs.getInt("route_eta_minutes_" + it.id, 0) } ?: 0
-        val etaText = if (etaMinutes > 0) " • previsão de duração: ${etaMinutes / 60}h ${etaMinutes % 60}min" else " • previsão pendente"
+        val etaFinish = if (etaMinutes > 0) java.text.SimpleDateFormat("HH:mm", Locale.ROOT)
+            .format(java.util.Date(System.currentTimeMillis() + etaMinutes * 60000L)) else ""
+        val etaText = if (etaMinutes > 0) " • término estimado: $etaFinish" else " • previsão pendente"
         val summary = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
