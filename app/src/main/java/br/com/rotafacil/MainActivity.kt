@@ -591,7 +591,7 @@ class MainActivity : Activity() {
     }
 
     private fun showSettingsDialog() {
-        showStyledMenu("Configurações", listOf("Gerenciar rotas", "Paradas fixas diárias", "Liberar novo carregamento", "Finalizar rota e apagar lista atual")) { which ->
+        showStyledMenu("Configurações", listOf("Gerenciar rotas", "Pontos diários", "Liberar novo carregamento", "Finalizar rota e apagar lista atual")) { which ->
             when (which) { 0 -> routesPageDialog(); 1 -> manageFixedStops(); 2 -> chooseNewLoad(); 3 -> finishCurrentRoute() }
         }
     }
@@ -619,9 +619,9 @@ class MainActivity : Activity() {
         val current = fixedStops.filter { it.routeId == selectedRouteId }.sortedBy { it.startTime }
         val entries = current.map { "${it.startTime}–${it.endTime} • ${it.name}" }.toTypedArray()
         if (current.isEmpty()) {
-            showStyledMenu("Paradas fixas diárias", emptyList(), "＋ Adicionar", { editFixedStop(null) }) { }
+            showStyledMenu("Pontos diários", emptyList(), "＋ Adicionar", { editFixedStop(null) }) { }
         } else {
-            showStyledMenu("Paradas fixas diárias", entries.toList(), "＋ Adicionar", { editFixedStop(null) }) { which ->
+            showStyledMenu("Pontos diários", entries.toList(), "＋ Adicionar", { editFixedStop(null) }) { which ->
                 val item = current[which]
                 showStyledMenu(item.name, listOf("Editar", "Excluir")) { action ->
                     if (action == 0) editFixedStop(item)
@@ -657,7 +657,7 @@ class MainActivity : Activity() {
         }
         val history = JSONArray(prefs.getString("fixed_stop_confirmations", "[]"))
         if (isFixedStopConfirmed(stop)) {
-            Toast.makeText(this, "Este ponto fixo já foi confirmado hoje.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Este ponto diário já foi confirmado hoje.", Toast.LENGTH_SHORT).show()
             return
         }
         history.put(JSONObject()
@@ -687,7 +687,7 @@ class MainActivity : Activity() {
         saveGpsSample(route.id, location)
         showDistribution(route, location)
         content.post { if (!distanceLookupRunning) refreshStopDistances() }
-        Toast.makeText(this, "Ponto fixo confirmado. GPS atualizado e rota recalculada; ele volta amanhã.", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "Ponto diário confirmado. GPS atualizado e rota recalculada; ele volta amanhã.", Toast.LENGTH_LONG).show()
     }
 
     private fun editFixedStop(existing: FixedStop?) {
@@ -695,9 +695,9 @@ class MainActivity : Activity() {
         val address = EditText(this).apply { hint = "Logradouro"; setText(existing?.address ?: "") }
         val number = EditText(this).apply { hint = "Número"; setText(existing?.number ?: "") }
         val cep = EditText(this).apply { hint = "CEP"; setText(existing?.cep ?: ""); inputType = 2 }
-        val startTime = EditText(this).apply { hint = "Início da janela (HH:MM)"; setText(existing?.startTime ?: "08:00"); inputType = android.text.InputType.TYPE_CLASS_DATETIME or android.text.InputType.TYPE_DATETIME_VARIATION_TIME }
-        val endTime = EditText(this).apply { hint = "Fim da janela (HH:MM)"; setText(existing?.endTime ?: "09:00"); inputType = android.text.InputType.TYPE_CLASS_DATETIME or android.text.InputType.TYPE_DATETIME_VARIATION_TIME }
-        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(6), dp(18), 0); addView(name); addView(address); addView(number); addView(cep); addView(label("JANELA DE ATENDIMENTO", 11f, blue, true)); addView(startTime); addView(endTime) }
+        val startTime = EditText(this).apply { hint = "Horário previsto (HH:MM)"; setText(existing?.startTime ?: "08:00"); inputType = android.text.InputType.TYPE_CLASS_DATETIME or android.text.InputType.TYPE_DATETIME_VARIATION_TIME }
+        val endTime = EditText(this).apply { hint = "Limite de chegada (HH:MM)"; setText(existing?.endTime ?: "09:00"); inputType = android.text.InputType.TYPE_CLASS_DATETIME or android.text.InputType.TYPE_DATETIME_VARIATION_TIME }
+        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(6), dp(18), 0); addView(name); addView(address); addView(number); addView(cep); addView(label("PREVISÃO DE CHEGADA", 11f, blue, true)); addView(startTime); addView(endTime) }
         AlertDialog.Builder(this).setTitle(if (existing == null) "Nova parada fixa" else "Editar parada fixa").setView(form)
             .setNegativeButton("Cancelar", null).setPositiveButton("Salvar") { _, _ ->
                 val start = startTime.text.toString().trim()
@@ -1283,7 +1283,7 @@ class MainActivity : Activity() {
             val empty = surface()
             empty.gravity = Gravity.CENTER
             empty.addView(label(if (deliveries.isEmpty()) "Sua rota começa aqui" else "Tudo entregue por hoje!", 16f, navy, true))
-            empty.addView(label(if (deliveries.isEmpty()) "Adicione uma rota e carregue sua lista de entregas." else "Nenhuma entrega ou ponto fixo pendente.", 12f, muted))
+            empty.addView(label(if (deliveries.isEmpty()) "Adicione uma rota e carregue sua lista de entregas." else "Nenhuma entrega ou ponto diário pendente.", 12f, muted))
             content.addView(empty, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         } else {
             visibleRouteEntries.forEachIndexed { index, entry ->
@@ -1324,7 +1324,7 @@ class MainActivity : Activity() {
                             }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(4) })
                         }
                         details.addView(fixedAddressLine)
-                        details.addView(label("Ponto fixo: " + stop.name, 12f, navy, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+                        details.addView(label("Ponto diário: " + stop.name, 12f, navy, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
                         details.addView(label(stop.startTime + "–" + stop.endTime + "  •  " + distanceLabel(stopDistances["fixed:" + stop.id]) + if (stop.cep.isNotBlank()) "  •  CEP " + stop.cep else "", 11f, blue, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
                         card.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
                         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
