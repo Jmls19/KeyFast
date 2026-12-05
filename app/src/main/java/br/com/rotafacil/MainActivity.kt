@@ -431,7 +431,7 @@ class MainActivity : Activity() {
         pendingCoordinateCallback = onPicked
         val center = initial ?: currentDeviceLocation()?.let { it.latitude to it.longitude } ?: (-22.25 to -42.53)
         val web = WebView(this).apply {
-            layoutParams = android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, dp(520))
+            layoutParams = android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
             setBackgroundColor(android.graphics.Color.WHITE)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
@@ -492,11 +492,23 @@ class MainActivity : Activity() {
             """.trimIndent()
             loadDataWithBaseURL("https://rotafacil.local/", html, "text/html", "UTF-8", null)
         }
-        coordinatePickerDialog = AlertDialog.Builder(this).setTitle(title).setView(web)
+        val content = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setBackgroundColor(android.graphics.Color.WHITE)
+            val heading = android.widget.TextView(this@MainActivity).apply {
+                text = title
+                textSize = 22f
+                setTextColor(android.graphics.Color.rgb(35, 35, 35))
+                setPadding(dp(20), dp(16), dp(20), dp(12))
+            }
+            addView(heading, android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(web, android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        }
+        coordinatePickerDialog = AlertDialog.Builder(this).setView(content)
             .setNegativeButton("Cancelar") { _, _ -> pendingCoordinateCallback = null }.create()
         coordinatePickerDialog?.setOnDismissListener { pendingCoordinateCallback = null }
         coordinatePickerDialog?.show()
-        coordinatePickerDialog?.window?.setLayout((resources.displayMetrics.widthPixels * 0.96f).toInt(), dp(600))
+        coordinatePickerDialog?.window?.setLayout((resources.displayMetrics.widthPixels * 0.96f).toInt(), (resources.displayMetrics.heightPixels * 0.84f).toInt())
         web.postDelayed({ web.evaluateJavascript("if(window.mapInstance){mapInstance.invalidateSize(true)}", null) }, 500)
     }
 
