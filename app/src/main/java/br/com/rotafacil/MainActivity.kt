@@ -501,7 +501,7 @@ class MainActivity : Activity() {
     private fun parseCoordinateImport(raw: String, route: RoutePlan): Int {
         val imported = mutableMapOf<String, Pair<Double, Double>>()
         raw.lineSequence().forEach { line ->
-            val cells = line.trim().split(';', '\\t').takeIf { it.size >= 3 }
+            val cells = line.trim().split(';', '\t').takeIf { it.size >= 3 }
                 ?: line.trim().split(',').takeIf { it.size >= 3 } ?: return@forEach
             val lat = cells[cells.size - 2].trim().replace(',', '.').toDoubleOrNull()
             val lon = cells.last().trim().replace(',', '.').toDoubleOrNull()
