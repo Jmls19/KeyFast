@@ -1023,16 +1023,16 @@ class MainActivity : Activity() {
             return
         }
 
-        val useInitialReference = stopOrder.isEmpty() && route.startStreet.isNotBlank()
-        val gpsOrigin = if (useInitialReference) null else {
-            if (!hasLocationPermission()) {
-                requestPermissions(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION), 734)
-                return
-            }
-            currentDeviceLocation()
+        // A posição atual do aparelho é sempre a referência do cálculo e das distâncias
+        // exibidas nos cartões; o início cadastrado continua sendo uma referência da rota,
+        // mas nunca substitui o GPS como origem de uma atualização.
+        if (!hasLocationPermission()) {
+            requestPermissions(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION), 734)
+            return
         }
-        if (!useInitialReference && gpsOrigin == null) {
-            Toast.makeText(this, "Não consegui obter uma posição GPS recente. Ative o GPS e tente novamente.", Toast.LENGTH_LONG).show()
+        val gpsOrigin = currentDeviceLocation()
+        if (gpsOrigin == null || System.currentTimeMillis() - gpsOrigin.time > 10L * 60L * 1000L) {
+            Toast.makeText(this, "Não consegui obter uma posição GPS atualizada. Ative o GPS e tente novamente.", Toast.LENGTH_LONG).show()
             centerMapOnCurrentLocation()
             return
         }
@@ -1150,12 +1150,7 @@ class MainActivity : Activity() {
                 val endKey = "route-end:" + route.id
                 val endPoint = geocode(endKey, route.endStreet, route.endNumber, route.endCep)
                     ?: throw IllegalStateException("Não consegui localizar a referência final cadastrada. Confira o endereço e o CEP.")
-                val originPoint = if (useInitialReference) {
-                    geocode("route-start:" + route.id, route.startStreet, route.startNumber, route.startCep)
-                        ?: throw IllegalStateException("Não consegui localizar a referência inicial cadastrada. Confira o endereço e o CEP.")
-                } else {
-                    gpsOrigin!!.latitude to gpsOrigin.longitude
-                }
+                val originPoint = gpsOrigin.latitude to gpsOrigin.longitude
 
                 data class RouteNode(val key: String, val point: Pair<Double, Double>, val fixed: FixedStop?)
                 val nodes = mutableListOf<RouteNode>()
@@ -1251,7 +1246,10 @@ class MainActivity : Activity() {
                     val finalMinutes = finalSeconds / 60.0
                     travel += finalMinutes
                     elapsed += finalMinutes
-                    val cost = elapsed + late * 1000.0
+                    // A janela é um intervalo permitido: chegar em qualquer minuto entre
+            // início e fim é pontual. Penaliza fortemente apenas ultrapassar o limite;
+            // o atendimento continua somado ao tempo total da rota.
+                    val cost = elapsed + late * 10000.0
                     return RouteScore(cost, elapsed, travel, waiting, late)
                 }
 
@@ -1342,7 +1340,7 @@ class MainActivity : Activity() {
                 var bestScore = evaluate(order)
                 var improved = true
                 var passes = 0
-                while (improved && passes < 5 && order.size >= 3) {
+                while (improved && passes < 10 && order.size >= 3) {
                     improved = false
                     passes++
                     var bestOrder: List<Int>? = null
@@ -1378,7 +1376,7 @@ class MainActivity : Activity() {
                             alternatives.add(candidate to evaluate(candidate).cost)
                         }
                     }
-                    for ((candidate, matrixCost) in alternatives.sortedBy { it.second }.take(8)) {
+                    for ((candidate, matrixCost) in alternatives.sortedBy { it.second }.take(16)) {
                         val repeated = runCatching { countRepeatedRoadSegments(candidate) }.getOrDefault(Int.MAX_VALUE / 4)
                         val adjustedCost = matrixCost + repeated * 2.5
                         if (adjustedCost + 0.01 < bestAdjustedCost) {
@@ -1396,7 +1394,9 @@ class MainActivity : Activity() {
                 var matrixCurrent = 0
                 order.forEachIndexed { sequence, nodeIndex ->
                     val target = nodeIndex + 1
-                    val row = distances.optJSONArray(matrixCurrent)
+                    // Cada cartão mostra a distância viária desde a posição GPS atual,
+                    // e não a distância acumulada desde a parada anterior.
+                    val row = distances.optJSONArray(0)
                     val meters = row?.optDouble(target, Double.NaN) ?: Double.NaN
                     val node = nodes[nodeIndex]
                     stopOrder[node.key] = sequence
@@ -1777,8 +1777,6 @@ class MainActivity : Activity() {
                         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
                         actions.addView(modernButton("➤ Navegar", { navigateToFixedStop(stop) }, true),
                             LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
-                        actions.addView(modernButton("Iniciar atendimento", { route?.let { startStopService(it, "fixed:" + stop.id) } }, true),
-                            LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
                         actions.addView(modernButton("✓ Confirmar", {
                             val selectedRoute = route
                             if (selectedRoute == null) Toast.makeText(this, "Selecione um roteiro.", Toast.LENGTH_SHORT).show()
@@ -1808,7 +1806,6 @@ class MainActivity : Activity() {
                         card.addView(label(group.joinToString("  ·  ") { it.code }, 10f, muted))
                         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
                         actions.addView(modernButton("▶ Navegar", { navigateToStop(group) }), LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
-                        actions.addView(modernButton("Iniciar atendimento", { route?.let { startStopService(it, stopKey(group)) } }, true), LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
                         actions.addView(modernButton("✕ Excluir", {
                             AlertDialog.Builder(this).setMessage("Excluir esta parada e seus objetos somente da lista atual? O histórico GPS será preservado.")
                                 .setNegativeButton("Cancelar", null).setPositiveButton("Excluir") { _, _ ->
