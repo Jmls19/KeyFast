@@ -81,6 +81,23 @@ class MainActivity : Activity() {
     private var lastAutoRecalcAt = 0L
     private var lastAutoRecalcLocation: android.location.Location? = null
 
+    override fun onResume() {
+        super.onResume()
+        val route = activeRoute ?: routes.firstOrNull { it.id == selectedRouteId }
+        val location = if (hasLocationPermission()) currentDeviceLocation() else null
+        val previous = lastAutoRecalcLocation
+        val moved = location != null && previous != null && previous.distanceTo(location) >= 150f
+        if (route != null && location != null && moved &&
+            System.currentTimeMillis() - lastAutoRecalcAt >= 120000L &&
+            !distanceLookupRunning && stopOrder.isNotEmpty()) {
+            lastAutoRecalcAt = System.currentTimeMillis()
+            lastAutoRecalcLocation = android.location.Location(location)
+            content.post { refreshStopDistances() }
+        } else if (location != null && previous == null) {
+            lastAutoRecalcLocation = android.location.Location(location)
+        }
+    }
+
     private fun gpsFreshnessLabel(routeId: String?): String {
         if (!hasLocationPermission()) return "GPS sem permissão"
         val samples = JSONArray(prefs.getString("gps_observations", "[]"))
