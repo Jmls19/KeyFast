@@ -817,6 +817,7 @@ class MainActivity : Activity() {
             .setMessage("Apagar a lista atual e liberar uma nova importação? O histórico de entregas e os pontos GPS aprendidos não serão apagados.")
             .setNegativeButton("Cancelar", null).setPositiveButton("Finalizar e limpar") { _, _ ->
                 deliveries.clear(); stopDistances.clear(); stopOrder.clear()
+                startNewDailyLoad()
                 prefs.edit().remove("loaded_route_id").apply()
                 saveData(); render()
                 Toast.makeText(this, "Rota finalizada. Carregue uma nova lista.", Toast.LENGTH_LONG).show()
@@ -859,13 +860,41 @@ class MainActivity : Activity() {
 
     private fun fixedStopDayKey(): String = java.text.SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(java.util.Date())
 
+    // Cada carga diária possui seu próprio ciclo. A confirmação oculta o ponto
+    // apenas nesta carga; o cadastro permanente da rota nunca é removido.
+    private fun currentDailyLoadId(): String {
+        prefs.getString("daily_load_id", null)?.takeIf { it.isNotBlank() }?.let { return it }
+        val newId = UUID.randomUUID().toString()
+        val history = JSONArray(prefs.getString("fixed_stop_confirmations", "[]"))
+        val today = fixedStopDayKey()
+        var changed = false
+        for (i in 0 until history.length()) {
+            val entry = history.optJSONObject(i) ?: continue
+            if (entry.optString("dayKey") == today && !entry.has("loadId")) {
+                entry.put("loadId", newId)
+                changed = true
+            }
+        }
+        prefs.edit()
+            .putString("daily_load_id", newId)
+            .putString("fixed_stop_confirmations", history.toString())
+            .apply()
+        return newId
+    }
+
+    private fun startNewDailyLoad() {
+        currentDailyLoadId()
+        prefs.edit().putString("daily_load_id", UUID.randomUUID().toString()).apply()
+    }
+
     private fun isFixedStopConfirmed(stop: FixedStop): Boolean {
         val raw = JSONArray(prefs.getString("fixed_stop_confirmations", "[]"))
-        val day = fixedStopDayKey()
+        val loadId = currentDailyLoadId()
         return (0 until raw.length()).any { i ->
             val entry = raw.optJSONObject(i)
             entry?.optString("fixedStopId") == stop.id &&
-                entry.optString("routeId") == stop.routeId && entry.optString("dayKey") == day
+                entry.optString("routeId") == stop.routeId &&
+                entry.optString("loadId") == loadId
         }
     }
 
@@ -881,6 +910,7 @@ class MainActivity : Activity() {
             return
         }
         val history = JSONArray(prefs.getString("fixed_stop_confirmations", "[]"))
+        val loadId = currentDailyLoadId()
         if (isFixedStopConfirmed(stop)) {
             Toast.makeText(this, "Este ponto diário já foi confirmado hoje.", Toast.LENGTH_SHORT).show()
             return
@@ -890,6 +920,7 @@ class MainActivity : Activity() {
             .put("routeId", route.id)
             .put("routeName", route.name)
             .put("dayKey", fixedStopDayKey())
+            .put("loadId", loadId)
             .put("name", stop.name)
             .put("address", stop.address)
             .put("number", stop.number)
@@ -1036,6 +1067,8 @@ class MainActivity : Activity() {
     }
 
     private fun onDeliveryListLoaded(routeId: String, found: List<Delivery>) {
+        // Uma carga nova reabre os pontos diários; "+ Carga" mantém o mesmo ciclo.
+        if (!appendNextLoad) startNewDailyLoad()
         val combined=if(appendNextLoad) deliveries.toList()+found else found
         val unique=linkedMapOf<String,Delivery>()
         combined.forEach { item ->
