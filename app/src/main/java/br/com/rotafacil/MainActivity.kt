@@ -1189,6 +1189,53 @@ class MainActivity : Activity() {
                     return RouteScore(cost, elapsed, travel, waiting, late)
                 }
 
+                // Mede a repetição real de segmentos viários na geometria devolvida pelo OSRM.
+                // O segmento é tratado como não direcionado: voltar pela mesma rua também conta.
+                fun countRepeatedRoadSegments(candidateOrder: List<Int>): Int {
+                    val points = mutableListOf<Pair<Double, Double>>()
+                    points.add(originPoint)
+                    candidateOrder.forEach { points.add(nodes[it].point) }
+                    points.add(endPoint)
+                    val path = points.joinToString(";") { (lat, lon) -> lon.toString() + "," + lat.toString() }
+                    val url = URL("https://router.project-osrm.org/route/v1/driving/" + path + "?overview=false&steps=true&geometries=geojson")
+                    val connection = (url.openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 10000
+                        readTimeout = 20000
+                        setRequestProperty("User-Agent", "RotaFacil-Android/1.0")
+                    }
+                    val response = try {
+                        if (connection.responseCode !in 200..299) return 0
+                        connection.inputStream.bufferedReader().use { it.readText() }
+                    } finally { connection.disconnect() }
+                    val routeArray = JSONObject(response).optJSONArray("routes") ?: return 0
+                    val legs = routeArray.optJSONObject(0)?.optJSONArray("legs") ?: return 0
+                    val seen = mutableSetOf<String>()
+                    var repeated = 0
+                    for (legIndex in 0 until legs.length()) {
+                        val steps = legs.optJSONObject(legIndex)?.optJSONArray("steps") ?: continue
+                        for (stepIndex in 0 until steps.length()) {
+                            val coordinates = steps.optJSONObject(stepIndex)?.optJSONObject("geometry")
+                                ?.optJSONArray("coordinates") ?: continue
+                            var previous: String? = null
+                            for (pointIndex in 0 until coordinates.length()) {
+                                val pair = coordinates.optJSONArray(pointIndex) ?: continue
+                                if (pair.length() < 2) continue
+                                val lon = pair.optDouble(0, Double.NaN)
+                                val lat = pair.optDouble(1, Double.NaN)
+                                if (!lat.isFinite() || !lon.isFinite()) continue
+                                val current = String.format(Locale.US, "%.4f,%.4f", lon, lat)
+                                if (previous != null && previous != current) {
+                                    val segment = if (previous < current) previous + "|" + current else current + "|" + previous
+                                    if (!seen.add(segment)) repeated++
+                                }
+                                previous = current
+                            }
+                        }
+                    }
+                    return repeated
+                }
+
                 // Começa pelo deslocamento viário mais vantajoso, mas penaliza chegar
                 // cedo demais a um compromisso quando há entregas disponíveis no caminho.
                 val remaining = nodes.indices.toMutableSet()
@@ -1252,6 +1299,30 @@ class MainActivity : Activity() {
                         improved = true
                     }
                 }
+                // Regra antirretorno: se o traçado viário final reutiliza ruas já
+                // percorridas, testa alternativas 2-opt e penaliza cada segmento repetido.
+                var repeatedRoadSegments = runCatching { countRepeatedRoadSegments(order) }.getOrDefault(0)
+                if (repeatedRoadSegments > 0 && order.size >= 3) {
+                    var bestAdjustedCost = evaluate(order).cost + repeatedRoadSegments * 2.5
+                    val alternatives = mutableListOf<Pair<List<Int>, Double>>()
+                    for (i in 0 until order.size - 1) {
+                        for (j in i + 1 until order.size) {
+                            val candidate = order.toMutableList()
+                            candidate.subList(i, j + 1).reverse()
+                            alternatives.add(candidate to evaluate(candidate).cost)
+                        }
+                    }
+                    for ((candidate, matrixCost) in alternatives.sortedBy { it.second }.take(8)) {
+                        val repeated = runCatching { countRepeatedRoadSegments(candidate) }.getOrDefault(Int.MAX_VALUE / 4)
+                        val adjustedCost = matrixCost + repeated * 2.5
+                        if (adjustedCost + 0.01 < bestAdjustedCost) {
+                            order.clear()
+                            order.addAll(candidate)
+                            bestAdjustedCost = adjustedCost
+                            repeatedRoadSegments = repeated
+                        }
+                    }
+                }
                 bestScore = evaluate(order)
 
                 stopDistances.clear()
@@ -1280,7 +1351,7 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     distanceLookupRunning = false
                     render()
-                    Toast.makeText(this, "Atualizado com sucesso", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, if (repeatedRoadSegments == 0) "Rota atualizada, sem repetição de trechos detectada." else "Rota atualizada. Ainda há $repeatedRoadSegments trecho(s) repetido(s) inevitáveis ou sem alternativa melhor.", Toast.LENGTH_LONG).show()
                 }
             } catch (error: Exception) {
                 runOnUiThread {
