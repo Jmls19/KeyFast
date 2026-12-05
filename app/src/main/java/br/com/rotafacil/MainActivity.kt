@@ -98,6 +98,38 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun serviceStatsKey(routeId: String, stopKey: String) = routeId + "::" + stopKey
+
+    private fun startStopService(route: RoutePlan, stopKey: String) {
+        prefs.edit().putLong("service_started_" + serviceStatsKey(route.id, stopKey), System.currentTimeMillis()).apply()
+        Toast.makeText(this, "Atendimento iniciado. Confirme ao concluir.", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun learnedServiceMinutes(routeId: String, stopKey: String, fallback: Double): Double {
+        val stats = runCatching { JSONObject(prefs.getString("stop_service_stats", "{}") ?: "{}") }.getOrDefault(JSONObject())
+        val record = stats.optJSONObject(serviceStatsKey(routeId, stopKey)) ?: return fallback
+        return record.optDouble("averageMinutes", fallback).takeIf { it.isFinite() }?.coerceIn(1.0, 60.0) ?: fallback
+    }
+
+    private fun finishStopService(route: RoutePlan, stopKey: String) {
+        val key = serviceStatsKey(route.id, stopKey)
+        val started = prefs.getLong("service_started_" + key, 0L)
+        if (started <= 0L) return
+        val seconds = (System.currentTimeMillis() - started) / 1000.0
+        prefs.edit().remove("service_started_" + key).apply()
+        if (seconds !in 20.0..5400.0) return
+        val stats = runCatching { JSONObject(prefs.getString("stop_service_stats", "{}") ?: "{}") }.getOrDefault(JSONObject())
+        val old = stats.optJSONObject(key)
+        val count = old?.optInt("samples", 0) ?: 0
+        val average = old?.optDouble("averageMinutes", seconds / 60.0) ?: (seconds / 60.0)
+        val nextAverage = if (count == 0) seconds / 60.0 else ((average * count) + seconds / 60.0) / (count + 1)
+        stats.put(key, JSONObject().put("samples", count + 1).put("averageMinutes", nextAverage).put("updatedAt", System.currentTimeMillis()))
+        val history = JSONArray(prefs.getString("stop_service_history", "[]"))
+        history.put(JSONObject().put("routeId", route.id).put("stopKey", stopKey).put("seconds", seconds).put("time", System.currentTimeMillis()))
+        while (history.length() > 3000) history.remove(0)
+        prefs.edit().putString("stop_service_stats", stats.toString()).putString("stop_service_history", history.toString()).apply()
+    }
+
     private fun gpsFreshnessLabel(routeId: String?): String {
         if (!hasLocationPermission()) return "GPS sem permissão"
         val samples = JSONArray(prefs.getString("gps_observations", "[]"))
