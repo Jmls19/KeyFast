@@ -702,7 +702,7 @@ class MainActivity : Activity() {
                 val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                 labels.forEachIndexed { index, title ->
                     val actionIndex = rowIndex * 3 + index
-                    val action = when (actionIndex) {
+                    val action: () -> Unit = when (actionIndex) {
                         0 -> { { selectedRouteId = route.id; prefs.edit().putString("selected_route_id", route.id).apply(); dialog.dismiss(); editFixedStop(null) } }
                         1 -> { { dialog.dismiss(); addRoute(route) } }
                         2 -> { { AlertDialog.Builder(this@MainActivity).setMessage("Excluir este roteiro e os dados de aprendizado associados a ele? Esta ação não poderá ser desfeita.").setNegativeButton("Cancelar", null).setPositiveButton("Excluir") { _, _ -> dialog.dismiss(); deleteRoute(route) }.show() } }
