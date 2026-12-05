@@ -454,6 +454,75 @@ class MainActivity : Activity() {
         coordinatePickerDialog?.window?.setLayout((resources.displayMetrics.widthPixels * 0.94f).toInt(), dp(540))
     }
 
+
+    private fun importRouteCoordinates() {
+        val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/*", "application/gpx+xml", "application/json", "application/geo+json", "application/vnd.google-earth.kml+xml"))
+            addCategory(Intent.CATEGORY_OPENABLE)
+        }
+        startActivityForResult(Intent.createChooser(intent, "Importar coordenadas (CSV, GPX ou KML)"), 741)
+    }
+
+    private fun coordinateKeyForLabel(value: String, route: RoutePlan): String? {
+        val normalized = java.text.Normalizer.normalize(value.trim().lowercase(Locale.ROOT), java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{Mn}+"), "").replace(Regex("[^a-z0-9]+"), " ").trim()
+        if (normalized in listOf("inicio", "referencia inicial", "start")) return "route-start:" + route.id
+        if (normalized in listOf("final", "referencia final", "destino final", "end")) return "route-end:" + route.id
+        if (value.trim() == "route-start:" + route.id || value.trim() == "route-end:" + route.id) return value.trim()
+        fixedStops.firstOrNull { it.routeId == route.id &&
+            java.text.Normalizer.normalize(it.name.trim().lowercase(Locale.ROOT), java.text.Normalizer.Form.NFD)
+                .replace(Regex("\\p{Mn}+"), "").replace(Regex("[^a-z0-9]+"), " ").trim() == normalized
+        }?.let { return "fixed:" + it.id }
+        return null
+    }
+
+    private fun parseCoordinateImport(raw: String, route: RoutePlan): Int {
+        val imported = mutableMapOf<String, Pair<Double, Double>>()
+        raw.lineSequence().forEach { line ->
+            val cells = line.trim().split(';', '\\t').takeIf { it.size >= 3 }
+                ?: line.trim().split(',').takeIf { it.size >= 3 } ?: return@forEach
+            val lat = cells[cells.size - 2].trim().replace(',', '.').toDoubleOrNull()
+            val lon = cells.last().trim().replace(',', '.').toDoubleOrNull()
+            val key = coordinateKeyForLabel(cells.first().trim().trim('"'), route)
+            if (key != null && lat != null && lon != null && lat in -90.0..90.0 && lon in -180.0..180.0) imported[key] = lat to lon
+        }
+        Regex("(?is)<wpt\\b([^>]*)>(.*?)</wpt>").findAll(raw).forEach { m ->
+            val attrs = m.groupValues[1]; val body = m.groupValues[2]
+            val lat = Regex("lat=[\\\"']([^\\\"']+)").find(attrs)?.groupValues?.get(1)?.toDoubleOrNull()
+            val lon = Regex("lon=[\\\"']([^\\\"']+)").find(attrs)?.groupValues?.get(1)?.toDoubleOrNull()
+            val name = Regex("(?is)<name[^>]*>(.*?)</name>").find(body)?.groupValues?.get(1)?.replace(Regex("<[^>]+>"), "")?.trim()
+            val key = name?.let { coordinateKeyForLabel(it, route) }
+            if (key != null && lat != null && lon != null && lat in -90.0..90.0 && lon in -180.0..180.0) imported[key] = lat to lon
+        }
+        Regex("(?is)<Placemark[^>]*>(.*?)</Placemark>").findAll(raw).forEach { m ->
+            val body = m.groupValues[1]
+            val name = Regex("(?is)<name[^>]*>(.*?)</name>").find(body)?.groupValues?.get(1)?.replace(Regex("<[^>]+>"), "")?.trim()
+            val pair = Regex("<coordinates>\\s*(-?[0-9.]+),(-?[0-9.]+)").find(body)
+            val key = name?.let { coordinateKeyForLabel(it, route) }
+            val lon = pair?.groupValues?.get(1)?.toDoubleOrNull()
+            val lat = pair?.groupValues?.get(2)?.toDoubleOrNull()
+            if (key != null && lat != null && lon != null && lat in -90.0..90.0 && lon in -180.0..180.0) imported[key] = lat to lon
+        }
+        stopCoordinates.putAll(imported)
+        persistStopCoordinates()
+        return imported.size
+    }
+
+    private fun handleCoordinateImport(uri: Uri?) {
+        if (uri == null) return
+        val route = routes.firstOrNull { it.id == selectedRouteId } ?: return
+        val raw = runCatching { contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }.getOrNull()
+        if (raw.isNullOrBlank()) {
+            Toast.makeText(this, "Não consegui ler o arquivo.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val count = parseCoordinateImport(raw, route)
+        Toast.makeText(this, if (count > 0) "$count coordenada(s) importada(s)." else
+            "Nenhuma coordenada associada. Use Nome;Latitude;Longitude e nomes iguais aos pontos cadastrados.", Toast.LENGTH_LONG).show()
+        if (count > 0) refreshStopDistances()
+    }
+
     private fun loadMapEmbed(latitude: Double, longitude: Double, zoom: Int) {
         val mapUrl = "https://www.google.com/maps?q=${latitude},${longitude}&z=${zoom}&output=embed"
         val html = """
@@ -644,8 +713,8 @@ class MainActivity : Activity() {
     }
 
     private fun showSettingsDialog() {
-        showStyledMenu("Configurações", listOf("Gerenciar rotas", "Pontos diários", "Liberar novo carregamento", "Finalizar rota e apagar lista atual")) { which ->
-            when (which) { 0 -> routesPageDialog(); 1 -> manageFixedStops(); 2 -> chooseNewLoad(); 3 -> finishCurrentRoute() }
+        showStyledMenu("Configurações", listOf("Gerenciar rotas", "Pontos diários", "Importar coordenadas", "Liberar novo carregamento", "Finalizar rota e apagar lista atual")) { which ->
+            when (which) { 0 -> routesPageDialog(); 1 -> manageFixedStops(); 2 -> importRouteCoordinates(); 3 -> chooseNewLoad(); 4 -> finishCurrentRoute() }
         }
     }
 
