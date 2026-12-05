@@ -288,7 +288,7 @@ class MainActivity : Activity() {
         }
         val scroll = ScrollView(this).apply {
             isFillViewport = true
-            clipToPadding = false
+            clipToPadding = true
             setBackgroundColor(Color.rgb(248, 250, 252))
             addView(content)
         }
@@ -1597,7 +1597,7 @@ class MainActivity : Activity() {
         val selected = routes.firstOrNull { it.id == selectedRouteId } ?: routes.firstOrNull()
         if (selectedRouteId == null && selected != null) selectedRouteId = selected.id
 
-        content.setPadding(dp(8), dp(2), dp(8), dp(8))
+        content.setPadding(dp(8), dp(2), dp(8), dp(28))
         content.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1627,7 +1627,8 @@ class MainActivity : Activity() {
         val locationPanel = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), dp(4), dp(6), dp(4))
+            setPadding(dp(10), dp(7), dp(6), dp(7))
+            minimumHeight = dp(58)
             background = rounded(Color.rgb(231, 238, 255), 17)
         }
         locationPanel.addView(label("📍", 22f, navy, true).apply { setPadding(0, 0, 0, 0) }, LinearLayout.LayoutParams(dp(42), -2))
@@ -1636,7 +1637,11 @@ class MainActivity : Activity() {
         val currentAddress = label(
             if (hasLocationPermission()) gpsFreshnessLabel(selectedRouteId) else "Toque em Atualizar para ativar o GPS",
             11f, navy
-        ).apply { setPadding(0, 0, 0, 0) }
+        ).apply {
+            setPadding(0, 0, 0, 0)
+            maxLines = 3
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
         locationText.addView(currentAddress)
         locationPanel.addView(locationText, LinearLayout.LayoutParams(0, -2, 1f))
         locationPanel.addView(modernButton("➤  Atualizar", {
@@ -1644,7 +1649,7 @@ class MainActivity : Activity() {
                 centerMapOnCurrentLocation()
                 refreshStopDistances()
             } else requestMapLocationPermission()
-        }, true).apply { setPadding(dp(5), dp(3), dp(5), dp(3)); isSingleLine = true; minHeight = dp(38) }, LinearLayout.LayoutParams(dp(108), dp(38)))
+        }, true).apply { setPadding(dp(5), dp(3), dp(5), dp(3)); isSingleLine = true; minHeight = dp(40) }, LinearLayout.LayoutParams(dp(108), dp(40)))
         if (hasLocationPermission()) {
             val lastLocation = currentDeviceLocation()
             if (lastLocation != null) {
@@ -1667,7 +1672,7 @@ class MainActivity : Activity() {
                 currentAddress.text = "GPS ativo • toque em Atualizar\n" + gpsFreshnessLabel(selectedRouteId)
             }
         }
-        content.addView(locationPanel, LinearLayout.LayoutParams(-1, dp(50)).apply { bottomMargin = dp(5) })
+        content.addView(locationPanel, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(5) })
 
         val pending = deliveries.filter { !it.completed }
         val grouped = pending.groupBy {
@@ -1803,8 +1808,19 @@ class MainActivity : Activity() {
                             }
                             details.addView(deliveryAddressLine)
                             details.addView(label("📍  " + distanceLabel(stopDistances[stopKey(items)]), 12f, blue, true).apply { setPadding(0, 0, 0, 0) })
-                            details.addView(label("▥  " + first.cep + "  •  " + items.size + " " + if (items.size == 1) "objeto" else "objetos", 11f, ink).apply { setPadding(0, 0, 0, 0) })
-                            details.addView(label("▣  " + items.joinToString(" · ") { it.code }, 10f, muted).apply { setPadding(0, 0, 0, 0); maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
+                            details.addView(label("▥  " + first.cep + "  •  " + items.size + " " +
+                                if (items.size == 1) "objeto identificado" else "objetos identificados", 11f, ink).apply {
+                                setPadding(0, 0, 0, 0)
+                                maxLines = 1
+                                ellipsize = android.text.TextUtils.TruncateAt.END
+                            })
+                            val examples = items.take(2).joinToString(" · ") { it.code } +
+                                if (items.size > 2) "  ·  +${items.size - 2}" else ""
+                            details.addView(label("▣  $examples", 10f, muted).apply {
+                                setPadding(0, 0, 0, 0)
+                                maxLines = 1
+                                ellipsize = android.text.TextUtils.TruncateAt.END
+                            })
                             card.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
                             val actions = LinearLayout(this).apply {
                                 orientation = LinearLayout.HORIZONTAL
@@ -1881,13 +1897,17 @@ class MainActivity : Activity() {
         val etaText = if (etaMinutes > 0) " • término estimado: $etaFinish" else " • previsão pendente"
         val summary = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(dp(7), dp(4), dp(7), dp(4))
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(9), dp(7), dp(9), dp(7))
+            minimumHeight = dp(44)
             background = rounded(Color.rgb(231, 238, 255), 16)
             addView(label("✓", 22f, navy, true))
-            addView(label("  Rota planejada: ${grouped.size + fixedForRoute.size} paradas" + etaText, 11f, ink, true))
+            addView(label("  Rota planejada: ${grouped.size + fixedForRoute.size} paradas" + etaText, 11f, ink, true).apply {
+                maxLines = 3
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }, LinearLayout.LayoutParams(0, -2, 1f))
         }
-        content.addView(summary, LinearLayout.LayoutParams(-1, dp(34)).apply { bottomMargin = dp(1) })
+        content.addView(summary, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
     }
 
     private fun showAllStopsDialog(route: RoutePlan?) {
