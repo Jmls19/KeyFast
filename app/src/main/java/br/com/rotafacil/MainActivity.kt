@@ -469,7 +469,7 @@ class MainActivity : Activity() {
                 .confirm{position:absolute;z-index:1000;bottom:16px;left:5%;width:90%;padding:15px;border:0;border-radius:12px;background:#0867be;color:white;font-size:16px;font-weight:bold;box-shadow:0 2px 8px #555}
                 #status{position:absolute;z-index:1200;top:12px;left:8px;right:8px;padding:10px;background:#fff;color:#333;border-radius:8px;text-align:center;font:14px sans-serif;box-shadow:0 1px 5px #777}</style>
                 </head><body><div id="map"></div><div id="status">Carregando mapa…</div>
-                <button class="confirm" onclick="confirmPoint()">USAR ESTA LOCALIZAÇÃO</button>
+                <button class="confirm" onclick="confirmPoint()">GRAVAR COORDENADAS</button>
                 <script>
                 function showError(msg){document.getElementById('status').innerText=msg;}
                 function initMap(){
