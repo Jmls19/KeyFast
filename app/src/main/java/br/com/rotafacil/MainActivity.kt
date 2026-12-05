@@ -1969,11 +1969,96 @@ class MainActivity : Activity() {
         startActivityForResult(intent, 742)
     }
 
+    private fun mergeRouteDataIntoExisting(parsed: JSONObject, target: RoutePlan) {
+        val fixedIdMap=mutableMapOf<String,String>()
+        val incomingFixed=parsed.optJSONArray("dailyPoints")?:parsed.optJSONArray("fixedStops")?:JSONArray()
+        for(i in 0 until incomingFixed.length()) {
+            val item=incomingFixed.optJSONObject(i)?:continue
+            val oldId=item.optString("id")
+            val duplicate=fixedStops.firstOrNull { it.routeId==target.id &&
+                deliveryAddressKey(it.address,it.number,it.cep)==deliveryAddressKey(item.optString("address"),item.optString("number"),item.optString("cep")) &&
+                it.name.equals(item.optString("name"),true) }
+            val id=duplicate?.id?:UUID.randomUUID().toString()
+            fixedIdMap[oldId]=id
+            if(duplicate==null) fixedStops.add(FixedStop(id,target.id,item.optString("name"),item.optString("address"),item.optString("number"),item.optString("cep"),item.optString("startTime","08:00"),item.optString("endTime","09:00")))
+        }
+        val incomingSegments=parsed.optJSONArray("segments")?:JSONArray()
+        for(i in 0 until incomingSegments.length()) {
+            val item=incomingSegments.optJSONObject(i)?:continue
+            val street=item.optString("street")
+            val first=item.optInt("first")
+            val last=item.optInt("last")
+            val direction=item.optString("direction","Crescente")
+            val parity=item.optString("parity","Ambos")
+            val exists=segments.any{it.route==target.id&&it.street.equals(street,true)&&it.first==first&&it.last==last&&it.direction==direction&&it.parity==parity}
+            if(!exists) segments.add(RouteSegment(UUID.randomUUID().toString(),target.id,item.optString("cep"),street,first,last,direction,parity))
+        }
+        val coords=runCatching{JSONObject(prefs.getString("stop_coordinates","{}")?:"{}")}.getOrDefault(JSONObject())
+        val incomingCoords=parsed.optJSONObject("coordinates")?:JSONObject()
+        val coordKeys=incomingCoords.keys()
+        while(coordKeys.hasNext()) {
+            val old=coordKeys.next()
+            val key=when {
+                old.startsWith("route-start:")->"route-start:"+target.id
+                old.startsWith("route-end:")->"route-end:"+target.id
+                old.startsWith("fixed:")->"fixed:"+(fixedIdMap[old.removePrefix("fixed:")]?:old.removePrefix("fixed:"))
+                else->old
+            }
+            if(!coords.has(key)||old.startsWith("shared:")) coords.put(key,incomingCoords.getJSONObject(old))
+        }
+        prefs.edit().putString("stop_coordinates",coords.toString()).apply()
+        fun mergeHistory(prefKey:String,arrayKey:String,signature:(JSONObject)->String) {
+            val current=JSONArray(prefs.getString(prefKey,"[]"))
+            val known=(0 until current.length()).mapNotNull{current.optJSONObject(it)}.map{signature(it)}.toMutableSet()
+            val incoming=parsed.optJSONArray(arrayKey)?:JSONArray()
+            for(i in 0 until incoming.length()) {
+                val source=incoming.optJSONObject(i)?:continue
+                val item=JSONObject(source.toString()).put("routeId",target.id)
+                if(item.has("fixedStopId")) item.put("fixedStopId",fixedIdMap[item.optString("fixedStopId")]?:item.optString("fixedStopId"))
+                if(item.has("stopKey")&&item.optString("stopKey").startsWith("fixed:")) {
+                    val old=item.optString("stopKey").removePrefix("fixed:")
+                    item.put("stopKey","fixed:"+(fixedIdMap[old]?:old))
+                }
+                val sig=signature(item)
+                if(known.add(sig)) current.put(item)
+            }
+            prefs.edit().putString(prefKey,current.toString()).apply()
+        }
+        mergeHistory("delivery_confirmations","deliveryLearning"){it.optString("routeId")+"|"+it.optString("stopKey")+"|"+it.optString("confirmedAt")+"|"+it.optString("code")}
+        mergeHistory("fixed_stop_confirmations","fixedLearning"){it.optString("routeId")+"|"+it.optString("fixedStopId")+"|"+it.optString("confirmedAt")}
+        mergeHistory("gps_observations","gpsLearning"){it.optString("routeId")+"|"+it.optString("time")+"|"+it.optString("latitude")+"|"+it.optString("longitude")}
+        val service=runCatching{JSONObject(prefs.getString("stop_service_stats","{}")?:"{}")}.getOrDefault(JSONObject())
+        val learning=parsed.optJSONArray("serviceLearning")?:JSONArray()
+        for(i in 0 until learning.length()) {
+            val item=learning.optJSONObject(i)?:continue
+            var stopKey=item.optString("stopKey")
+            if(stopKey.startsWith("fixed:")) { val old=stopKey.removePrefix("fixed:");stopKey="fixed:"+(fixedIdMap[old]?:old) }
+            val key=target.id+"::"+stopKey
+            val old=service.optJSONObject(key)
+            val oldCount=old?.optInt("samples",0)?:0
+            val newCount=item.optInt("samples",0)
+            val oldAvg=old?.optDouble("averageMinutes",0.0)?:0.0
+            val newAvg=item.optDouble("averageMinutes",0.0)
+            val total=oldCount+newCount
+            if(total>0) service.put(key,JSONObject().put("samples",total).put("averageMinutes",((oldAvg*oldCount)+(newAvg*newCount))/total).put("updatedAt",System.currentTimeMillis()))
+        }
+        prefs.edit().putString("stop_service_stats",service.toString()).apply()
+        saveData()
+        Toast.makeText(this,"Dados incorporados à rota "+target.name+" sem substituir o aprendizado existente.",Toast.LENGTH_LONG).show()
+        render()
+    }
+
     private fun importRouteJson(raw: String, targetRouteId: String? = null) {
         val jsonText = raw.trim().substringAfter("ROTAFACIL_ROUTE_V1", raw.trim()).trim()
         val parsed = runCatching { JSONObject(jsonText) }.getOrNull()
         if (parsed == null || parsed.optString("app") != "ROTA_FACIL" || parsed.optInt("version") != 1 || !parsed.has("route")) {
             Toast.makeText(this, "Arquivo inválido. Selecione um arquivo .rotafacil.json exportado pelo Rota Fácil.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if(targetRouteId!=null) {
+            val target=routes.firstOrNull{it.id==targetRouteId}
+            if(target==null) { Toast.makeText(this,"A rota de destino não está mais cadastrada.",Toast.LENGTH_LONG).show();return }
+            runCatching { mergeRouteDataIntoExisting(parsed,target) }.onFailure { Toast.makeText(this,it.message?:"Falha ao incorporar dados.",Toast.LENGTH_LONG).show() }
             return
         }
         runCatching {
