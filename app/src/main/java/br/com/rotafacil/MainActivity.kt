@@ -1202,19 +1202,57 @@ class MainActivity : Activity() {
                     return hour * 60 + minute
                 }
 
-                data class RouteScore(val cost: Double, val elapsed: Double, val travel: Double, val waiting: Double, val late: Double)
+                // Zonas locais: agrupamento geográfico inicial de 200 m.
+                fun directMeters(a: Pair<Double, Double>, b: Pair<Double, Double>): Double {
+                    val lat1 = Math.toRadians(a.first)
+                    val lat2 = Math.toRadians(b.first)
+                    val dLat = lat2 - lat1
+                    val dLon = Math.toRadians(b.second - a.second)
+                    val h = kotlin.math.sin(dLat / 2) * kotlin.math.sin(dLat / 2) +
+                        kotlin.math.cos(lat1) * kotlin.math.cos(lat2) *
+                        kotlin.math.sin(dLon / 2) * kotlin.math.sin(dLon / 2)
+                    return 6371000.0 * 2.0 * kotlin.math.atan2(kotlin.math.sqrt(h), kotlin.math.sqrt(1.0 - h))
+                }
+                val regionParent = IntArray(nodes.size) { it }
+                fun regionRoot(value: Int): Int {
+                    var root = value
+                    while (regionParent[root] != root) root = regionParent[root]
+                    var current = value
+                    while (regionParent[current] != current) {
+                        val next = regionParent[current]
+                        regionParent[current] = root
+                        current = next
+                    }
+                    return root
+                }
+                for (i in nodes.indices) for (j in i + 1 until nodes.size) {
+                    if (directMeters(nodes[i].point, nodes[j].point) <= 200.0) {
+                        val a = regionRoot(i)
+                        val b = regionRoot(j)
+                        if (a != b) regionParent[b] = a
+                    }
+                }
+                val regionOf = IntArray(nodes.size) { regionRoot(it) }
+                val initialRegion = nodes.indices.minByOrNull { directMeters(originPoint, nodes[it].point) }
+                    ?.let { regionOf[it] }
+
+                data class RouteScore(
+                    val cost: Double, val elapsed: Double, val travel: Double,
+                    val waiting: Double, val late: Double, val lateStops: Int
+                )
                 fun evaluate(order: List<Int>): RouteScore {
                     var clock = startMinute
                     var elapsed = 0.0
                     var travel = 0.0
                     var waiting = 0.0
                     var late = 0.0
+                    var lateStops = 0
                     var current = 0
                     order.forEach { nodeIndex ->
                         val target = nodeIndex + 1
-                        val row = durations.optJSONArray(current) ?: return RouteScore(Double.POSITIVE_INFINITY, elapsed, travel, waiting, late)
+                        val row = durations.optJSONArray(current) ?: return RouteScore(Double.POSITIVE_INFINITY, elapsed, travel, waiting, late, lateStops)
                         val seconds = row.optDouble(target, Double.NaN)
-                        if (!seconds.isFinite()) return RouteScore(Double.POSITIVE_INFINITY, elapsed, travel, waiting, late)
+                        if (!seconds.isFinite()) return RouteScore(Double.POSITIVE_INFINITY, elapsed, travel, waiting, late, lateStops)
                         val minutes = seconds / 60.0
                         travel += minutes
                         elapsed += minutes
@@ -1229,7 +1267,10 @@ class MainActivity : Activity() {
                                 elapsed += wait
                                 clock += wait
                             }
-                            if (clock > windowEnd) late += clock - windowEnd
+                            if (clock > windowEnd + 1.0) {
+                                lateStops++
+                                late += clock - windowEnd
+                            }
                             val serviceMinutes = learnedServiceMinutes(route.id, nodes[nodeIndex].key, 10.0)
                             elapsed += serviceMinutes
                             clock += serviceMinutes
@@ -1240,22 +1281,47 @@ class MainActivity : Activity() {
                         }
                         current = target
                     }
-                    val finalRow = durations.optJSONArray(current) ?: return RouteScore(Double.POSITIVE_INFINITY, elapsed, travel, waiting, late)
+                    val finalRow = durations.optJSONArray(current) ?: return RouteScore(Double.POSITIVE_INFINITY, elapsed, travel, waiting, late, lateStops)
                     val finalSeconds = finalRow.optDouble(nodes.size + 1, Double.NaN)
-                    if (!finalSeconds.isFinite()) return RouteScore(Double.POSITIVE_INFINITY, elapsed, travel, waiting, late)
+                    if (!finalSeconds.isFinite()) return RouteScore(Double.POSITIVE_INFINITY, elapsed, travel, waiting, late, lateStops)
                     val finalMinutes = finalSeconds / 60.0
                     travel += finalMinutes
                     elapsed += finalMinutes
                     // A janela é um intervalo permitido: chegar em qualquer minuto entre
             // início e fim é pontual. Penaliza fortemente apenas ultrapassar o limite;
             // o atendimento continua somado ao tempo total da rota.
-                    val cost = elapsed + late * 10000.0
-                    return RouteScore(cost, elapsed, travel, waiting, late)
+                    // Maximiza primeiro compromissos dentro da janela; depois reduz atraso.
+                    val cost = lateStops * 1000000.0 + late * 10000.0 + elapsed
+                    return RouteScore(cost, elapsed, travel, waiting, late, lateStops)
                 }
 
-                // Mede a repetição real de segmentos viários na geometria devolvida pelo OSRM.
-                // O segmento é tratado como não direcionado: voltar pela mesma rua também conta.
-                fun countRepeatedRoadSegments(candidateOrder: List<Int>): Int {
+                // Estima o custo de concluir a zona atual antes de sair dela.
+                fun estimateRegion(startMatrixIndex: Int, regionNodes: List<Int>): Triple<Double, Double, Int> {
+                    val left = regionNodes.toMutableSet()
+                    var current = startMatrixIndex
+                    var minutes = 0.0
+                    var meters = 0.0
+                    while (left.isNotEmpty()) {
+                        val row = durations.optJSONArray(current) ?: break
+                        val next = left.minByOrNull { row.optDouble(it + 1, Double.POSITIVE_INFINITY) } ?: break
+                        val seconds = row.optDouble(next + 1, Double.NaN)
+                        val distanceRow = distances.optJSONArray(current)
+                        val distance = distanceRow?.optDouble(next + 1, Double.NaN) ?: Double.NaN
+                        if (!seconds.isFinite() || !distance.isFinite()) break
+                        minutes += seconds / 60.0
+                        meters += distance
+                        minutes += learnedServiceMinutes(route.id, nodes[next].key, if (nodes[next].fixed != null) 10.0 else 5.0)
+                        current = next + 1
+                        left.remove(next)
+                    }
+                    return Triple(minutes, meters, current)
+                }
+
+                data class RoadPattern(val repeated: Int, val prematureAnchorPassages: Int)
+
+                // Detecta repetição de ruas e passagem antecipada pelo corredor final
+                // de acesso a uma âncora com horário programado.
+                fun analyzeRoadPattern(candidateOrder: List<Int>): RoadPattern {
                     val points = mutableListOf<Pair<Double, Double>>()
                     points.add(originPoint)
                     candidateOrder.forEach { points.add(nodes[it].point) }
@@ -1273,14 +1339,19 @@ class MainActivity : Activity() {
                         connection.inputStream.bufferedReader().use { it.readText() }
                     } finally { connection.disconnect() }
                     val routeArray = JSONObject(response).optJSONArray("routes") ?: return 0
-                    val legs = routeArray.optJSONObject(0)?.optJSONArray("legs") ?: return 0
+                    val legs = routeArray.optJSONObject(0)?.optJSONArray("legs") ?: return RoadPattern(0, 0)
                     val seen = mutableSetOf<String>()
+                    val legSegments = mutableListOf<List<String>>()
                     var repeated = 0
                     for (legIndex in 0 until legs.length()) {
-                        val steps = legs.optJSONObject(legIndex)?.optJSONArray("steps") ?: continue
+                        val segmentsForLeg = mutableListOf<String>()
+                        val steps = legs.optJSONObject(legIndex)?.optJSONArray("steps")
+                        if (steps == null) {
+                            legSegments.add(emptyList())
+                            continue
+                        }
                         for (stepIndex in 0 until steps.length()) {
-                            val coordinates = steps.optJSONObject(stepIndex)?.optJSONObject("geometry")
-                                ?.optJSONArray("coordinates") ?: continue
+                            val coordinates = steps.optJSONObject(stepIndex)?.optJSONObject("geometry")?.optJSONArray("coordinates") ?: continue
                             var previous: String? = null
                             for (pointIndex in 0 until coordinates.length()) {
                                 val pair = coordinates.optJSONArray(pointIndex) ?: continue
@@ -1291,13 +1362,26 @@ class MainActivity : Activity() {
                                 val current = String.format(Locale.US, "%.4f,%.4f", lon, lat)
                                 if (previous != null && previous != current) {
                                     val segment = if (previous < current) previous + "|" + current else current + "|" + previous
+                                    segmentsForLeg.add(segment)
                                     if (!seen.add(segment)) repeated++
                                 }
                                 previous = current
                             }
                         }
+                        legSegments.add(segmentsForLeg)
                     }
-                    return repeated
+                    var premature = 0
+                    candidateOrder.forEachIndexed { position, nodeIndex ->
+                        if (nodes[nodeIndex].fixed != null) {
+                            val anchorSegments = legSegments.getOrNull(position)?.toSet() ?: emptySet()
+                            if (anchorSegments.isNotEmpty()) {
+                                for (previousLeg in 0 until position) {
+                                    premature += legSegments.getOrNull(previousLeg)?.count { it in anchorSegments } ?: 0
+                                }
+                            }
+                        }
+                    }
+                    return RoadPattern(repeated, premature)
                 }
 
                 // Começa pelo deslocamento viário mais vantajoso, mas penaliza chegar
@@ -1308,6 +1392,9 @@ class MainActivity : Activity() {
                 var clockEstimate = startMinute
                 while (remaining.isNotEmpty()) {
                     val row = durations.optJSONArray(currentIndex) ?: break
+                    val activeRegion = if (currentIndex == 0) initialRegion else regionOf.getOrNull(currentIndex - 1)
+                    val activeRegionRemaining = if (activeRegion == null) emptyList() else remaining.filter { regionOf[it] == activeRegion }
+                    val regionCompletion = if (activeRegionRemaining.isNotEmpty()) estimateRegion(currentIndex, activeRegionRemaining) else null
                     val candidateScores = remaining.mapNotNull { idx ->
                         val seconds = row.optDouble(idx + 1, Double.NaN)
                         if (!seconds.isFinite()) return@mapNotNull null
@@ -1318,7 +1405,32 @@ class MainActivity : Activity() {
                             val start = parseClock(fixed.startTime, 0).toDouble()
                             val end = parseClock(fixed.endTime, 1439).toDouble()
                             score += (start - (clockEstimate + travelMinutes)).coerceAtLeast(0.0) * 0.75
-                            score += (clockEstimate + travelMinutes - end).coerceAtLeast(0.0) * 1000.0
+                            score += (clockEstimate + travelMinutes - end).coerceAtLeast(0.0) * 100000.0
+                        }
+
+                        // Termina a zona atual se o custo adicional estimado ficar dentro
+                        // dos dois limites: 20 minutos E 3 km. Âncoras urgentes prevalecem.
+                        if (activeRegion != null && regionOf[idx] != activeRegion &&
+                            activeRegionRemaining.isNotEmpty() && regionCompletion != null) {
+                            val finishRow = durations.optJSONArray(regionCompletion.third)
+                            val finishSeconds = finishRow?.optDouble(idx + 1, Double.NaN) ?: Double.NaN
+                            val finishDistanceRow = distances.optJSONArray(regionCompletion.third)
+                            val finishMeters = finishDistanceRow?.optDouble(idx + 1, Double.NaN) ?: Double.NaN
+                            val currentDistanceRow = distances.optJSONArray(currentIndex)
+                            val directMeters = currentDistanceRow?.optDouble(idx + 1, Double.NaN) ?: Double.NaN
+                            val afterCandidate = estimateRegion(idx + 1, activeRegionRemaining)
+                            val finishMinutes = regionCompletion.first + (if (finishSeconds.isFinite()) finishSeconds / 60.0 else Double.POSITIVE_INFINITY)
+                            val leaveMinutes = travelMinutes + afterCandidate.first
+                            val finishDistance = regionCompletion.second + finishMeters
+                            val leaveDistance = directMeters + afterCandidate.second
+                            val extraMinutes = finishMinutes - leaveMinutes
+                            val extraMeters = finishDistance - leaveDistance
+                            val anchorWouldBeLate = fixed != null &&
+                                clockEstimate + finishMinutes > parseClock(fixed.endTime, 1439).toDouble()
+                            if (!anchorWouldBeLate && finishSeconds.isFinite() && finishMeters.isFinite() &&
+                                directMeters.isFinite() && extraMinutes <= 20.0 && extraMeters <= 3000.0) {
+                                score += 30.0
+                            }
                         }
                         idx to score
                     }
@@ -1365,25 +1477,26 @@ class MainActivity : Activity() {
                 }
                 // Regra antirretorno: se o traçado viário final reutiliza ruas já
                 // percorridas, testa alternativas 2-opt e penaliza cada segmento repetido.
-                var repeatedRoadSegments = runCatching { countRepeatedRoadSegments(order) }.getOrDefault(0)
-                if (repeatedRoadSegments > 0 && order.size >= 3) {
-                    var bestAdjustedCost = evaluate(order).cost + repeatedRoadSegments * 2.5
+                var roadPattern = runCatching { analyzeRoadPattern(order) }.getOrDefault(RoadPattern(0, 0))
+                if ((roadPattern.repeated > 0 || roadPattern.prematureAnchorPassages > 0) && order.size >= 3) {
+                    var bestAdjustedCost = evaluate(order).cost + roadPattern.repeated * 2.5 +
+                        roadPattern.prematureAnchorPassages * 500.0
                     val alternatives = mutableListOf<Pair<List<Int>, Double>>()
-                    for (i in 0 until order.size - 1) {
-                        for (j in i + 1 until order.size) {
-                            val candidate = order.toMutableList()
-                            candidate.subList(i, j + 1).reverse()
-                            alternatives.add(candidate to evaluate(candidate).cost)
-                        }
+                    for (i in 0 until order.size - 1) for (j in i + 1 until order.size) {
+                        val candidate = order.toMutableList()
+                        candidate.subList(i, j + 1).reverse()
+                        alternatives.add(candidate to evaluate(candidate).cost)
                     }
                     for ((candidate, matrixCost) in alternatives.sortedBy { it.second }.take(16)) {
-                        val repeated = runCatching { countRepeatedRoadSegments(candidate) }.getOrDefault(Int.MAX_VALUE / 4)
-                        val adjustedCost = matrixCost + repeated * 2.5
+                        val pattern = runCatching { analyzeRoadPattern(candidate) }
+                            .getOrDefault(RoadPattern(Int.MAX_VALUE / 4, Int.MAX_VALUE / 4))
+                        val adjustedCost = matrixCost + pattern.repeated * 2.5 +
+                            pattern.prematureAnchorPassages * 500.0
                         if (adjustedCost + 0.01 < bestAdjustedCost) {
                             order.clear()
                             order.addAll(candidate)
                             bestAdjustedCost = adjustedCost
-                            repeatedRoadSegments = repeated
+                            roadPattern = pattern
                         }
                     }
                 }
@@ -1417,7 +1530,15 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     distanceLookupRunning = false
                     render()
-                    Toast.makeText(this, if (repeatedRoadSegments == 0) "Rota atualizada, sem repetição de trechos detectada." else "Rota atualizada. Ainda há $repeatedRoadSegments trecho(s) repetido(s) inevitáveis ou sem alternativa melhor.", Toast.LENGTH_LONG).show()
+                    val routeMessage = when {
+                        roadPattern.repeated == 0 && roadPattern.prematureAnchorPassages == 0 ->
+                            "Circuito atualizado: zonas agrupadas e compromissos encaixados."
+                        roadPattern.prematureAnchorPassages > 0 ->
+                            "Circuito atualizado. Há ${roadPattern.prematureAnchorPassages} passagem(ns) antecipada(s) por corredor de ponto diário."
+                        else ->
+                            "Circuito atualizado. Ainda há ${roadPattern.repeated} trecho(s) de rua repetido(s) sem alternativa melhor."
+                    }
+                    Toast.makeText(this, routeMessage, Toast.LENGTH_LONG).show()
                 }
             } catch (error: Exception) {
                 runOnUiThread {
