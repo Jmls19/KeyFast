@@ -1926,8 +1926,8 @@ class MainActivity : Activity() {
             fixedForRoute.map { it.id }.sorted().joinToString(",")
         ).joinToString("|")
         if ((grouped.isNotEmpty() || fixedForRoute.isNotEmpty()) &&
-            stopOrder.isEmpty() && !distanceLookupRunning &&
-            autoRecalcAttemptKey != autoRecalcKey) {
+            (stopOrder.isEmpty() || (userStopDistances.isEmpty() && hasLocationPermission() && currentDeviceLocation() != null)) &&
+            !distanceLookupRunning && autoRecalcAttemptKey != autoRecalcKey) {
             // Marca antes do post: renderizações intermediárias não podem enfileirar novas tentativas.
             autoRecalcAttemptKey = autoRecalcKey
             content.post {
