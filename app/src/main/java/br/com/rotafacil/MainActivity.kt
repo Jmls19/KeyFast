@@ -1206,8 +1206,15 @@ class MainActivity : Activity() {
                 pendingGroups.forEach { (key, group) ->
                     val first = group.first()
                     val sharedKey = sharedCoordinateKey(first.address, first.number, first.cep)
+                    // Compatibilidade com chaves antigas sem CEP. A chave nova
+                    // inclui o CEP quando disponível para reduzir colisões entre
+                    // logradouros homônimos em bairros ou municípios diferentes.
+                    val oldAddressKey = deliveryAddressKey(first.address, first.number, "")
+                    val oldSharedKey = "shared:" + oldAddressKey
                     if (stopCoordinates[key] == null) {
-                        (stopCoordinates[sharedKey] ?: stopCoordinates[legacySharedCoordinateKey(first.address, first.number, first.cep)])
+                        (stopCoordinates[oldAddressKey] ?: stopCoordinates[sharedKey] ?:
+                            stopCoordinates[legacySharedCoordinateKey(first.address, first.number, first.cep)] ?:
+                            stopCoordinates[oldSharedKey])
                             ?.let { stopCoordinates[key] = it }
                     }
                     if (stopCoordinates[key] == null) {
@@ -2147,7 +2154,10 @@ class MainActivity : Activity() {
             .replace(Regex("\\p{Mn}+"),"").replace(Regex("[^a-z0-9]+")," ").trim()
         val street=norm(address).replace(Regex("^(rua|r|av|avenida|travessa|tv|estrada|est)\\s+"),"")
         val n=norm(number).replace(" ","")
-        return if(street.isNotBlank() && n.isNotBlank()) street+"|"+n else street+"|"+n+"|"+cep.filter{it.isDigit()}
+        val cepDigits=cep.filter{it.isDigit()}
+        return if(street.isNotBlank() && n.isNotBlank()) {
+            street+"|"+n+(if(cepDigits.isNotBlank()) "|cep:"+cepDigits else "")
+        } else street+"|"+n+"|"+cepDigits
     }
 
     private fun showAllStopsDialog(route: RoutePlan?) {
