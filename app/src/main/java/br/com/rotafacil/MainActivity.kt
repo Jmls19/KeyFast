@@ -1410,7 +1410,7 @@ class MainActivity : Activity() {
             // início e fim é pontual. Penaliza fortemente apenas ultrapassar o limite;
             // o atendimento continua somado ao tempo total da rota.
                     // Maximiza primeiro compromissos dentro da janela; depois reduz atraso.
-                    val cost = lateStops * 1000000.0 + late * 10000.0 + elapsed
+                    val cost = routeObjectiveCost(lateStops, late, elapsed)
                     return RouteScore(cost, elapsed, travel, waiting, late, lateStops)
                 }
 
