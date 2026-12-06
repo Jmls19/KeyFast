@@ -88,6 +88,8 @@ class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("rota_facil_data", MODE_PRIVATE) }
     private val stopCoordinates = mutableMapOf<String, Pair<Double, Double>>()
     private val stopDistances = mutableMapOf<String, Float>()
+    // Distância exibida nos cartões: sempre da posição GPS atual até cada parada.
+    private val userStopDistances = mutableMapOf<String, Float>()
     private val stopOrder = mutableMapOf<String, Int>()
     @Volatile private var distanceLookupRunning = false
     private var lastAutoRecalcAt = 0L
@@ -1146,8 +1148,19 @@ class MainActivity : Activity() {
             return
         }
 
+        // Captura a posição atual antes do cálculo. Posição antiga não deve gerar
+        // uma distância enganosa; nesse caso os cartões mostrarão "indisponível".
+        val userOrigin = if (prefs.getBoolean("location_enabled", true) && hasLocationPermission()) {
+            currentDeviceLocation()?.takeIf { location ->
+                val age = System.currentTimeMillis() - location.time
+                age in 0..(5L * 60L * 1000L) && location.latitude.isFinite() &&
+                    location.longitude.isFinite() && location.latitude in -90.0..90.0 &&
+                    location.longitude in -180.0..180.0
+            }?.let { it.latitude to it.longitude }
+        } else null
+        userStopDistances.clear()
         distanceLookupRunning = true
-        Toast.makeText(this, "Atualizando...", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Atualizando distâncias a partir da sua localização...", Toast.LENGTH_SHORT).show()
         Thread {
             try {
                 val geocoder = android.location.Geocoder(this, Locale("pt", "BR"))
@@ -1284,7 +1297,47 @@ class MainActivity : Activity() {
                     nodes.add(RouteNode(key, point, fixed))
                 }
                 if (nodes.size + 2 > 100) throw IllegalStateException("Há pontos demais para uma única matriz de trajetos. Divida a lista.")
-                
+
+                // Distância individual para exibição: GPS atual -> cada parada.
+                // É uma matriz independente da matriz do otimizador (âncora -> pernas).
+                val calculatedUserDistances = mutableMapOf<String, Float>()
+                if (userOrigin != null && nodes.isNotEmpty()) {
+                    runCatching {
+                        val userPoints = mutableListOf<Pair<Double, Double>>()
+                        userPoints.add(userOrigin)
+                        nodes.forEach { userPoints.add(it.point) }
+                        val userPath = userPoints.joinToString(";") { (lat, lon) -> lon.toString() + "," + lat.toString() }
+                        val destinations = (1..nodes.size).joinToString(";")
+                        val userUrl = URL(
+                            "https://router.project-osrm.org/table/v1/driving/" + userPath +
+                                "?sources=0&destinations=" + destinations + "&annotations=distance"
+                        )
+                        val userConnection = (userUrl.openConnection() as HttpURLConnection).apply {
+                            requestMethod = "GET"
+                            connectTimeout = 12000
+                            readTimeout = 20000
+                            setRequestProperty("User-Agent", "RotaFacil-Android/1.0")
+                        }
+                        val userResponse = try {
+                            val status = userConnection.responseCode
+                            if (status !in 200..299) throw IllegalStateException("Falha ao consultar distâncias desde o GPS.")
+                            userConnection.inputStream.bufferedReader().use { it.readText() }
+                        } finally {
+                            userConnection.disconnect()
+                        }
+                        val userMatrix = JSONObject(userResponse)
+                        if (userMatrix.optString("code") != "Ok") throw IllegalStateException("OSRM não calculou as distâncias desde o GPS.")
+                        val userRows = userMatrix.optJSONArray("distances")
+                            ?: throw IllegalStateException("OSRM não retornou distâncias desde o GPS.")
+                        val userRow = userRows.optJSONArray(0)
+                            ?: throw IllegalStateException("OSRM não retornou a origem GPS.")
+                        nodes.forEachIndexed { index, node ->
+                            val meters = userRow.optDouble(index, Double.NaN)
+                            if (meters.isFinite() && meters >= 0.0) calculatedUserDistances[node.key] = meters.toFloat()
+                        }
+                    }
+                }
+
                 val allPoints = mutableListOf<Pair<Double, Double>>()
                 allPoints.add(originPoint)
                 nodes.forEach { allPoints.add(it.point) }
@@ -1709,6 +1762,8 @@ class MainActivity : Activity() {
                 bestScore = evaluate(order)
 
                 stopDistances.clear()
+                userStopDistances.clear()
+                userStopDistances.putAll(calculatedUserDistances)
                 stopOrder.clear()
                 var matrixCurrent = 0
                 order.forEachIndexed { sequence, nodeIndex ->
@@ -1942,7 +1997,13 @@ class MainActivity : Activity() {
                         }
                         details.addView(fixedAddressLine)
                         details.addView(label((if (stop.cep.isNotBlank()) stop.cep + " / " else "") + stop.name, 12f, navy, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
-                        details.addView(label(stop.startTime + "–" + stop.endTime + "  •  próximo trecho: " + distanceLabel(stopDistances["fixed:" + stop.id]), 11f, blue, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+                        val fixedKey = "fixed:" + stop.id
+                        val fixedDistanceText = when {
+                            stopCoordinates[fixedKey] == null -> "Sem localização"
+                            userStopDistances[fixedKey] != null -> "Distância: " + distanceLabel(userStopDistances[fixedKey])
+                            else -> "Distância indisponível"
+                        }
+                        details.addView(label(stop.startTime + "–" + stop.endTime + "  •  " + fixedDistanceText, 11f, blue, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
                         card.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
                         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
                         actions.addView(modernButton("➤", { navigateToFixedStop(stop) }, true), LinearLayout.LayoutParams(dp(50), dp(50)).apply { rightMargin = dp(3) })
@@ -1999,7 +2060,11 @@ class MainActivity : Activity() {
                             }
                             details.addView(deliveryAddressLine)
                             val deliveryKey = stopKey(items)
-                            val locationStatus = if (stopCoordinates[deliveryKey] == null) "Sem localização" else "📍  Distância: " + distanceLabel(stopDistances[deliveryKey])
+                            val locationStatus = when {
+                                stopCoordinates[deliveryKey] == null -> "Sem localização"
+                                userStopDistances[deliveryKey] != null -> "📍  Distância: " + distanceLabel(userStopDistances[deliveryKey])
+                                else -> "📍  Distância indisponível"
+                            }
                             details.addView(label(locationStatus, 12f, if (stopCoordinates[deliveryKey] == null) muted else blue, true).apply { setPadding(0, 0, 0, 0) })
                             details.addView(label("▥  " + first.cep + "  •  " + items.size + " " +
                                 if (items.size == 1) "objeto" else "objetos", 11f, ink).apply {
