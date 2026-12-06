@@ -1379,15 +1379,13 @@ class MainActivity : Activity() {
                         if (fixed != null) {
                             val windowStart = parseClock(fixed.startTime, 0).toDouble()
                             val windowEnd = parseClock(fixed.endTime, 1439).toDouble()
-                            if (clock < windowStart) {
-                                val wait = windowStart - clock
-                                waiting += wait
-                                elapsed += wait
-                                clock += wait
-                            }
-                            if (clock > windowEnd) {
+                            val windowResult = evaluateArrivalWindow(clock, windowStart, windowEnd)
+                            waiting += windowResult.waitingMinutes
+                            elapsed += windowResult.waitingMinutes
+                            clock = windowResult.effectiveArrivalMinute
+                            if (windowResult.latenessMinutes > 0.0) {
                                 lateStops++
-                                late += clock - windowEnd
+                                late += windowResult.latenessMinutes
                             }
                             val serviceMinutes = learnedServiceMinutes(route.id, nodes[nodeIndex].key, 10.0)
                             elapsed += serviceMinutes
