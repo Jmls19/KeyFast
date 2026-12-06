@@ -1454,10 +1454,14 @@ class MainActivity : Activity() {
                             // penalidade é pequena diante do custo de qualquer atraso.
                             if (candidateRegion in completedRegions) penalty += 30.0
                         }
-                        val remainingRegion = if (currentRegion == null) emptyList() else
-                            order.drop(position).filter { regionOf[it] == currentRegion }
                         if (currentRegion != null && candidateRegion != currentRegion &&
-                            remainingRegion.isNotEmpty() && nodes[candidate].fixed == null) {
+                            nodes[candidate].fixed == null) {
+                            // Só calcula o custo de concluir a zona quando a sequência
+                            // realmente tenta sair dela. Evita filtrar o restante da rota
+                            // em todas as paradas durante as milhares de avaliações locais.
+                            val remainingRegion = order.subList(position, order.size)
+                                .filter { regionOf[it] == currentRegion }
+                            if (remainingRegion.isNotEmpty()) {
                             val finish = estimateRegion(currentMatrix, remainingRegion)
                             val finishRow = durations.optJSONArray(finish.third)
                             val finishSeconds = finishRow?.optDouble(candidate + 1, Double.NaN) ?: Double.NaN
@@ -1475,6 +1479,7 @@ class MainActivity : Activity() {
                                 val extraMeters = finish.second + finishMeters -
                                     (directMeters + afterCandidate.second)
                                 if (extraMinutes <= 20.0 && extraMeters <= 3000.0) penalty += 30.0
+                            }
                             }
                         }
                         currentMatrix = candidate + 1
