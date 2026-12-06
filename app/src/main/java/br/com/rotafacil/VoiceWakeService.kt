@@ -48,7 +48,15 @@ class VoiceWakeService : Service() {
             startForeground(NOTIFICATION_ID, notification)
         }
         tts = TextToSpeech(this) { status ->
-            if (status == TextToSpeech.SUCCESS) tts?.language = Locale("pt", "BR")
+            if (status == TextToSpeech.SUCCESS) {
+                tts?.language = Locale("pt", "BR")
+                tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {}
+                    override fun onDone(utteranceId: String?) { scheduleListening(300) }
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) { scheduleListening(500) }
+                })
+            }
         }
     }
 
@@ -139,7 +147,6 @@ class VoiceWakeService : Service() {
             if (phrase.contains("ola rota") || phrase.contains("ola rotta")) {
                 waitingForCommand = true
                 tts?.speak("Estou ouvindo.", TextToSpeech.QUEUE_FLUSH, null, "wake-prompt")
-                scheduleListening(900)
             } else {
                 scheduleListening(350)
             }
