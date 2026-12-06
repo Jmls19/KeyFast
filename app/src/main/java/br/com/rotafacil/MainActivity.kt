@@ -2911,8 +2911,8 @@ class MainActivity : Activity() {
 
     private fun voiceNormalize(value: String): String =
         java.text.Normalizer.normalize(value.lowercase(Locale.ROOT), java.text.Normalizer.Form.NFD)
-            .replace(Regex("\p{Mn}+"), "").replace(Regex("[^a-z0-9 ]"), " ")
-            .replace(Regex("\s+"), " ").trim()
+            .replace(Regex("\\p{Mn}+"), "").replace(Regex("[^a-z0-9 ]"), " ")
+            .replace(Regex("\\s+"), " ").trim()
 
     private fun voicePendingGroups(): List<List<Delivery>> =
         deliveries.filter { !it.completed }
