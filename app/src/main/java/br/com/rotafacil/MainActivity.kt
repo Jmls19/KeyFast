@@ -1253,10 +1253,12 @@ class MainActivity : Activity() {
                 val unresolvedDeliveries = pendingGroups.filter { (key, _) -> stopCoordinates[key] == null }
                 val unresolvedFixed = pendingFixed.filter { stopCoordinates["fixed:" + it.id] == null }
                 if (unresolvedDeliveries.isNotEmpty() || unresolvedFixed.isNotEmpty()) {
-                    val examples = (unresolvedDeliveries.take(3).map { (_, group) ->
-                        listOf(group.first().address, group.first().number).filter { it.isNotBlank() }.joinToString(", ")
-                    } + unresolvedFixed.take(2).map { listOf(it.address, it.number).filter { value -> value.isNotBlank() }.joinToString(", ") })
-                        .filter { it.isNotBlank() }
+                    val examples = (unresolvedDeliveries.entries.take(3).mapNotNull { entry ->
+                        val delivery = entry.value.firstOrNull() ?: return@mapNotNull null
+                        listOf(delivery.address, delivery.number).filter { it.isNotBlank() }.joinToString(", ")
+                    } + unresolvedFixed.take(2).map { fixed ->
+                        listOf(fixed.address, fixed.number).filter { value -> value.isNotBlank() }.joinToString(", ")
+                    }).filter { it.isNotBlank() }
                     val detail = if (examples.isEmpty()) "" else " Exemplos: " + examples.joinToString("; ")
                     throw IllegalStateException(
                         "${unresolvedDeliveries.size + unresolvedFixed.size} parada(s) sem coordenadas. " +
