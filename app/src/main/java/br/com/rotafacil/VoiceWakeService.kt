@@ -13,6 +13,8 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import org.json.JSONArray
+import org.json.JSONObject
 import java.text.Normalizer
 import java.util.Locale
 
@@ -134,7 +136,7 @@ class VoiceWakeService : Service() {
             return
         }
         if (!waitingForCommand) {
-            if (phrase.contains("ola rota") || phrase.contains("ola rotta") || phrase == "rota") {
+            if (phrase.contains("ola rota") || phrase.contains("ola rotta")) {
                 waitingForCommand = true
                 tts?.speak("Estou ouvindo.", TextToSpeech.QUEUE_FLUSH, null, "wake-prompt")
                 scheduleListening(900)
@@ -144,8 +146,42 @@ class VoiceWakeService : Service() {
             return
         }
         waitingForCommand = false
-        sendBroadcast(Intent(ACTION_COMMAND).setPackage(packageName).putExtra("command", raw).putExtra("route_id", routeId))
+        executeCommand(raw)
         scheduleListening(500)
+    }
+
+    private fun executeCommand(raw: String) {
+        val command = normalize(raw)
+        val prefs = getSharedPreferences("rota_facil_data", MODE_PRIVATE)
+        val data = runCatching {
+            JSONArray(prefs.getString("deliveries_route_$routeId", prefs.getString("deliveries", "[]")))
+        }.getOrDefault(JSONArray())
+        val cache = runCatching { JSONObject(prefs.getString("route_plan_cache_$routeId", "{}") ?: "{}") }.getOrDefault(JSONObject())
+        val order = cache.optJSONObject("order") ?: JSONObject()
+        val pending = (0 until data.length()).mapNotNull { index ->
+            val item = data.optJSONObject(index) ?: return@mapNotNull null
+            if (item.optBoolean("completed")) return@mapNotNull null
+            val id = item.optString("id")
+            Triple(order.optInt(id, Int.MAX_VALUE), item.optString("address"), item.optString("number"))
+        }.sortedBy { it.first }
+        val response = when {
+            command.contains("quantas faltam") || command.contains("entregas restantes") ->
+                "Faltam ${pending.size} entregas."
+            command.contains("proxima entrega") || command == "proxima" || command.contains("repetir endereco") ->
+                pending.firstOrNull()?.let { "Próxima entrega: ${it.second}, número ${it.third.ifBlank { "não informado" }}." }
+                    ?: "Não há entregas pendentes."
+            command.contains("listar proximas") ->
+                if (pending.isEmpty()) "Não há entregas pendentes." else "Próximas entregas: " +
+                    pending.take(3).joinToString(". ") { "${it.second}, número ${it.third}" }
+            command.contains("navegar") -> {
+                sendBroadcast(Intent(ACTION_COMMAND).setPackage(packageName).putExtra("command", raw).putExtra("route_id", routeId))
+                "Solicitando navegação para a próxima entrega."
+            }
+            command.contains("confirmar entrega") ->
+                "Para evitar uma baixa incorreta, confirme a entrega pelo controle de confirmação na tela."
+            else -> "Não reconheci. Diga próxima entrega, quantas faltam, listar próximas ou navegar."
+        }
+        tts?.speak(response, TextToSpeech.QUEUE_FLUSH, null, "rota-command-response")
     }
 
     override fun onDestroy() {
