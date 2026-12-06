@@ -155,8 +155,11 @@ class MainActivity : Activity() {
         stopOrder.forEach { (key, value) -> orderJson.put(key, value) }
         val distanceJson = JSONObject()
         stopDistances.forEach { (key, value) -> distanceJson.put(key, value.toDouble()) }
+        val savedAt = System.currentTimeMillis()
         val cache = JSONObject().put("order", orderJson).put("distances", distanceJson)
-            .put("etaMinutes", etaMinutes).put("savedAt", System.currentTimeMillis())
+            .put("etaMinutes", etaMinutes).put("savedAt", savedAt)
+            .put("etaFinishAt", savedAt + etaMinutes.coerceAtLeast(0.0).toLong() * 60000L)
+            .put("distanceMode", 2)
         prefs.edit().putString("route_plan_cache_" + routeId, cache.toString()).apply()
     }
 
@@ -174,15 +177,19 @@ class MainActivity : Activity() {
             val key = orderKeys.next()
             stopOrder[key] = order.optInt(key)
         }
-        val distances = cache.optJSONObject("distances") ?: JSONObject()
-        val distanceKeys = distances.keys()
-        while (distanceKeys.hasNext()) {
-            val key = distanceKeys.next()
-            stopDistances[key] = distances.optDouble(key).toFloat()
+        if (cache.optInt("distanceMode", 0) == 2) {
+            val distances = cache.optJSONObject("distances") ?: JSONObject()
+            val distanceKeys = distances.keys()
+            while (distanceKeys.hasNext()) {
+                val key = distanceKeys.next()
+                stopDistances[key] = distances.optDouble(key).toFloat()
+            }
         }
         prefs.edit()
             .putInt("route_eta_minutes_" + routeId, cache.optDouble("etaMinutes", 0.0).toInt())
-            .putLong("route_eta_updated_" + routeId, savedAt).apply()
+            .putLong("route_eta_updated_" + routeId, savedAt)
+            .putLong("route_eta_finish_at_" + routeId, cache.optLong("etaFinishAt", savedAt + cache.optDouble("etaMinutes", 0.0).toLong() * 60000L))
+            .apply()
         return stopOrder.isNotEmpty()
     }
 
@@ -1711,8 +1718,9 @@ class MainActivity : Activity() {
                 var matrixCurrent = 0
                 order.forEachIndexed { sequence, nodeIndex ->
                     val target = nodeIndex + 1
-                    // Cada cartão mostra a distância viária desde a referência inicial fixa do roteiro.
-                    val row = distances.optJSONArray(0)
+                    // Distância do próximo trecho: origem para a primeira parada e,
+                    // depois, da parada anterior para a parada atual.
+                    val row = distances.optJSONArray(matrixCurrent)
                     val meters = row?.optDouble(target, Double.NaN) ?: Double.NaN
                     val node = nodes[nodeIndex]
                     stopOrder[node.key] = sequence
@@ -1724,9 +1732,11 @@ class MainActivity : Activity() {
                 stopCoordinates.forEach { (key, point) ->
                     cacheJson.put(key, JSONObject().put("lat", point.first).put("lon", point.second))
                 }
+                val calculatedAt = System.currentTimeMillis()
                 prefs.edit().putString("stop_coordinates", cacheJson.toString())
                     .putInt("route_eta_minutes_" + route.id, bestScore.elapsed.toInt())
-                    .putLong("route_eta_updated_" + route.id, System.currentTimeMillis())
+                    .putLong("route_eta_updated_" + route.id, calculatedAt)
+                    .putLong("route_eta_finish_at_" + route.id, calculatedAt + bestScore.elapsed.toLong() * 60000L)
                     .remove("route_recalc_pending_" + route.id).apply()
                 saveRoutePlanCache(route.id, bestScore.elapsed)
 
@@ -1912,7 +1922,7 @@ class MainActivity : Activity() {
                         }
                         details.addView(fixedAddressLine)
                         details.addView(label((if (stop.cep.isNotBlank()) stop.cep + " / " else "") + stop.name, 12f, navy, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
-                        details.addView(label(stop.startTime + "–" + stop.endTime + "  •  " + distanceLabel(stopDistances["fixed:" + stop.id]), 11f, blue, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+                        details.addView(label(stop.startTime + "–" + stop.endTime + "  •  próximo trecho: " + distanceLabel(stopDistances["fixed:" + stop.id]), 11f, blue, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
                         card.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
                         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
                         actions.addView(modernButton("➤", { navigateToFixedStop(stop) }, true), LinearLayout.LayoutParams(dp(50), dp(50)).apply { rightMargin = dp(3) })
@@ -1968,7 +1978,7 @@ class MainActivity : Activity() {
                                 }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(4) })
                             }
                             details.addView(deliveryAddressLine)
-                            details.addView(label("📍  " + distanceLabel(stopDistances[stopKey(items)]), 12f, blue, true).apply { setPadding(0, 0, 0, 0) })
+                            details.addView(label("📍  próximo trecho: " + distanceLabel(stopDistances[stopKey(items)]), 12f, blue, true).apply { setPadding(0, 0, 0, 0) })
                             details.addView(label("▥  " + first.cep + "  •  " + items.size + " " +
                                 if (items.size == 1) "objeto" else "objetos", 11f, ink).apply {
                                 setPadding(0, 0, 0, 0)
@@ -2049,15 +2059,11 @@ class MainActivity : Activity() {
         shortcut("⌖", "Mapa", Color.rgb(40, 170, 120)) { openOverviewMap() }
         content.addView(shortcuts, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(3) })
 
-        // A estimativa soma o deslocamento viário calculado com o tempo de atendimento
-        // por parada: entrega 3–5 min; ponto diário 5–10 min.
-        val travelMinutes = selected?.let { prefs.getInt("route_eta_minutes_" + it.id, 0) } ?: 0
-        val deliveryStopCount = grouped.size
-        val dailyStopCount = fixedForRoute.size
-        val serviceMin = deliveryStopCount * 3 + dailyStopCount * 5
-        val serviceMax = deliveryStopCount * 5 + dailyStopCount * 10
-        val estimateMin = travelMinutes + serviceMin
-        val estimateMax = travelMinutes + serviceMax
+        // bestScore.elapsed já inclui deslocamento, espera das janelas e tempos
+        // de atendimento aprendidos. Não somar o serviço novamente: isso duplicaria
+        // os minutos de cada parada e produziria um horário final artificial.
+        val estimateMinutes = selected?.let { prefs.getInt("route_eta_minutes_" + it.id, 0) } ?: 0
+        val finishAt = selected?.let { prefs.getLong("route_eta_finish_at_" + it.id, 0L) } ?: 0L
         fun formatDuration(totalMinutes: Int): String {
             val hours = totalMinutes / 60
             val minutes = totalMinutes % 60
@@ -2067,14 +2073,13 @@ class MainActivity : Activity() {
                 else -> "${hours}h ${minutes.toString().padStart(2, '0')}min"
             }
         }
-        val finishFormat = java.text.SimpleDateFormat("HH:mm", Locale.ROOT)
-        val etaText = if (travelMinutes > 0 || estimateMax > 0) {
-            val now = System.currentTimeMillis()
-            val finishMin = finishFormat.format(java.util.Date(now + estimateMin * 60000L))
-            val finishMax = finishFormat.format(java.util.Date(now + estimateMax * 60000L))
-            " • tempo estimado: ${formatDuration(estimateMin)}–${formatDuration(estimateMax)} • término: ${finishMin}–${finishMax}"
+        val etaText = if (estimateMinutes > 0) {
+            val remainingMinutes = if (finishAt > 0L) ((finishAt - System.currentTimeMillis()).coerceAtLeast(0L) / 60000L).toInt() else estimateMinutes
+            val finishText = if (finishAt > 0L) " • chegada prevista: " +
+                java.text.SimpleDateFormat("HH:mm", Locale.ROOT).format(java.util.Date(finishAt)) else ""
+            " • restante estimado: ${formatDuration(remainingMinutes)}" + finishText
         } else {
-            " • tempo estimado: ${formatDuration(serviceMin)}–${formatDuration(serviceMax)}"
+            " • tempo estimado aguardando cálculo"
         }
         val summary = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
