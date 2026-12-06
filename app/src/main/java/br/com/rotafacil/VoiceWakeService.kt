@@ -50,6 +50,9 @@ class VoiceWakeService : Service() {
         tts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 tts?.language = Locale("pt", "BR")
+                // Perfil padrão da Rute: fala natural em português brasileiro, ritmo normal.
+                tts?.setSpeechRate(1.0f)
+                tts?.setPitch(1.0f)
                 tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {}
                     override fun onDone(utteranceId: String?) { scheduleListening(300) }
