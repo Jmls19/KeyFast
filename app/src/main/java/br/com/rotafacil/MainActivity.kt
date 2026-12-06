@@ -92,6 +92,8 @@ class MainActivity : Activity() {
     @Volatile private var distanceLookupRunning = false
     private var lastAutoRecalcAt = 0L
     private var lastAutoRecalcLocation: android.location.Location? = null
+    // Impede que uma falha de cálculo reinicie automaticamente o mesmo cálculo a cada render().
+    private var autoRecalcAttemptKey: String? = null
     private val gpsUpdateAction = "br.com.rotafacil.GPS_LOCATION_UPDATED"
     private var gpsReceiverRegistered = false
     private val gpsUpdateReceiver = object : android.content.BroadcastReceiver() {
@@ -1854,8 +1856,21 @@ class MainActivity : Activity() {
             listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|")
         }.values.sortedBy { group -> stopOrder[stopKey(group)] ?: Int.MAX_VALUE }
         val fixedForRoute = fixedStops.filter { it.routeId == selected?.id && !isFixedStopConfirmed(it) }.sortedWith(compareBy<FixedStop> { stopOrder["fixed:" + it.id] ?: Int.MAX_VALUE }.thenBy { it.startTime })
-        if ((grouped.isNotEmpty() || fixedForRoute.isNotEmpty()) && stopDistances.isEmpty() && !distanceLookupRunning) {
-            content.post { refreshStopDistances() }
+        val autoRecalcKey = listOf(
+            selected?.id.orEmpty(),
+            grouped.map { stopKey(it) }.sorted().joinToString(","),
+            fixedForRoute.map { it.id }.sorted().joinToString(",")
+        ).joinToString("|")
+        if ((grouped.isNotEmpty() || fixedForRoute.isNotEmpty()) &&
+            stopDistances.isEmpty() && !distanceLookupRunning &&
+            autoRecalcAttemptKey != autoRecalcKey) {
+            // Marca antes do post: renderizações intermediárias não podem enfileirar novas tentativas.
+            autoRecalcAttemptKey = autoRecalcKey
+            content.post {
+                if (!distanceLookupRunning && selectedRouteId == selected?.id) {
+                    refreshStopDistances()
+                }
+            }
         }
 
         val stopHeader = LinearLayout(this).apply {
