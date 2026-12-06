@@ -1247,21 +1247,17 @@ class MainActivity : Activity() {
                     if (stopCoordinates[key] == null) geocode(key, fixed.address, fixed.number, fixed.cep)
                 }
 
-                // Não permitir que uma parada sem posição desapareça do cálculo.
-                // A lista operacional permanece intacta e o usuário recebe os endereços que precisam de correção.
+                // Pontos diários continuam exigindo posição confiável, pois possuem janela de horário.
+                // Entregas sem localização não bloqueiam a rota: serão mantidas no fim da sequência.
                 val unresolvedDeliveries = pendingGroups.filter { (key, _) -> stopCoordinates[key] == null }
                 val unresolvedFixed = pendingFixed.filter { stopCoordinates["fixed:" + it.id] == null }
-                if (unresolvedDeliveries.isNotEmpty() || unresolvedFixed.isNotEmpty()) {
-                    val examples = (unresolvedDeliveries.entries.take(3).mapNotNull { entry ->
-                        val delivery = entry.value.firstOrNull() ?: return@mapNotNull null
-                        listOf(delivery.address, delivery.number).filter { it.isNotBlank() }.joinToString(", ")
-                    } + unresolvedFixed.take(2).map { fixed ->
-                        listOf(fixed.address, fixed.number).filter { value -> value.isNotBlank() }.joinToString(", ")
-                    }).filter { it.isNotBlank() }
+                if (unresolvedFixed.isNotEmpty()) {
+                    val examples = unresolvedFixed.take(3).map { fixed ->
+                        listOf(fixed.address, fixed.number).filter { it.isNotBlank() }.joinToString(", ")
+                    }.filter { it.isNotBlank() }
                     val detail = if (examples.isEmpty()) "" else " Exemplos: " + examples.joinToString("; ")
                     throw IllegalStateException(
-                        "${unresolvedDeliveries.size + unresolvedFixed.size} parada(s) sem coordenadas. " +
-                            "A memória geográfica e a busca de endereço não localizaram esses pontos. " +
+                        "${unresolvedFixed.size} ponto(s) diário(s) sem coordenadas. " +
                             "Corrija o endereço ou marque a posição no mapa antes de calcular." + detail
                     )
                 }
@@ -1277,8 +1273,7 @@ class MainActivity : Activity() {
                 val nodes = mutableListOf<RouteNode>()
                 pendingGroups.forEach { (key, group) ->
                     val point = stopCoordinates[key]
-                        ?: throw IllegalStateException("Uma entrega ficou sem coordenadas durante a montagem da rota: ${group.first().address}, ${group.first().number}.")
-                    nodes.add(RouteNode(key, point, null))
+                    if (point != null) nodes.add(RouteNode(key, point, null))
                 }
                 pendingFixed.forEach { fixed ->
                     val key = "fixed:" + fixed.id
@@ -1725,6 +1720,12 @@ class MainActivity : Activity() {
                     if (meters.isFinite()) stopDistances[node.key] = meters.toFloat()
                     matrixCurrent = target
                 }
+                // Mantém todas as entregas sem posição no fim, na ordem original.
+                // Não calcula distância nem tempo fictício para esses endereços.
+                var nextUnlocatedSequence = order.size
+                unresolvedDeliveries.forEach { (key, _) ->
+                    stopOrder[key] = nextUnlocatedSequence++
+                }
 
                 val cacheJson = JSONObject()
                 stopCoordinates.forEach { (key, point) ->
@@ -1862,7 +1863,7 @@ class MainActivity : Activity() {
             fixedForRoute.map { it.id }.sorted().joinToString(",")
         ).joinToString("|")
         if ((grouped.isNotEmpty() || fixedForRoute.isNotEmpty()) &&
-            stopDistances.isEmpty() && !distanceLookupRunning &&
+            stopOrder.isEmpty() && !distanceLookupRunning &&
             autoRecalcAttemptKey != autoRecalcKey) {
             // Marca antes do post: renderizações intermediárias não podem enfileirar novas tentativas.
             autoRecalcAttemptKey = autoRecalcKey
@@ -1989,7 +1990,9 @@ class MainActivity : Activity() {
                                 }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(4) })
                             }
                             details.addView(deliveryAddressLine)
-                            details.addView(label("📍  próximo trecho: " + distanceLabel(stopDistances[stopKey(items)]), 12f, blue, true).apply { setPadding(0, 0, 0, 0) })
+                            val deliveryKey = stopKey(items)
+                            val locationStatus = if (stopCoordinates[deliveryKey] == null) "Sem localização" else "📍  próximo trecho: " + distanceLabel(stopDistances[deliveryKey])
+                            details.addView(label(locationStatus, 12f, if (stopCoordinates[deliveryKey] == null) muted else blue, true).apply { setPadding(0, 0, 0, 0) })
                             details.addView(label("▥  " + first.cep + "  •  " + items.size + " " +
                                 if (items.size == 1) "objeto" else "objetos", 11f, ink).apply {
                                 setPadding(0, 0, 0, 0)
