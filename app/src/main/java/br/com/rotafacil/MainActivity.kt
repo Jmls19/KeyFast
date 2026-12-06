@@ -161,6 +161,7 @@ class MainActivity : Activity() {
         val cache = JSONObject().put("order", orderJson).put("distances", distanceJson)
             .put("etaMinutes", etaMinutes).put("savedAt", savedAt)
             .put("etaFinishAt", savedAt + etaMinutes.coerceAtLeast(0.0).toLong() * 60000L)
+            .put("etaFormulaVersion", 1)
             .put("distanceMode", 2)
         prefs.edit().putString("route_plan_cache_" + routeId, cache.toString()).apply()
     }
@@ -187,10 +188,11 @@ class MainActivity : Activity() {
                 stopDistances[key] = distances.optDouble(key).toFloat()
             }
         }
+        val hasCurrentEtaFormula = cache.optInt("etaFormulaVersion", 0) == 1
         prefs.edit()
-            .putInt("route_eta_minutes_" + routeId, cache.optDouble("etaMinutes", 0.0).toInt())
-            .putLong("route_eta_updated_" + routeId, savedAt)
-            .putLong("route_eta_finish_at_" + routeId, cache.optLong("etaFinishAt", savedAt + cache.optDouble("etaMinutes", 0.0).toLong() * 60000L))
+            .putInt("route_eta_minutes_" + routeId, if (hasCurrentEtaFormula) cache.optDouble("etaMinutes", 0.0).toInt() else 0)
+            .putLong("route_eta_updated_" + routeId, if (hasCurrentEtaFormula) savedAt else 0L)
+            .putLong("route_eta_finish_at_" + routeId, if (hasCurrentEtaFormula) cache.optLong("etaFinishAt", savedAt + cache.optDouble("etaMinutes", 0.0).toLong() * 60000L) else 0L)
             .apply()
         return stopOrder.isNotEmpty()
     }
@@ -1731,13 +1733,19 @@ class MainActivity : Activity() {
                 stopCoordinates.forEach { (key, point) ->
                     cacheJson.put(key, JSONObject().put("lat", point.first).put("lon", point.second))
                 }
+                // Nova estimativa simplificada: cada parada comum vale 4 min,
+                // cada parada diária vale 8 min (duas comuns), mais o deslocamento OSRM.
+                // O tempo de atendimento aprendido e as esperas das janelas não entram.
+                val estimatedMinutes = kotlin.math.ceil(
+                    pendingGroups.size * 4.0 + pendingFixed.size * 8.0 + bestScore.travel
+                ).toInt()
                 val calculatedAt = System.currentTimeMillis()
                 prefs.edit().putString("stop_coordinates", cacheJson.toString())
-                    .putInt("route_eta_minutes_" + route.id, bestScore.elapsed.toInt())
+                    .putInt("route_eta_minutes_" + route.id, estimatedMinutes)
                     .putLong("route_eta_updated_" + route.id, calculatedAt)
-                    .putLong("route_eta_finish_at_" + route.id, calculatedAt + bestScore.elapsed.toLong() * 60000L)
+                    .putLong("route_eta_finish_at_" + route.id, calculatedAt + estimatedMinutes.toLong() * 60000L)
                     .remove("route_recalc_pending_" + route.id).apply()
-                saveRoutePlanCache(route.id, bestScore.elapsed)
+                saveRoutePlanCache(route.id, estimatedMinutes.toDouble())
 
                 runOnUiThread {
                     distanceLookupRunning = false
@@ -2073,9 +2081,8 @@ class MainActivity : Activity() {
         shortcut("⌖", "Mapa", Color.rgb(40, 170, 120)) { openOverviewMap() }
         content.addView(shortcuts, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(3) })
 
-        // bestScore.elapsed já inclui deslocamento, espera das janelas e tempos
-        // de atendimento aprendidos. Não somar o serviço novamente: isso duplicaria
-        // os minutos de cada parada e produziria um horário final artificial.
+        // A estimativa usa 4 min por parada comum, 8 min por parada diária
+        // e soma o tempo total de deslocamento calculado pela malha viária.
         val estimateMinutes = selected?.let { prefs.getInt("route_eta_minutes_" + it.id, 0) } ?: 0
         val finishAt = selected?.let { prefs.getLong("route_eta_finish_at_" + it.id, 0L) } ?: 0L
         fun formatDuration(totalMinutes: Int): String {
