@@ -2102,14 +2102,39 @@ class MainActivity : Activity() {
             java.text.SimpleDateFormat("HH:mm", Locale.ROOT).format(java.util.Date(finishAt))
         } else "--:--"
         val summary = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+            orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(13), dp(9), dp(13), dp(9))
+            setPadding(dp(7), dp(8), dp(7), dp(8))
             background = rounded(if (darkTheme) cardColor else Color.rgb(231, 238, 255), 16)
-            addView(label("Tempo estimado - " + if (estimateMinutes > 0) formatDuration(remainingMinutes) else "aguardando cálculo",
-                12f, ink, true))
-            addView(label("Paradas restantes - " + remainingStops, 12f, ink, true))
-            addView(label("Previsão de chegada - " + arrivalText, 12f, ink, true))
+            fun metric(title: String, value: String): LinearLayout {
+                return LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    setPadding(dp(2), 0, dp(2), 0)
+                    addView(label(title, 9f, secondaryTextColor, false).apply {
+                        gravity = Gravity.CENTER
+                        maxLines = 2
+                        textAlignment = View.TEXT_ALIGNMENT_CENTER
+                    })
+                    addView(label(value, 12f, ink, true).apply {
+                        gravity = Gravity.CENTER
+                        maxLines = 1
+                        textAlignment = View.TEXT_ALIGNMENT_CENTER
+                    })
+                }
+            }
+            addView(metric("Tempo estimado", if (estimateMinutes > 0) formatDuration(remainingMinutes) else "--"),
+                LinearLayout.LayoutParams(0, -2, 1f))
+            addView(View(this@MainActivity).apply {
+                setBackgroundColor(if (darkTheme) Color.rgb(65, 78, 98) else Color.rgb(195, 207, 224))
+            }, LinearLayout.LayoutParams(dp(1), dp(30)))
+            addView(metric("Paradas restantes", remainingStops.toString()),
+                LinearLayout.LayoutParams(0, -2, 1f))
+            addView(View(this@MainActivity).apply {
+                setBackgroundColor(if (darkTheme) Color.rgb(65, 78, 98) else Color.rgb(195, 207, 224))
+            }, LinearLayout.LayoutParams(dp(1), dp(30)))
+            addView(metric("Previsão de chegada", arrivalText),
+                LinearLayout.LayoutParams(0, -2, 1f))
         }
         content.addView(summary, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
     }
