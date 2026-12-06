@@ -19,7 +19,7 @@ import java.text.Normalizer
 import java.util.Locale
 
 /**
- * Escuta "Olá Rota" durante uma distribuição ativa.
+ * Escuta "Ei, Rute" durante uma distribuição ativa.
  *
  * Usa o serviço de reconhecimento de fala disponibilizado pelo Android com preferência
  * por reconhecimento offline. A disponibilidade offline depende do pacote de voz do
@@ -38,7 +38,7 @@ class VoiceWakeService : Service() {
         createNotificationChannel()
         val notification = Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("Rota Fácil • voz ativa")
-            .setContentText("Diga “Olá Rota” para falar com o assistente.")
+            .setContentText("Diga “Ei, Rute” para falar com o assistente.")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setOngoing(true)
             .build()
@@ -62,7 +62,8 @@ class VoiceWakeService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         routeId = intent?.getStringExtra("route_id").orEmpty()
-        if (routeId.isBlank()) {
+        val settings = getSharedPreferences("rota_facil_data", MODE_PRIVATE)
+        if (!settings.getBoolean("rute_enabled", false) || routeId.isBlank()) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -144,7 +145,7 @@ class VoiceWakeService : Service() {
             return
         }
         if (!waitingForCommand) {
-            if (phrase.contains("ola rota") || phrase.contains("ola rotta")) {
+            if (phrase.contains("ei rute") || phrase.contains("ei route")) {
                 waitingForCommand = true
                 tts?.speak("Estou ouvindo.", TextToSpeech.QUEUE_FLUSH, null, "wake-prompt")
             } else {
