@@ -1999,7 +1999,7 @@ class MainActivity : Activity() {
                             }
                             details.addView(deliveryAddressLine)
                             val deliveryKey = stopKey(items)
-                            val locationStatus = if (stopCoordinates[deliveryKey] == null) "Sem localização" else "📍  próximo trecho: " + distanceLabel(stopDistances[deliveryKey])
+                            val locationStatus = if (stopCoordinates[deliveryKey] == null) "Sem localização" else "📍  Distância: " + distanceLabel(stopDistances[deliveryKey])
                             details.addView(label(locationStatus, 12f, if (stopCoordinates[deliveryKey] == null) muted else blue, true).apply { setPadding(0, 0, 0, 0) })
                             details.addView(label("▥  " + first.cep + "  •  " + items.size + " " +
                                 if (items.size == 1) "objeto" else "objetos", 11f, ink).apply {
@@ -2094,25 +2094,22 @@ class MainActivity : Activity() {
                 else -> "${hours}h ${minutes.toString().padStart(2, '0')}min"
             }
         }
-        val etaText = if (estimateMinutes > 0) {
-            val remainingMinutes = if (finishAt > 0L) ((finishAt - System.currentTimeMillis()).coerceAtLeast(0L) / 60000L).toInt() else estimateMinutes
-            val finishText = if (finishAt > 0L) " • chegada prevista: " +
-                java.text.SimpleDateFormat("HH:mm", Locale.ROOT).format(java.util.Date(finishAt)) else ""
-            " • restante estimado: ${formatDuration(remainingMinutes)}" + finishText
-        } else {
-            " • tempo estimado aguardando cálculo"
-        }
+        val remainingMinutes = if (finishAt > 0L) {
+            ((finishAt - System.currentTimeMillis()).coerceAtLeast(0L) / 60000L).toInt()
+        } else estimateMinutes
+        val remainingStops = grouped.size + fixedForRoute.size
+        val arrivalText = if (finishAt > 0L) {
+            java.text.SimpleDateFormat("HH:mm", Locale.ROOT).format(java.util.Date(finishAt))
+        } else "--:--"
         val summary = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+            orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(9), dp(7), dp(9), dp(7))
-            minimumHeight = dp(44)
+            setPadding(dp(13), dp(9), dp(13), dp(9))
             background = rounded(if (darkTheme) cardColor else Color.rgb(231, 238, 255), 16)
-            addView(label("✓", 22f, navy, true))
-            addView(label("  Rota planejada: ${grouped.size + fixedForRoute.size} paradas" + etaText, 11f, ink, true).apply {
-                maxLines = 3
-                ellipsize = android.text.TextUtils.TruncateAt.END
-            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(label("Tempo estimado - " + if (estimateMinutes > 0) formatDuration(remainingMinutes) else "aguardando cálculo",
+                12f, ink, true))
+            addView(label("Paradas restantes - " + remainingStops, 12f, ink, true))
+            addView(label("Previsão de chegada - " + arrivalText, 12f, ink, true))
         }
         content.addView(summary, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
     }
