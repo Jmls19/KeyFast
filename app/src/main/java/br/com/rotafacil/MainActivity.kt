@@ -98,6 +98,14 @@ class MainActivity : Activity() {
     private var autoRecalcAttemptKey: String? = null
     private val gpsUpdateAction = "br.com.rotafacil.GPS_LOCATION_UPDATED"
     private var gpsReceiverRegistered = false
+    private var voiceReceiverRegistered = false
+    private var voiceTts: android.speech.tts.TextToSpeech? = null
+    private val voiceCommandAction = "br.com.rotafacil.VOICE_COMMAND"
+    private val voiceCommandReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: Intent?) {
+            handleVoiceCommand(intent?.getStringExtra("command").orEmpty())
+        }
+    }
     private val gpsUpdateReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context?, intent: Intent?) {
             val route = activeRoute ?: return
@@ -129,9 +137,23 @@ class MainActivity : Activity() {
             }
             gpsReceiverRegistered = true
         }
+        if (!voiceReceiverRegistered) {
+            val voiceFilter = android.content.IntentFilter(voiceCommandAction)
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(voiceCommandReceiver, voiceFilter, android.content.Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("DEPRECATION")
+                registerReceiver(voiceCommandReceiver, voiceFilter)
+            }
+            voiceReceiverRegistered = true
+        }
     }
 
     override fun onStop() {
+        if (voiceReceiverRegistered) {
+            runCatching { unregisterReceiver(voiceCommandReceiver) }
+            voiceReceiverRegistered = false
+        }
         if (gpsReceiverRegistered) {
             runCatching { unregisterReceiver(gpsUpdateReceiver) }
             gpsReceiverRegistered = false
@@ -833,6 +855,7 @@ class MainActivity : Activity() {
         AlertDialog.Builder(dialogContext()).setTitle("Finalizar rota")
             .setMessage("Apagar a lista atual e liberar uma nova importação? O histórico de entregas e os pontos GPS aprendidos não serão apagados.")
             .setNegativeButton("Cancelar", null).setPositiveButton("Finalizar e limpar") { _, _ ->
+                stopService(Intent(this, VoiceWakeService::class.java))
                 deliveries.clear(); stopDistances.clear(); userStopDistances.clear(); stopOrder.clear()
                 startNewDailyLoad()
                 prefs.edit().remove("loaded_route_id").apply()
@@ -2833,9 +2856,57 @@ class MainActivity : Activity() {
         if (loc == null) { Toast.makeText(this, "GPS sem posição recente. Ative a localização e tente novamente.", Toast.LENGTH_LONG).show(); return }
         activeRoute = route
         saveGpsSample(route.id, loc)
+        if (android.os.Build.VERSION.SDK_INT >= 23 &&
+            checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 736)
+        } else {
+            startVoiceWakeService(route.id)
+        }
         val serviceIntent = Intent(this, GpsLearningService::class.java).putExtra("route_id", route.id)
         if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(serviceIntent) else startService(serviceIntent)
         showDistribution(route, loc)
+    }
+
+    private fun startVoiceWakeService(routeId: String) {
+        val intent = Intent(this, VoiceWakeService::class.java).putExtra("route_id", routeId)
+        runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
+        }.onFailure {
+            Toast.makeText(this, "Não foi possível iniciar o assistente de voz: " + (it.message ?: "erro do Android"), Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun handleVoiceCommand(rawCommand: String) {
+        val command = java.text.Normalizer.normalize(rawCommand.lowercase(java.util.Locale.ROOT), java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{Mn}+"), "").trim()
+        val pending = deliveries.filter { !it.completed }.sortedBy { stopOrder[it.id] ?: Int.MAX_VALUE }
+        val next = pending.firstOrNull()
+        val response = when {
+            command.contains("quantas faltam") || command.contains("entregas restantes") ->
+                "Faltam ${pending.size} entregas."
+            command.contains("proxima entrega") || command == "proxima" || command.contains("repetir endereco") ->
+                if (next == null) "Não há entregas pendentes." else "Próxima entrega: ${next.address}, número ${next.number.ifBlank { "não informado" }}."
+            command.contains("listar proximas") ->
+                if (pending.isEmpty()) "Não há entregas pendentes." else "Próximas entregas: " + pending.take(3).joinToString(". ") { "${it.address}, número ${it.number}" }
+            command.contains("navegar") ->
+                if (next == null) "Não há próxima entrega para navegar." else {
+                    navigateToStop(listOf(next))
+                    "Iniciando navegação para a próxima entrega."
+                }
+            command.contains("confirmar entrega") ->
+                "Para evitar uma baixa incorreta, confirme a entrega pelo controle de confirmação na tela."
+            else -> "Não reconheci esse comando. Diga próxima entrega, quantas faltam ou navegar."
+        }
+        if (voiceTts == null) {
+            voiceTts = android.speech.tts.TextToSpeech(this) { status ->
+                if (status == android.speech.tts.TextToSpeech.SUCCESS) {
+                    voiceTts?.language = java.util.Locale("pt", "BR")
+                    voiceTts?.speak(response, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "rota-voice-response")
+                }
+            }
+        } else {
+            voiceTts?.speak(response, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "rota-voice-response")
+        }
     }
 
     private fun saveGpsSample(routeId: String, loc: android.location.Location) {
@@ -2927,6 +2998,12 @@ class MainActivity : Activity() {
             val ok = grantResults.any { it == android.content.pm.PackageManager.PERMISSION_GRANTED }
             val route = routes.firstOrNull { it.id == startRouteId }
             if (ok && route != null) locateAndOpenMaps(route) else Toast.makeText(this, "Permissão de localização necessária.", Toast.LENGTH_LONG).show()
+        } else if (requestCode == 736) {
+            if (grantResults.any { it == android.content.pm.PackageManager.PERMISSION_GRANTED }) {
+                startRouteId?.let { startVoiceWakeService(it) }
+            } else {
+                Toast.makeText(this, "Microfone não autorizado. A rota continuará sem o gatilho de voz.", Toast.LENGTH_LONG).show()
+            }
         } else if (requestCode == 732) {
             if (grantResults.any { it == android.content.pm.PackageManager.PERMISSION_GRANTED }) centerMapOnCurrentLocation()
             else Toast.makeText(this, "Permita o acesso à localização para mostrar onde você está no mapa.", Toast.LENGTH_LONG).show()
