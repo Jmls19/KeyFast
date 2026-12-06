@@ -1027,8 +1027,13 @@ class MainActivity : Activity() {
             .replace(Regex("[^a-z0-9]+"), " ")
             .trim()
 
-    // Chave geográfica global: não contém ID de rota, pois o endereço físico é compartilhado.
+    // Chave geográfica global. O CEP é complementar: sua ausência ou variação
+    // entre arquivos não pode apagar a memória de um endereço já confirmado.
     private fun sharedCoordinateKey(address: String, number: String, cep: String): String =
+        "shared:" + deliveryAddressKey(address, number, cep)
+
+    // Compatibilidade com coordenadas salvas por versões anteriores, cuja chave incluía CEP.
+    private fun legacySharedCoordinateKey(address: String, number: String, cep: String): String =
         "shared:" + listOf(normalizedGeoPart(address), normalizedGeoPart(number), normalizedGeoPart(cep)).joinToString("|")
 
     private fun stopKey(items: List<Delivery>): String {
@@ -1201,7 +1206,8 @@ class MainActivity : Activity() {
                     val first = group.first()
                     val sharedKey = sharedCoordinateKey(first.address, first.number, first.cep)
                     if (stopCoordinates[key] == null) {
-                        stopCoordinates[sharedKey]?.let { stopCoordinates[key] = it }
+                        (stopCoordinates[sharedKey] ?: stopCoordinates[legacySharedCoordinateKey(first.address, first.number, first.cep)])
+                            ?.let { stopCoordinates[key] = it }
                     }
                     if (stopCoordinates[key] == null) {
                         val historical = coordinateSamples[sharedKey]?.let { samples ->
@@ -1242,6 +1248,24 @@ class MainActivity : Activity() {
                     if (stopCoordinates[key] == null) geocode(key, fixed.address, fixed.number, fixed.cep)
                 }
 
+                // Não permitir que uma parada sem posição desapareça do cálculo.
+                // A lista operacional permanece intacta e o usuário recebe os endereços que precisam de correção.
+                val unresolvedDeliveries = pendingGroups.filter { (key, _) -> stopCoordinates[key] == null }
+                val unresolvedFixed = pendingFixed.filter { stopCoordinates["fixed:" + it.id] == null }
+                if (unresolvedDeliveries.isNotEmpty() || unresolvedFixed.isNotEmpty()) {
+                    val examples = (unresolvedDeliveries.take(3).map { (_, group) ->
+                        listOf(group.first().address, group.first().number).filter { it.isNotBlank() }.joinToString(", ")
+                    } + unresolvedFixed.take(2).map { listOf(it.address, it.number).filter { value -> value.isNotBlank() }.joinToString(", ") })
+                        .filter { it.isNotBlank() }
+                    val detail = if (examples.isEmpty()) "" else " Exemplos: " + examples.joinToString("; ")
+                    throw IllegalStateException(
+                        "${unresolvedDeliveries.size + unresolvedFixed.size} parada(s) sem coordenadas. " +
+                            "A memória geográfica e a busca de endereço não localizaram esses pontos. " +
+                            "Corrija o endereço ou marque a posição no mapa antes de calcular." + detail
+                    )
+                }
+                persistStopCoordinates()
+
                 val endKey = "route-end:" + route.id
                 val endPoint = geocode(endKey, route.endStreet, route.endNumber, route.endCep)
                     ?: throw IllegalStateException("Não consegui localizar a referência final cadastrada. Confira o endereço e o CEP.")
@@ -1250,12 +1274,14 @@ class MainActivity : Activity() {
                 data class RouteNode(val key: String, val point: Pair<Double, Double>, val fixed: FixedStop?)
                 val nodes = mutableListOf<RouteNode>()
                 pendingGroups.forEach { (key, group) ->
-                    val point = stopCoordinates[key] ?: return@forEach
+                    val point = stopCoordinates[key]
+                        ?: throw IllegalStateException("Uma entrega ficou sem coordenadas durante a montagem da rota: ${group.first().address}, ${group.first().number}.")
                     nodes.add(RouteNode(key, point, null))
                 }
                 pendingFixed.forEach { fixed ->
                     val key = "fixed:" + fixed.id
-                    val point = stopCoordinates[key] ?: return@forEach
+                    val point = stopCoordinates[key]
+                        ?: throw IllegalStateException("Uma parada diária ficou sem coordenadas durante a montagem da rota: ${fixed.address}, ${fixed.number}.")
                     nodes.add(RouteNode(key, point, fixed))
                 }
                 if (nodes.size + 2 > 100) throw IllegalStateException("Há pontos demais para uma única matriz de trajetos. Divida a lista.")
