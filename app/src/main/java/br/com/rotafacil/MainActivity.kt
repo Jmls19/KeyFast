@@ -3026,7 +3026,7 @@ class MainActivity : Activity() {
 
         if (command == "pular essa" || command == "pular") {
             if (groups.isEmpty()) return "Não há paradas pendentes para pular."
-            persistVoiceOrder(groups.drop(1) + groups.first())
+            persistVoiceOrder(groups.drop(1) + listOf(groups.first()))
             render()
             return "Tudo bem! Vou deixar essa entrega para depois e seguir para a próxima."
         }
