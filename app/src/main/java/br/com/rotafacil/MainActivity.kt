@@ -2879,34 +2879,12 @@ class MainActivity : Activity() {
     private fun handleVoiceCommand(rawCommand: String) {
         val command = java.text.Normalizer.normalize(rawCommand.lowercase(java.util.Locale.ROOT), java.text.Normalizer.Form.NFD)
             .replace(Regex("\\p{Mn}+"), "").trim()
-        val pending = deliveries.filter { !it.completed }.sortedBy { stopOrder[it.id] ?: Int.MAX_VALUE }
-        val next = pending.firstOrNull()
-        val response = when {
-            command.contains("quantas faltam") || command.contains("entregas restantes") ->
-                "Faltam ${pending.size} entregas."
-            command.contains("proxima entrega") || command == "proxima" || command.contains("repetir endereco") ->
-                if (next == null) "Não há entregas pendentes." else "Próxima entrega: ${next.address}, número ${next.number.ifBlank { "não informado" }}."
-            command.contains("listar proximas") ->
-                if (pending.isEmpty()) "Não há entregas pendentes." else "Próximas entregas: " + pending.take(3).joinToString(". ") { "${it.address}, número ${it.number}" }
-            command.contains("navegar") ->
-                if (next == null) "Não há próxima entrega para navegar." else {
-                    navigateToStop(listOf(next))
-                    "Iniciando navegação para a próxima entrega."
-                }
-            command.contains("confirmar entrega") ->
-                "Para evitar uma baixa incorreta, confirme a entrega pelo controle de confirmação na tela."
-            else -> "Não reconheci esse comando. Diga próxima entrega, quantas faltam ou navegar."
+        if (command.contains("navegar")) {
+            val next = deliveries.filter { !it.completed }.minByOrNull { stopOrder[it.id] ?: Int.MAX_VALUE }
+            if (next != null) navigateToStop(listOf(next))
         }
-        if (voiceTts == null) {
-            voiceTts = android.speech.tts.TextToSpeech(this) { status ->
-                if (status == android.speech.tts.TextToSpeech.SUCCESS) {
-                    voiceTts?.language = java.util.Locale("pt", "BR")
-                    voiceTts?.speak(response, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "rota-voice-response")
-                }
-            }
-        } else {
-            voiceTts?.speak(response, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "rota-voice-response")
-        }
+        // As respostas faladas são produzidas pelo serviço em primeiro plano,
+        // inclusive quando a Activity não está visível.
     }
 
     private fun saveGpsSample(routeId: String, loc: android.location.Location) {
