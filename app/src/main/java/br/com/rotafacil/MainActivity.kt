@@ -1122,23 +1122,11 @@ class MainActivity : Activity() {
             return
         }
 
-        // Antes de iniciar a distribuição, o planejamento parte da referência inicial
-        // cadastrada. Durante uma distribuição ativa, o GPS atual passa a ser a origem
-        // operacional para recalcular apenas o trecho que ainda falta percorrer.
-        val distributionInProgress = activeRoute?.id == route.id
-        if (distributionInProgress && !hasLocationPermission()) {
-            requestPermissions(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION), 734)
-            return
-        }
-        val gpsOrigin = currentDeviceLocation()
-        if (distributionInProgress && (gpsOrigin == null ||
-                System.currentTimeMillis() - gpsOrigin.time > 10L * 60L * 1000L)) {
-            Toast.makeText(this, "Não consegui obter uma posição GPS atualizada. Ative o GPS e tente novamente.", Toast.LENGTH_LONG).show()
-            centerMapOnCurrentLocation()
-            return
-        }
-        if (!distributionInProgress && route.startStreet.isBlank() && gpsOrigin == null) {
-            Toast.makeText(this, "Cadastre o ponto inicial do roteiro ou permita acesso ao GPS.", Toast.LENGTH_LONG).show()
+        // As referências cadastradas definem permanentemente o circuito planejado:
+        // a inicial é sempre a origem e a final é sempre o destino. O GPS não substitui
+        // essas âncoras, mesmo quando o usuário recalcula durante a distribuição.
+        if (route.startStreet.isBlank() || route.endStreet.isBlank()) {
+            Toast.makeText(this, "Cadastre a referência inicial e a referência final do roteiro antes de calcular.", Toast.LENGTH_LONG).show()
             return
         }
 
@@ -1277,16 +1265,8 @@ class MainActivity : Activity() {
                 val endKey = "route-end:" + route.id
                 val endPoint = geocode(endKey, route.endStreet, route.endNumber, route.endCep)
                     ?: throw IllegalStateException("Não consegui localizar a referência final cadastrada. Confira o endereço e o CEP.")
-                val originPoint = if (distributionInProgress) {
-                    val current = gpsOrigin ?: throw IllegalStateException("A posição GPS atual não está disponível.")
-                    current.latitude to current.longitude
-                } else if (route.startStreet.isNotBlank()) {
-                    geocode("route-start:" + route.id, route.startStreet, route.startNumber, route.startCep)
-                        ?: throw IllegalStateException("Não consegui localizar a referência inicial cadastrada. Confira o logradouro, número e CEP.")
-                } else {
-                    val current = gpsOrigin ?: throw IllegalStateException("Cadastre o ponto inicial do roteiro.")
-                    current.latitude to current.longitude
-                }
+                val originPoint = geocode("route-start:" + route.id, route.startStreet, route.startNumber, route.startCep)
+                    ?: throw IllegalStateException("Não consegui localizar a referência inicial cadastrada. Confira o logradouro, número e CEP.")
 
                 data class RouteNode(val key: String, val point: Pair<Double, Double>, val fixed: FixedStop?)
                 val nodes = mutableListOf<RouteNode>()
@@ -1718,8 +1698,7 @@ class MainActivity : Activity() {
                 var matrixCurrent = 0
                 order.forEachIndexed { sequence, nodeIndex ->
                     val target = nodeIndex + 1
-                    // Cada cartão mostra a distância viária desde a origem usada neste
-                    // cálculo: referência inicial no planejamento ou GPS durante a distribuição.
+                    // Cada cartão mostra a distância viária desde a referência inicial fixa do roteiro.
                     val row = distances.optJSONArray(0)
                     val meters = row?.optDouble(target, Double.NaN) ?: Double.NaN
                     val node = nodes[nodeIndex]
