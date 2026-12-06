@@ -1442,11 +1442,21 @@ class MainActivity : Activity() {
                     if (!base.cost.isFinite()) return base
                     var penalty = 0.0
                     var currentMatrix = 0
+                    val completedRegions = mutableSetOf<Int>()
                     order.forEachIndexed { position, candidate ->
+                        val candidateRegion = regionOf[candidate]
                         val currentRegion = if (position == 0) initialRegion else regionOf[order[position - 1]]
+                        if (currentRegion != null && candidateRegion != currentRegion) {
+                            completedRegions.add(currentRegion)
+                            // Evita sair de uma zona e voltar a ela mais adiante:
+                            // esse padrão costuma representar cruzamento e retrabalho.
+                            // Compromissos com janela continuam prevalecendo, pois a
+                            // penalidade é pequena diante do custo de qualquer atraso.
+                            if (candidateRegion in completedRegions) penalty += 30.0
+                        }
                         val remainingRegion = if (currentRegion == null) emptyList() else
                             order.drop(position).filter { regionOf[it] == currentRegion }
-                        if (currentRegion != null && regionOf[candidate] != currentRegion &&
+                        if (currentRegion != null && candidateRegion != currentRegion &&
                             remainingRegion.isNotEmpty() && nodes[candidate].fixed == null) {
                             val finish = estimateRegion(currentMatrix, remainingRegion)
                             val finishRow = durations.optJSONArray(finish.third)
