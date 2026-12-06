@@ -25,4 +25,21 @@ class RouteObjectiveTest {
         val longer = routeObjectiveCost(0, 0.0, 120.0)
         assertEquals(20.0, longer - shorter, 0.001)
     }
+
+    @Test
+    fun repeatedRoadSegmentsArePenalizedStrongly() {
+        assertEquals(20.0, routeRoadReusePenalty(1, 0), 0.001)
+        assertEquals(100.0, routeRoadReusePenalty(5, 0), 0.001)
+    }
+
+    @Test
+    fun prematurePassageThroughDailyAnchorHasHigherPenalty() {
+        assertEquals(500.0, routeRoadReusePenalty(0, 1), 0.001)
+        assertEquals(520.0, routeRoadReusePenalty(1, 1), 0.001)
+    }
+
+    @Test
+    fun negativeRoadPatternCountsDoNotCreateRewards() {
+        assertEquals(0.0, routeRoadReusePenalty(-2, -1), 0.001)
+    }
 }
