@@ -1,64 +1,214 @@
-# Rota Fácil — especificação do assistente de voz Rute
+# Rota Fácil — especificação funcional do assistente de voz Rute
 
-Este documento registra os requisitos aprovados para a Rute. A presença de um requisito aqui não significa que ele já esteja implementado ou validado no APK.
+Este documento consolida as decisões aprovadas para a Rute. **Requisito especificado não significa funcionalidade implementada**: o estado real da implementação e os testes pendentes estão registrados na seção final.
 
-## Identidade e perfil de voz
+## 1. Identidade e perfil de voz
+
 - Nome: **Rute**.
-- Voz preferencial: feminina adulta, em português brasileiro, com pronúncia natural e sotaque brasileiro neutro, conforme as vozes disponíveis no mecanismo de síntese de fala (TTS) do Android.
-- Personalidade: **natural** — amigável, inteligente, tranquila e objetiva; acolhedora sem excesso de intimidade, animação ou formalidade. Pode usar leve descontração ocasional, sem comprometer a clareza.
-- Velocidade: **normal**, em ritmo conversacional natural. Não acelerar artificialmente nem falar de forma arrastada.
-- Timbre e dicção: voz suave, mas nítida, com articulação precisa de endereços, nomes de ruas, números, letras e códigos alfanuméricos.
-- Em contexto de direção, priorizar frases curtas, claras e úteis, evitando falas longas, repetitivas ou que distraiam.
-- Exemplos de estilo: “Oi! Rute na escuta.”; “Próxima entrega: Rua das Flores, 125A. Fica a 300 metros. Há dois objetos nesse endereço.”; “Rota atualizada! Vamos para a próxima entrega.”; “Ok! Parada confirmada.”
-- O aplicativo deve usar a voz feminina brasileira mais adequada que estiver instalada/disponível no TTS do aparelho. A qualidade, o sotaque e até a disponibilidade de uma voz específica dependem do mecanismo e dos pacotes de voz instalados; não prometer uma voz que o dispositivo não ofereça.
-- Se o Android permitir listar vozes instaladas, futuramente oferecer seleção de voz nas configurações. Manter personalidade natural e velocidade normal como padrão.
+- Voz preferencial: feminina adulta, em português brasileiro, com pronúncia natural e sotaque brasileiro neutro, conforme as vozes disponíveis no mecanismo TTS do Android.
+- Personalidade: **natural** — amigável, inteligente, tranquila e objetiva; acolhedora sem excesso de intimidade, animação ou formalidade.
+- Velocidade: **normal**, em ritmo conversacional natural. Usar taxa padrão TTS de 1.0 e tom 1.0, sem aceleração artificial ou fala arrastada.
+- Dicção clara para nomes de ruas, endereços, números, letras e números alfanuméricos, como 125A.
+- Em contexto de direção, usar frases curtas e úteis, evitando falas longas, repetitivas ou que distraiam.
+- A voz feminina e o sotaque efetivos dependem do mecanismo e dos pacotes de voz instalados no aparelho. Não prometer uma voz indisponível.
+- Se o Android permitir listar vozes instaladas, poderá ser oferecida seleção nas configurações futuramente.
 
-## Ativação e disponibilidade
+## 2. Ativação e disponibilidade
+
 - Palavra de ativação: **“Ei, Rute”**.
-- Nas Configurações deve existir um controle **Rute: Ativada/Desativada**.
-- A preferência deve ser persistente. Desativar interrompe o serviço de voz; ativar solicita permissão de microfone quando necessário.
-- Com a Rute ativada, ela inicia a escuta durante uma rota ativa e pode responder com a tela apagada, respeitando as restrições do Android.
-- A implementação deve informar claramente que o reconhecimento contínuo via SpeechRecognizer pode depender do serviço/pacote de voz do aparelho, da rede e de permissões. Não prometer escuta offline de baixo consumo sem um mecanismo específico de palavra de ativação.
+- Nas Configurações deve existir controle persistente **Rute: Ativada/Desativada**.
+- Desativar interrompe o serviço de voz; ativar solicita a permissão de microfone quando necessária.
+- Com a Rute ativada, ela inicia a escuta durante uma rota ativa e deve continuar disponível com a tela apagada, dentro das restrições do Android e do serviço em primeiro plano.
+- O reconhecimento contínuo por Android SpeechRecognizer pode depender do serviço/pacote de voz, da rede, permissões, fabricante e versão do Android. Não prometer escuta offline de baixo consumo sem mecanismo específico de wake-word.
+- Ao ouvir “Ei, Rute”, responder: **“Oi! Estou ouvindo. Pode falar.”**
+- Se não compreender: **“Não entendi. Pode repetir, por favor?”**
+- Se não houver rota ativa: **“Não há uma rota ativa no momento.”**
 
-## Fluxo de conversa
-1. Ao ouvir “Ei, Rute”, responder que está ouvindo.
-2. Capturar o comando seguinte, executar a ação e falar o resultado.
-3. Retornar à escuta da palavra de ativação.
-4. Se não compreender, pedir para repetir. Nunca executar ação de risco por aproximação incerta.
+## 3. Comandos e respostas aprovadas
 
-## Comandos aprovados
-- **“Atualizar”**: executar a mesma atualização manual da rota; recalcular usando a posição GPS atual. Ao concluir, informar próxima parada, distância e quantidade de objetos.
-- **“Próxima”**: informar a próxima parada, distância e quantidade de objetos naquele endereço.
-- **“Onde estamos?”**: informar posição GPS atual e entregas próximas, sem inventar localização ou distância.
-- **“Navegar para 1, 2, 3, 4 ou 5”**: navegar para a parada correspondente à posição na lista principal; dizer “Vamos lá!”.
-- **“Navegar para [endereço e número]”**: procurar na lista geral. Dizer “Buscando”; navegar e confirmar quando houver correspondência única; se houver várias, perguntar qual; se não houver, informar que não encontrou.
-- **“Chegamos”**: confirmar exatamente a parada para a qual a navegação foi iniciada, mesmo que não seja a próxima da lista. Usar a mesma ação de confirmação do botão da parada. Se não houver parada de navegação identificável, não confirmar nada e pedir esclarecimento. Após sucesso, dizer “Ok! Parada confirmada.”
-- **“Confirmar 1, 2, 3, 4 ou 5”**: confirmar a parada correspondente à posição indicada na lista principal.
-- **“Quanto falta?”**: informar separadamente a quantidade de objetos e a quantidade de paradas pendentes.
-- **“Repetir”**: repetir endereço e distância da próxima parada.
-- **“Pular essa”**: mover a parada atual para o final da sequência, sem marcá-la como concluída.
-- **“Voltar uma”**: informar a parada anterior.
-- **“Cancelar navegação”**: encerrar a navegação iniciada, sem confirmar entrega.
-- **“Resumo da rota”**: informar quantidade de paradas e objetos restantes.
-- **“Tem algo perto?”**: informar entregas próximas da posição GPS atual.
-- **“Qual o próximo endereço?”**: informar o endereço completo da próxima parada.
+### 3.1. “Atualizar”
+Executar a mesma ação da atualização manual do aplicativo, recalculando a rota a partir da posição GPS atual. Ao concluir, informar a próxima parada, distância e quantidade de objetos.
 
-## Alertas automáticos
-- Avisar por voz quando o veículo estiver se aproximando da próxima entrega.
-- Avisar quando houver vários objetos no mesmo endereço.
-- Avisar sobre entregas pendentes próximas entre si, sem alterar a ordem automaticamente.
-- Alertar quando o GPS estiver indisponível, impreciso ou desatualizado.
-- Os avisos devem evitar repetição excessiva e não devem interromper instruções de navegação importantes.
-- A distância de disparo do alerta de aproximação deve ser configurável ou validada em testes reais antes de fixar um valor padrão.
+Resposta de sucesso:
+> “Atualizando sua rota... Rota atualizada! A próxima parada é [endereço completo]. Fica a [distância]. Há [quantidade] objetos nessa parada.”
 
-## Segurança e consistência
-- “Chegamos” só pode confirmar o destino cuja navegação foi realmente iniciada e que esteja registrado como destino ativo.
-- A Rute deve usar a mesma lógica de confirmação, atualização de lista e aprendizado GPS da interface.
-- Ações ambíguas ou destrutivas exigem confirmação verbal.
-- Não inventar endereço, coordenada, distância, tempo ou quantidade.
-- Distinguir sempre quantidade de objetos de quantidade de paradas.
-- Reconhecer endereços com números alfanuméricos, por exemplo 125A.
+Se o GPS estiver desligado ou indisponível:
+> “Não consegui atualizar sua rota porque estou sem sinal de GPS. Verifique se a localização do celular está ativada e tente novamente.”
+
+Se a precisão for insuficiente:
+> “O sinal do GPS está fraco e não consigo determinar sua localização com segurança. Aguarde um pouco ou procure um local com melhor sinal e tente novamente.”
+
+Se falhar por outro motivo:
+> “Não foi possível atualizar sua rota neste momento. Sua rota atual foi mantida. Podemos tentar novamente daqui a pouco.”
+
+Não substituir silenciosamente a posição GPS atual pela referência inicial quando a atualização manual exigir GPS confiável.
+
+### 3.2. “Próxima”
+Sempre fornecer a informação completa:
+> “A próxima parada é [endereço completo]. Fica a [distância]. Há [quantidade] objetos nesse endereço.”
+
+### 3.3. “Qual o próximo endereço?”
+Resposta direta, sem distância ou quantidade:
+> “A próxima parada é [endereço completo].”
+
+### 3.4. “Repetir”
+Repetir a informação completa da próxima parada: endereço, distância e quantidade de objetos. Usar o mesmo formato do comando “Próxima”.
+
+### 3.5. “Navegar para 1, 2, 3, 4 ou 5”
+Identificar a posição correspondente na lista principal, iniciar a navegação e dizer:
+> “Vamos lá! Navegando para a parada [posição]: [endereço completo].”
+
+A posição é relativa à lista principal atual, não a uma lista antiga ou à ordem anterior ao último recálculo.
+
+### 3.6. “Navegar para [endereço e número]”
+Pesquisar em toda a lista de paradas pendentes, não apenas nas cinco primeiras.
+- Resultado único:
+  > “Encontrei! Navegando para [endereço completo].”
+- Mais de um resultado:
+  > “Encontrei mais de uma parada com esse endereço. Qual delas você deseja?”
+  Aguardar desambiguação antes de iniciar a navegação.
+- Nenhum resultado:
+  > “Não encontrei esse endereço entre as paradas pendentes. Confira o endereço e tente novamente.”
+
+### 3.7. “Chegamos”
+Confirmar **exatamente a parada para a qual a navegação foi iniciada**, mesmo que ela não seja a próxima na ordem da lista. Usar a mesma ação de confirmação da interface, incluindo atualização da lista e aprendizado de localização GPS, quando aplicável.
+- Se houver destino ativo identificável, executar a confirmação e, somente após sucesso, dizer:
+  > “Entrega confirmada! Podemos seguir para a próxima.”
+- Se não houver destino de navegação identificável, não confirmar nenhuma parada e pedir esclarecimento.
+- Nunca inferir chegada apenas por proximidade geográfica.
+
+### 3.8. “Confirmar 1, 2, 3, 4 ou 5”
+Antes da baixa, dizer:
+> “Você deseja confirmar a parada [posição], [endereço completo]?”
+
+Aguardar confirmação verbal explícita. Somente então executar a mesma ação de confirmação da interface. Após sucesso:
+> “Parada confirmada com sucesso!”
+
+Se a resposta for negativa, ambígua ou não reconhecida, não efetuar a baixa.
+
+### 3.9. “Pular essa”
+Mover a parada atual para o final da sequência, sem marcá-la como concluída. Responder:
+> “Tudo bem! Vou deixar essa entrega para depois e seguir para a próxima.”
+
+Atualizar a lista principal após a alteração.
+
+### 3.10. “Voltar uma”
+Informar a parada anterior, sem alterar a ordem e sem iniciar navegação automaticamente:
+> “Você está voltando para a parada anterior: [endereço completo].”
+
+### 3.11. “Cancelar navegação”
+Encerrar somente a navegação ativa. Não confirmar, excluir nem pular a parada. Responder:
+> “Navegação cancelada. A entrega continua pendente na sua rota.”
+
+### 3.12. “Quanto falta?”
+Informar separadamente o total de objetos e o total de paradas pendentes:
+> “Você ainda tem [quantidade] objetos para entregar, distribuídos em [quantidade] paradas.”
+
+Quando não houver pendências:
+> “Parabéns! Todas as entregas da rota foram concluídas.”
+
+### 3.13. “Resumo da rota”
+Com pendências:
+> “Você tem [quantidade] paradas e [quantidade] objetos restantes. A próxima parada é [endereço completo].”
+
+Rota concluída:
+> “Sua rota foi concluída! Não há mais paradas pendentes.”
+
+### 3.14. “Tem algo perto?”
+Considerar somente paradas pendentes. Quando houver paradas próximas, citar **até as três mais próximas**, em ordem crescente de distância, informando endereço completo e distância de cada uma. Se houver apenas uma ou duas, citar somente as disponíveis.
+
+Se não houver nenhuma parada dentro do critério de proximidade:
+> “Não encontrei outras paradas próximas. A próxima da sua lista fica na [endereço completo], a [distância].”
+
+As distâncias e a ordenação devem ser calculadas com dados reais e confiáveis; nunca inventar distâncias. O uso de distância viária em vez de linha reta para este comando deve ser mantido consistente com a disponibilidade do roteamento e sinalizado quando não puder ser calculado.
+
+### 3.15. “Onde estamos?”
+Informar a rua ou referência mais próxima e o bairro, quando disponíveis. Também pode informar paradas próximas, desde que haja localização confiável. Exemplo:
+> “Estamos próximos à [rua ou referência], no bairro [bairro].”
+
+Se o GPS estiver indisponível ou impreciso, avisar por voz e não inventar localização.
+
+## 4. Alertas automáticos
+
+### 4.1. Aproximação viária — regra aprovada
+- O limite é **300 metros ou menos pelo percurso viário**, e não em raio ou distância em linha reta.
+- Monitorar as paradas pendentes e calcular a aproximação pela malha viária realmente acessível ao veículo.
+- Respeitar mão única, sentido de circulação, restrições e acessos disponíveis.
+- Não anunciar antecipadamente uma parada em rua paralela, do outro lado de barreira ou sem acesso viário adequado, mesmo que esteja perto em linha reta.
+- Organizar os avisos conforme a ordem de aproximação no percurso viário real.
+- Cada parada deve gerar seu próprio aviso quando entrar no limite viário de 300 metros. Não ignorar paradas intermediárias próximas.
+- Evitar repetir o aviso da mesma parada durante o mesmo ciclo de aproximação. Reiniciar o ciclo somente quando houver uma nova aproximação legítima, como após afastamento e retorno ou novo planejamento.
+- Exemplo de aviso:
+  > “Atenção! Próxima parada a aproximadamente [distância] metros, na [endereço completo].”
+- A distância anunciada deve refletir o percurso viário calculado, não uma estimativa em linha reta.
+
+### 4.2. Vários objetos na mesma parada
+Quando a parada tiver mais de um objeto, integrar a informação ao aviso de aproximação:
+> “Estamos chegando à [endereço]. Lembrete: você tem [quantidade] objetos para entregar nesta parada.”
+
+Evitar duas falas seguidas para a mesma parada.
+
+### 4.3. Outras paradas no mesmo percurso
+Quando houver outras paradas pendentes acessíveis no mesmo trecho/percurso viário, avisar:
+> “Você também tem mais [quantidade] paradas próximas neste percurso.”
+
+Considerar acessibilidade e sentido de circulação. Não tratar proximidade em linha reta como prova de acesso.
+
+### 4.4. Falha e recuperação do GPS
+- Ao perder GPS confiável, avisar uma vez:
+  > “Estou sem sinal de GPS confiável. Vou manter sua rota, mas não consigo informar distâncias ou aproximações neste momento.”
+- Suspender anúncios baseados em posição, distância ou aproximação enquanto o GPS não for confiável.
+- Preservar a sequência e os dados da rota.
+- Ao recuperar sinal confiável, dizer:
+  > “GPS recuperado! Sua localização foi atualizada. Podemos continuar.”
+- Recuperar o GPS não deve recalcular automaticamente a sequência. A atualização manual continua necessária para recalcular a rota.
+- Evitar repetir alertas de perda/recuperação sem uma nova mudança real de estado.
+
+## 5. Prioridade e comportamento da fala durante a condução
+
+Prioridade das mensagens:
+1. Alertas importantes de segurança e instruções de navegação.
+2. Alertas de aproximação da próxima parada.
+3. Informações sobre múltiplos objetos e outras paradas no percurso.
+4. Informações secundárias e consultas gerais.
+
+A Rute não deve interromper uma instrução importante de navegação para falar de um aviso secundário. Agrupar informações relacionadas quando possível, evitar mensagens consecutivas desnecessárias e descartar avisos que tenham ficado obsoletos antes de serem falados.
+
+## 6. Segurança e consistência
+
+- “Chegamos” só pode confirmar o destino cuja navegação foi realmente iniciada e registrado como destino ativo.
+- A confirmação por voz deve reutilizar a mesma lógica da interface, sem criar um caminho paralelo de baixa.
+- Ações de confirmação por posição exigem confirmação verbal explícita.
+- Não inventar endereço, coordenada, distância, tempo, localização ou quantidade.
+- Distinguir sempre objetos de paradas.
+- Reconhecer números alfanuméricos de endereço, como 125A.
 - Atualizar a lista principal após confirmações, pulos e recálculos.
+- Um aviso de aproximação nunca deve marcar uma parada como concluída.
+- Se dados de GPS ou roteamento estiverem ausentes ou desatualizados, declarar a limitação e não fabricar um resultado.
 
-## Observação técnica
-O serviço de voz inicial é um protótipo. A execução de todos os comandos, integração com o estado real da rota, identificação persistente do destino de navegação, alertas de proximidade e funcionamento confiável com a tela apagada ainda exigem implementação e testes específicos. O perfil de voz descrito nesta especificação é o padrão desejado; a voz efetivamente ouvida depende das opções fornecidas pelo TTS instalado no dispositivo.
+## 7. Auditoria da implementação atual
+
+Auditoria do código consultado na branch `fix/rotafacil-osrm-oneway-routing`:
+- **Já presente no protótipo:** serviço Android de voz, palavra de ativação “Ei, Rute”, reconhecimento pt-BR, tentativa de preferência offline, TTS em pt-BR e taxa/tom padrão 1.0.
+- **Parcial:** o serviço lê dados JSON de entregas e possui respostas preliminares para quantidade, próxima entrega, listagem e solicitação de navegação. Isso não implementa os fluxos completos aprovados.
+- **Não comprovado/pendente:** integração confiável com o estado atual da rota e sua ordenação efetiva; distância viária em tempo real; armazenamento persistente do destino de navegação ativo; confirmação da parada correta; confirmação verbal de “Confirmar 1–5”; busca de endereço com desambiguação; “Pular essa”, “Voltar uma”, “Cancelar navegação”, resumo e consultas completas; alertas automáticos; prioridade/interrupção de fala; detecção de GPS impreciso/desatualizado; funcionamento confiável com tela apagada.
+- O código atual de `VoiceWakeService.kt` responde a “quantas faltam” apenas com quantidade de entregas/paradas do conjunto lido, sem separar objetos de paradas; a resposta de próxima não inclui distância nem contagem de objetos; e a confirmação por voz ainda recusa a baixa e orienta a usar a tela.
+- O serviço consulta preferências/estruturas JSON próprias para montar a lista e a ordenação. Essa leitura precisa ser validada contra o modelo real persistido pelo aplicativo antes de ser usada como fonte oficial.
+- O receptor de comandos da Activity e o comportamento em segundo plano/tela apagada precisam ser verificados em execução real, não presumidos apenas pela existência do serviço.
+- Portanto, **a Rute ainda não deve ser considerada totalmente implementada**. A especificação funcional está consolidada; os itens acima são trabalho de implementação e validação.
+
+## 8. Plano de implementação e testes
+
+1. Conectar o serviço de voz ao mesmo repositório/estado de rota usado pela interface; eliminar estruturas JSON paralelas ou não verificadas.
+2. Criar uma camada única de ações da rota, reutilizada pela interface e pela Rute: navegar, confirmar, pular, cancelar e atualizar.
+3. Registrar o destino de navegação ativo de forma persistente e confirmar exatamente esse destino com “Chegamos”.
+4. Implementar reconhecimento dos comandos e diálogos de desambiguação/confirmação, com respostas aprovadas neste documento.
+5. Integrar localização GPS e roteamento viário real para calcular distâncias, ordem de aproximação e alertas de 300 m, respeitando sentidos e restrições.
+6. Implementar fila de fala com prioridades, deduplicação e descarte de avisos obsoletos.
+7. Tratar perda/recuperação de GPS sem perder a rota nem recalcular automaticamente.
+8. Validar permissões, serviço em primeiro plano, tela apagada, consumo, rede e compatibilidade com diferentes mecanismos TTS/SpeechRecognizer.
+9. Executar testes de campo com várias paradas próximas, ruas paralelas, mão única, desvios, múltiplos objetos, GPS fraco e destino de navegação diferente da próxima parada da lista.
+10. Só declarar a Rute pronta após todos os comandos e alertas acima estarem implementados e testados em APK instalável.
+
+---
+Documento de referência funcional. Alterações futuras devem preservar as decisões aprovadas e registrar explicitamente qualquer mudança.
