@@ -36,6 +36,12 @@ class VoiceWakeService : Service() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        val responseFilter = android.content.IntentFilter(ACTION_RESPONSE)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(responseReceiver, responseFilter, android.content.Context.RECEIVER_NOT_EXPORTED)
+        else {
+            @Suppress("DEPRECATION")
+            registerReceiver(responseReceiver, responseFilter)
+        }
         val notification = Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("Rota Fácil • voz ativa")
             .setContentText("Diga “Ei, Rute” para falar com o assistente.")
@@ -73,6 +79,13 @@ class VoiceWakeService : Service() {
         destroyed = false
         scheduleListening(250)
         return START_STICKY
+    }
+
+    private val responseReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: Intent?) {
+            val response = intent?.getStringExtra("response").orEmpty()
+            if (response.isNotBlank()) speak(response)
+        }
     }
 
     private fun createNotificationChannel() {
@@ -162,41 +175,17 @@ class VoiceWakeService : Service() {
     }
 
     private fun executeCommand(raw: String) {
-        val command = normalize(raw)
-        val prefs = getSharedPreferences("rota_facil_data", MODE_PRIVATE)
-        val data = runCatching {
-            JSONArray(prefs.getString("deliveries_route_$routeId", prefs.getString("deliveries", "[]")))
-        }.getOrDefault(JSONArray())
-        val cache = runCatching { JSONObject(prefs.getString("route_plan_cache_$routeId", "{}") ?: "{}") }.getOrDefault(JSONObject())
-        val order = cache.optJSONObject("order") ?: JSONObject()
-        val pending = (0 until data.length()).mapNotNull { index ->
-            val item = data.optJSONObject(index) ?: return@mapNotNull null
-            if (item.optBoolean("completed")) return@mapNotNull null
-            val id = item.optString("id")
-            Triple(order.optInt(id, Int.MAX_VALUE), item.optString("address"), item.optString("number"))
-        }.sortedBy { it.first }
-        val response = when {
-            command.contains("quantas faltam") || command.contains("entregas restantes") ->
-                "Faltam ${pending.size} entregas."
-            command.contains("proxima entrega") || command == "proxima" || command.contains("repetir endereco") ->
-                pending.firstOrNull()?.let { "Próxima entrega: ${it.second}, número ${it.third.ifBlank { "não informado" }}." }
-                    ?: "Não há entregas pendentes."
-            command.contains("listar proximas") ->
-                if (pending.isEmpty()) "Não há entregas pendentes." else "Próximas entregas: " +
-                    pending.take(3).joinToString(". ") { "${it.second}, número ${it.third}" }
-            command.contains("navegar") -> {
-                sendBroadcast(Intent(ACTION_COMMAND).setPackage(packageName).putExtra("command", raw).putExtra("route_id", routeId))
-                "Solicitando navegação para a próxima entrega."
-            }
-            command.contains("confirmar entrega") ->
-                "Para evitar uma baixa incorreta, confirme a entrega pelo controle de confirmação na tela."
-            else -> "Não reconheci. Diga próxima entrega, quantas faltam, listar próximas ou navegar."
-        }
-        tts?.speak(response, TextToSpeech.QUEUE_FLUSH, null, "rota-command-response")
+        sendBroadcast(Intent(ACTION_COMMAND).setPackage(packageName)
+            .putExtra("command", raw).putExtra("route_id", routeId))
+    }
+
+    private fun speak(message: String) {
+        tts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "rute-response-" + System.currentTimeMillis())
     }
 
     override fun onDestroy() {
         destroyed = true
+        runCatching { unregisterReceiver(responseReceiver) }
         handler.removeCallbacksAndMessages(null)
         runCatching { recognizer?.cancel() }
         runCatching { recognizer?.destroy() }
@@ -211,6 +200,7 @@ class VoiceWakeService : Service() {
 
     companion object {
         const val ACTION_COMMAND = "br.com.rotafacil.VOICE_COMMAND"
+        const val ACTION_RESPONSE = "br.com.rotafacil.VOICE_RESPONSE"
         private const val CHANNEL_ID = "rota_voice_channel"
         private const val NOTIFICATION_ID = 7361
     }
