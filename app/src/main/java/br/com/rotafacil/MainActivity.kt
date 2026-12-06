@@ -1421,6 +1421,53 @@ class MainActivity : Activity() {
                         if (a != b) regionParent[b] = a
                     }
                 }
+
+                // Cada ponto diário também ancora uma micro-região operacional.
+                // Uma entrega pertence ao ponto diário mais próximo quando o trajeto
+                // viário entre eles respeita simultaneamente 1 km e 8 minutos.
+                // A matriz é dirigida; testa os dois sentidos para não excluir ruas
+                // de mão única que dão acesso pelo lado oposto.
+                val dailyAnchorForDelivery = IntArray(nodes.size) { -1 }
+                nodes.indices.filter { nodes[it].fixed != null }.forEach { anchorIndex ->
+                    val anchorMatrixIndex = anchorIndex + 1
+                    nodes.indices.filter { nodes[it].fixed == null }.forEach { deliveryIndex ->
+                        val forwardRow = durations.optJSONArray(deliveryIndex + 1)
+                        val forwardDistanceRow = distances.optJSONArray(deliveryIndex + 1)
+                        val reverseRow = durations.optJSONArray(anchorMatrixIndex)
+                        val reverseDistanceRow = distances.optJSONArray(anchorMatrixIndex)
+                        val options = listOf(
+                            (forwardRow?.optDouble(anchorMatrixIndex, Double.NaN) ?: Double.NaN) to
+                                (forwardDistanceRow?.optDouble(anchorMatrixIndex, Double.NaN) ?: Double.NaN),
+                            (reverseRow?.optDouble(deliveryIndex + 1, Double.NaN) ?: Double.NaN) to
+                                (reverseDistanceRow?.optDouble(deliveryIndex + 1, Double.NaN) ?: Double.NaN)
+                        )
+                        val qualifying = options.filter { (seconds, meters) ->
+                            seconds.isFinite() && meters.isFinite() &&
+                                seconds <= 8.0 * 60.0 && meters <= 1000.0
+                        }.minByOrNull { it.first }
+                        if (qualifying != null) {
+                            val previousAnchor = dailyAnchorForDelivery[deliveryIndex]
+                            val previousSeconds = if (previousAnchor >= 0) {
+                                val row = durations.optJSONArray(deliveryIndex + 1)
+                                minOf(
+                                    row?.optDouble(previousAnchor + 1, Double.POSITIVE_INFINITY) ?: Double.POSITIVE_INFINITY,
+                                    durations.optJSONArray(previousAnchor + 1)?.optDouble(deliveryIndex + 1, Double.POSITIVE_INFINITY)
+                                        ?: Double.POSITIVE_INFINITY
+                                )
+                            } else Double.POSITIVE_INFINITY
+                            if (qualifying.first < previousSeconds) {
+                                dailyAnchorForDelivery[deliveryIndex] = anchorIndex
+                            }
+                        }
+                    }
+                }
+                dailyAnchorForDelivery.forEachIndexed { deliveryIndex, anchorIndex ->
+                    if (anchorIndex >= 0) {
+                        val deliveryRoot = regionRoot(deliveryIndex)
+                        val anchorRoot = regionRoot(anchorIndex)
+                        if (deliveryRoot != anchorRoot) regionParent[deliveryRoot] = anchorRoot
+                    }
+                }
                 val regionOf = IntArray(nodes.size) { regionRoot(it) }
                 val initialRegion = nodes.indices.minByOrNull { directMeters(originPoint, nodes[it].point) }
                     ?.let { regionOf[it] }
@@ -1645,6 +1692,35 @@ class MainActivity : Activity() {
                             val end = parseClock(fixed.endTime, 1439).toDouble()
                             score += (start - (clockEstimate + travelMinutes)).coerceAtLeast(0.0) * 0.75
                             score += (clockEstimate + travelMinutes - end).coerceAtLeast(0.0) * 100000.0
+
+                            // Se ainda há entregas da micro-região deste compromisso,
+                            // atende-as antes do ponto diário quando isso não fizer
+                            // ultrapassar o fim da janela de horário.
+                            val nearbyDeliveries = remaining.filter { dailyAnchorForDelivery[it] == idx }
+                            if (nearbyDeliveries.isNotEmpty()) {
+                                val localPlan = estimateRegion(currentIndex, nearbyDeliveries)
+                                val afterLocalRow = durations.optJSONArray(localPlan.third)
+                                val afterLocalSeconds = afterLocalRow?.optDouble(idx + 1, Double.NaN) ?: Double.NaN
+                                val estimatedAnchorArrival = clockEstimate + localPlan.first +
+                                    if (afterLocalSeconds.isFinite()) afterLocalSeconds / 60.0 else Double.POSITIVE_INFINITY
+                                if (estimatedAnchorArrival <= end) score += 5000.0
+                            }
+                        } else {
+                            // Aproxima as entregas do corredor ao horário do ponto diário.
+                            // A prioridade só atua quando a chegada estimada ao compromisso
+                            // fica na faixa de uma hora antes até o fim da janela.
+                            val anchorIndex = dailyAnchorForDelivery[idx]
+                            if (anchorIndex >= 0) {
+                                val toAnchorRow = durations.optJSONArray(idx + 1)
+                                val toAnchorSeconds = toAnchorRow?.optDouble(anchorIndex + 1, Double.NaN) ?: Double.NaN
+                                val anchor = nodes[anchorIndex].fixed
+                                if (anchor != null && toAnchorSeconds.isFinite()) {
+                                    val estimatedAnchorArrival = clockEstimate + travelMinutes + toAnchorSeconds / 60.0
+                                    val windowStart = parseClock(anchor.startTime, 0).toDouble()
+                                    val windowEnd = parseClock(anchor.endTime, 1439).toDouble()
+                                    if (estimatedAnchorArrival in (windowStart - 60.0)..windowEnd) score -= 20.0
+                                }
+                            }
                         }
 
                         // Termina a zona atual se o custo adicional estimado ficar dentro
