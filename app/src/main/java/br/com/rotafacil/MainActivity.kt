@@ -176,6 +176,7 @@ class MainActivity : Activity() {
         if (savedAt <= 0L || System.currentTimeMillis() - savedAt > 7L * 24L * 60L * 60L * 1000L) return false
         stopOrder.clear()
         stopDistances.clear()
+        userStopDistances.clear()
         val order = cache.optJSONObject("order") ?: JSONObject()
         val orderKeys = order.keys()
         while (orderKeys.hasNext()) {
@@ -829,7 +830,7 @@ class MainActivity : Activity() {
         AlertDialog.Builder(dialogContext()).setTitle("Finalizar rota")
             .setMessage("Apagar a lista atual e liberar uma nova importação? O histórico de entregas e os pontos GPS aprendidos não serão apagados.")
             .setNegativeButton("Cancelar", null).setPositiveButton("Finalizar e limpar") { _, _ ->
-                deliveries.clear(); stopDistances.clear(); stopOrder.clear()
+                deliveries.clear(); stopDistances.clear(); userStopDistances.clear(); stopOrder.clear()
                 startNewDailyLoad()
                 prefs.edit().remove("loaded_route_id").apply()
                 saveData(); render()
@@ -1098,7 +1099,7 @@ class MainActivity : Activity() {
         }
         deliveries.clear();deliveries.addAll(unique.values)
         appendNextLoad=false
-        stopDistances.clear();stopOrder.clear()
+        stopDistances.clear();userStopDistances.clear();stopOrder.clear()
         prefs.edit().putString("loaded_route_id",routeId).putString("selected_route_id",routeId).apply()
         saveData()
     }
@@ -2160,7 +2161,7 @@ class MainActivity : Activity() {
             list.addView(modernButton((if(route.id==selectedRouteId) "✓  " else "")+"Rota "+route.name,{
                 selectedRouteId=route.id;activeRoute=route
                 prefs.edit().putString("selected_route_id",route.id).apply()
-                loadDeliveriesForRoute(route.id);stopDistances.clear();stopOrder.clear()
+                loadDeliveriesForRoute(route.id);stopDistances.clear();userStopDistances.clear();stopOrder.clear()
                 dialog.dismiss();render()
                 if(prefs.getBoolean("location_enabled",true)&&hasLocationPermission()&&deliveries.any{!it.completed}) content.post{refreshStopDistances()}
             },route.id==selectedRouteId),LinearLayout.LayoutParams(-1,dp(48)).apply{bottomMargin=dp(7)})
