@@ -2149,16 +2149,8 @@ class MainActivity : Activity() {
             .onFailure{Toast.makeText(this,"Não foi possível abrir o mapa.",Toast.LENGTH_LONG).show()}
     }
 
-    private fun deliveryAddressKey(address:String,number:String,cep:String):String {
-        fun norm(v:String)=java.text.Normalizer.normalize(v.trim().lowercase(Locale.ROOT),java.text.Normalizer.Form.NFD)
-            .replace(Regex("\\p{Mn}+"),"").replace(Regex("[^a-z0-9]+")," ").trim()
-        val street=norm(address).replace(Regex("^(rua|r|av|avenida|travessa|tv|estrada|est)\\s+"),"")
-        val n=norm(number).replace(" ","")
-        val cepDigits=cep.filter{it.isDigit()}
-        return if(street.isNotBlank() && n.isNotBlank()) {
-            street+"|"+n+(if(cepDigits.isNotBlank()) "|cep:"+cepDigits else "")
-        } else street+"|"+n+"|"+cepDigits
-    }
+    private fun deliveryAddressKey(address:String,number:String,cep:String):String =
+        buildDeliveryAddressKey(address, number, cep)
 
     private fun showAllStopsDialog(route: RoutePlan?) {
         val dialog = AlertDialog.Builder(dialogContext())
