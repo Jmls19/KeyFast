@@ -1683,8 +1683,8 @@ class MainActivity : Activity() {
                 // percorridas, testa alternativas 2-opt e penaliza cada segmento repetido.
                 var roadPattern = runCatching { analyzeRoadPattern(order) }.getOrDefault(RoadPattern(0, 0))
                 if ((roadPattern.repeated > 0 || roadPattern.prematureAnchorPassages > 0) && order.size >= 3) {
-                    var bestAdjustedCost = evaluateWithRegions(order).cost + roadPattern.repeated * 2.5 +
-                        roadPattern.prematureAnchorPassages * 500.0
+                    var bestAdjustedCost = evaluateWithRegions(order).cost +
+                        routeRoadReusePenalty(roadPattern.repeated, roadPattern.prematureAnchorPassages)
                     val alternatives = mutableListOf<Pair<List<Int>, Double>>()
                     for (i in 0 until order.size - 1) for (j in i + 1 until order.size) {
                         val candidate = order.toMutableList()
@@ -1694,8 +1694,8 @@ class MainActivity : Activity() {
                     for ((candidate, matrixCost) in alternatives.sortedBy { it.second }.take(16)) {
                         val pattern = runCatching { analyzeRoadPattern(candidate) }
                             .getOrDefault(RoadPattern(Int.MAX_VALUE / 4, Int.MAX_VALUE / 4))
-                        val adjustedCost = matrixCost + pattern.repeated * 2.5 +
-                            pattern.prematureAnchorPassages * 500.0
+                        val adjustedCost = matrixCost +
+                            routeRoadReusePenalty(pattern.repeated, pattern.prematureAnchorPassages)
                         if (adjustedCost + 0.01 < bestAdjustedCost) {
                             order.clear()
                             order.addAll(candidate)
