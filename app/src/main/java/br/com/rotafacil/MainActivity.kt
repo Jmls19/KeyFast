@@ -2081,62 +2081,7 @@ class MainActivity : Activity() {
         shortcut("⌖", "Mapa", Color.rgb(40, 170, 120)) { openOverviewMap() }
         content.addView(shortcuts, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(3) })
 
-        // A estimativa usa 4 min por parada comum, 8 min por parada diária
-        // e soma o tempo total de deslocamento calculado pela malha viária.
-        val estimateMinutes = selected?.let { prefs.getInt("route_eta_minutes_" + it.id, 0) } ?: 0
-        val finishAt = selected?.let { prefs.getLong("route_eta_finish_at_" + it.id, 0L) } ?: 0L
-        fun formatDuration(totalMinutes: Int): String {
-            val hours = totalMinutes / 60
-            val minutes = totalMinutes % 60
-            return when {
-                hours == 0 -> "${minutes} min"
-                minutes == 0 -> "${hours}h"
-                else -> "${hours}h ${minutes.toString().padStart(2, '0')}min"
-            }
-        }
-        val remainingMinutes = if (finishAt > 0L) {
-            ((finishAt - System.currentTimeMillis()).coerceAtLeast(0L) / 60000L).toInt()
-        } else estimateMinutes
-        val remainingStops = grouped.size + fixedForRoute.size
-        val arrivalText = if (finishAt > 0L) {
-            java.text.SimpleDateFormat("HH:mm", Locale.ROOT).format(java.util.Date(finishAt))
-        } else "--:--"
-        val summary = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(7), dp(8), dp(7), dp(8))
-            background = rounded(if (darkTheme) cardColor else Color.rgb(231, 238, 255), 16)
-            fun metric(title: String, value: String): LinearLayout {
-                return LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.CENTER
-                    setPadding(dp(2), 0, dp(2), 0)
-                    addView(label(title, 9f, secondaryTextColor, false).apply {
-                        gravity = Gravity.CENTER
-                        maxLines = 2
-                        textAlignment = View.TEXT_ALIGNMENT_CENTER
-                    })
-                    addView(label(value, 12f, ink, true).apply {
-                        gravity = Gravity.CENTER
-                        maxLines = 1
-                        textAlignment = View.TEXT_ALIGNMENT_CENTER
-                    })
-                }
-            }
-            addView(metric("Tempo estimado", if (estimateMinutes > 0) formatDuration(remainingMinutes) else "--"),
-                LinearLayout.LayoutParams(0, -2, 1f))
-            addView(View(this@MainActivity).apply {
-                setBackgroundColor(if (darkTheme) Color.rgb(65, 78, 98) else Color.rgb(195, 207, 224))
-            }, LinearLayout.LayoutParams(dp(1), dp(30)))
-            addView(metric("Paradas restantes", remainingStops.toString()),
-                LinearLayout.LayoutParams(0, -2, 1f))
-            addView(View(this@MainActivity).apply {
-                setBackgroundColor(if (darkTheme) Color.rgb(65, 78, 98) else Color.rgb(195, 207, 224))
-            }, LinearLayout.LayoutParams(dp(1), dp(30)))
-            addView(metric("Previsão de chegada", arrivalText),
-                LinearLayout.LayoutParams(0, -2, 1f))
-        }
-        content.addView(summary, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+
     }
 
     private fun showActiveRouteSelector() {
