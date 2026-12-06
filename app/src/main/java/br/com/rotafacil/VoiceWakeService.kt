@@ -171,7 +171,7 @@ class VoiceWakeService : Service() {
         }
         waitingForCommand = false
         executeCommand(raw)
-        scheduleListening(500)
+        scheduleListening(2500)
     }
 
     private fun executeCommand(raw: String) {
