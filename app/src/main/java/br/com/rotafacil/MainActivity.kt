@@ -1385,7 +1385,7 @@ class MainActivity : Activity() {
                                 elapsed += wait
                                 clock += wait
                             }
-                            if (clock > windowEnd + 1.0) {
+                            if (clock > windowEnd) {
                                 lateStops++
                                 late += clock - windowEnd
                             }
