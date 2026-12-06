@@ -2,8 +2,18 @@
 
 Este documento registra os requisitos aprovados para a Rute. A presença de um requisito aqui não significa que ele já esteja implementado ou validado no APK.
 
-## Ativação e disponibilidade
+## Identidade e perfil de voz
 - Nome: **Rute**.
+- Voz preferencial: feminina adulta, em português brasileiro, com pronúncia natural e sotaque brasileiro neutro, conforme as vozes disponíveis no mecanismo de síntese de fala (TTS) do Android.
+- Personalidade: **natural** — amigável, inteligente, tranquila e objetiva; acolhedora sem excesso de intimidade, animação ou formalidade. Pode usar leve descontração ocasional, sem comprometer a clareza.
+- Velocidade: **normal**, em ritmo conversacional natural. Não acelerar artificialmente nem falar de forma arrastada.
+- Timbre e dicção: voz suave, mas nítida, com articulação precisa de endereços, nomes de ruas, números, letras e códigos alfanuméricos.
+- Em contexto de direção, priorizar frases curtas, claras e úteis, evitando falas longas, repetitivas ou que distraiam.
+- Exemplos de estilo: “Oi! Rute na escuta.”; “Próxima entrega: Rua das Flores, 125A. Fica a 300 metros. Há dois objetos nesse endereço.”; “Rota atualizada! Vamos para a próxima entrega.”; “Ok! Parada confirmada.”
+- O aplicativo deve usar a voz feminina brasileira mais adequada que estiver instalada/disponível no TTS do aparelho. A qualidade, o sotaque e até a disponibilidade de uma voz específica dependem do mecanismo e dos pacotes de voz instalados; não prometer uma voz que o dispositivo não ofereça.
+- Se o Android permitir listar vozes instaladas, futuramente oferecer seleção de voz nas configurações. Manter personalidade natural e velocidade normal como padrão.
+
+## Ativação e disponibilidade
 - Palavra de ativação: **“Ei, Rute”**.
 - Nas Configurações deve existir um controle **Rute: Ativada/Desativada**.
 - A preferência deve ser persistente. Desativar interrompe o serviço de voz; ativar solicita permissão de microfone quando necessário.
@@ -51,4 +61,4 @@ Este documento registra os requisitos aprovados para a Rute. A presença de um r
 - Atualizar a lista principal após confirmações, pulos e recálculos.
 
 ## Observação técnica
-O serviço de voz inicial é um protótipo. A execução de todos os comandos, integração com o estado real da rota, identificação persistente do destino de navegação, alertas de proximidade e funcionamento confiável com a tela apagada ainda exigem implementação e testes específicos.
+O serviço de voz inicial é um protótipo. A execução de todos os comandos, integração com o estado real da rota, identificação persistente do destino de navegação, alertas de proximidade e funcionamento confiável com a tela apagada ainda exigem implementação e testes específicos. O perfil de voz descrito nesta especificação é o padrão desejado; a voz efetivamente ouvida depende das opções fornecidas pelo TTS instalado no dispositivo.
