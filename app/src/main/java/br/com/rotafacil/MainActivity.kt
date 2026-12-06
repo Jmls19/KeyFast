@@ -1090,7 +1090,11 @@ class MainActivity : Activity() {
 
     private fun onDeliveryListLoaded(routeId: String, found: List<Delivery>) {
         // Uma carga nova reabre os pontos diários; "+ Carga" mantém o mesmo ciclo.
-        if (!appendNextLoad) startNewDailyLoad()
+        if (!appendNextLoad) {
+            startNewDailyLoad()
+            // Uma carga nova inicia novamente pela referência inicial cadastrada.
+            prefs.edit().remove("route_gps_origin_" + routeId).apply()
+        }
         val combined=if(appendNextLoad) deliveries.toList()+found else found
         val unique=linkedMapOf<String,Delivery>()
         combined.forEach { item ->
@@ -1139,9 +1143,10 @@ class MainActivity : Activity() {
             return
         }
 
-        // As referências cadastradas definem permanentemente o circuito planejado:
-        // a inicial é sempre a origem e a final é sempre o destino. O GPS não substitui
-        // essas âncoras, mesmo quando o usuário recalcula durante a distribuição.
+        // O primeiro cálculo de cada carga usa a referência inicial cadastrada.
+        // Depois de uma atualização manual, o GPS passa a ser a origem dos recálculos.
+        // A referência final cadastrada permanece como destino do circuito.
+        val useGpsAsOrigin = prefs.getBoolean("route_gps_origin_" + route.id, false)
         if (route.startStreet.isBlank() || route.endStreet.isBlank()) {
             Toast.makeText(this, "Cadastre a referência inicial e a referência final do roteiro antes de calcular.", Toast.LENGTH_LONG).show()
             return
@@ -1162,9 +1167,13 @@ class MainActivity : Activity() {
                     location.longitude in -180.0..180.0
             }?.let { it.latitude to it.longitude }
         } else null
+        if (useGpsAsOrigin && userOrigin == null) {
+            Toast.makeText(this, "Aguardando uma posição GPS atual para atualizar a rota. Tente novamente quando o sinal estiver disponível.", Toast.LENGTH_LONG).show()
+            return
+        }
         userStopDistances.clear()
         distanceLookupRunning = true
-        Toast.makeText(this, "Atualizando distâncias a partir da sua localização...", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, if (useGpsAsOrigin) "Atualizando rota a partir do GPS..." else "Calculando a rota a partir da referência inicial...", Toast.LENGTH_SHORT).show()
         Thread {
             try {
                 val geocoder = android.location.Geocoder(this, Locale("pt", "BR"))
@@ -1285,8 +1294,11 @@ class MainActivity : Activity() {
                 val endKey = "route-end:" + route.id
                 val endPoint = geocode(endKey, route.endStreet, route.endNumber, route.endCep)
                     ?: throw IllegalStateException("Não consegui localizar a referência final cadastrada. Confira o endereço e o CEP.")
-                val originPoint = geocode("route-start:" + route.id, route.startStreet, route.startNumber, route.startCep)
+                val registeredStartPoint = geocode("route-start:" + route.id, route.startStreet, route.startNumber, route.startCep)
                     ?: throw IllegalStateException("Não consegui localizar a referência inicial cadastrada. Confira o logradouro, número e CEP.")
+                val originPoint = if (useGpsAsOrigin) {
+                    userOrigin ?: throw IllegalStateException("A posição GPS atual não está disponível para iniciar este recálculo.")
+                } else registeredStartPoint
 
                 data class RouteNode(val key: String, val point: Pair<Double, Double>, val fixed: FixedStop?)
                 val nodes = mutableListOf<RouteNode>()
@@ -1891,6 +1903,7 @@ class MainActivity : Activity() {
         locationPanel.addView(locationText, LinearLayout.LayoutParams(0, -2, 1f))
         locationPanel.addView(modernButton("➤  Atualizar", {
             if (hasLocationPermission()) {
+                selected?.let { prefs.edit().putBoolean("route_gps_origin_" + it.id, true).apply() }
                 centerMapOnCurrentLocation()
                 refreshStopDistances()
             } else requestMapLocationPermission()
