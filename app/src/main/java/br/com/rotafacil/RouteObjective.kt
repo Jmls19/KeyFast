@@ -15,3 +15,18 @@ internal fun routeObjectiveCost(
         latenessMinutes.coerceAtLeast(0.0) * 10_000.0 +
         elapsedMinutes.coerceAtLeast(0.0)
 }
+
+
+/**
+ * Penaliza o reaproveitamento de segmentos viários no mesmo percurso.
+ * O cumprimento das janelas dos pontos diários continua sendo prioridade
+ * absoluta; depois disso, evitar retornar por ruas já percorridas vale
+ * mais do que pequenas economias de tempo.
+ */
+internal fun routeRoadReusePenalty(
+    repeatedSegments: Int,
+    prematureAnchorPassages: Int
+): Double {
+    return repeatedSegments.coerceAtLeast(0) * 20.0 +
+        prematureAnchorPassages.coerceAtLeast(0) * 500.0
+}
