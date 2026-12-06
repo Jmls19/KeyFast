@@ -1294,11 +1294,12 @@ class MainActivity : Activity() {
                 val endKey = "route-end:" + route.id
                 val endPoint = geocode(endKey, route.endStreet, route.endNumber, route.endCep)
                     ?: throw IllegalStateException("Não consegui localizar a referência final cadastrada. Confira o endereço e o CEP.")
-                val registeredStartPoint = geocode("route-start:" + route.id, route.startStreet, route.startNumber, route.startCep)
-                    ?: throw IllegalStateException("Não consegui localizar a referência inicial cadastrada. Confira o logradouro, número e CEP.")
                 val originPoint = if (useGpsAsOrigin) {
                     userOrigin ?: throw IllegalStateException("A posição GPS atual não está disponível para iniciar este recálculo.")
-                } else registeredStartPoint
+                } else {
+                    geocode("route-start:" + route.id, route.startStreet, route.startNumber, route.startCep)
+                        ?: throw IllegalStateException("Não consegui localizar a referência inicial cadastrada. Confira o logradouro, número e CEP.")
+                }
 
                 data class RouteNode(val key: String, val point: Pair<Double, Double>, val fixed: FixedStop?)
                 val nodes = mutableListOf<RouteNode>()
