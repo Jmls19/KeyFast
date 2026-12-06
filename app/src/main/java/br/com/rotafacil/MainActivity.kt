@@ -1181,7 +1181,7 @@ class MainActivity : Activity() {
 
                 // O histórico geográfico é global: aproveita confirmações de todas as rotas.
                 // Sequência, horários e hábitos continuam filtrados pela rota em seus próprios módulos.
-                val coordinateSamples = mutableMapOf<String, MutableList<Triple<Double, Double, Double>>>()
+                val coordinateSamples = mutableMapOf<String, MutableList<GeoCoordinateSample>>()
                 for (i in 0 until confirmations.length()) {
                     val record = confirmations.optJSONObject(i) ?: continue
                     val lat = record.optDouble("latitude", Double.NaN)
@@ -1191,16 +1191,11 @@ class MainActivity : Activity() {
                     if (address.isBlank() || !lat.isFinite() || !lon.isFinite() ||
                         lat !in -90.0..90.0 || lon !in -180.0..180.0 || accuracy > 50.0) continue
                     val sharedKey = sharedCoordinateKey(address, record.optString("number"), record.optString("cep"))
-                    coordinateSamples.getOrPut(sharedKey) { mutableListOf() }.add(Triple(lat, lon, accuracy))
+                    coordinateSamples.getOrPut(sharedKey) { mutableListOf() }
+                        .add(GeoCoordinateSample(lat, lon, accuracy))
                 }
                 coordinateSamples.forEach { (key, samples) ->
-                    val weights = samples.map { 1.0 / (it.third.coerceAtLeast(5.0) * it.third.coerceAtLeast(5.0)) }
-                    val totalWeight = weights.sum()
-                    if (totalWeight > 0.0) {
-                        val latitude = samples.indices.sumOf { samples[it].first * weights[it] } / totalWeight
-                        val longitude = samples.indices.sumOf { samples[it].second * weights[it] } / totalWeight
-                        stopCoordinates[key] = latitude to longitude
-                    }
+                    estimateStoredCoordinate(samples)?.let { stopCoordinates[key] = it }
                 }
 
                 pendingGroups.forEach { (key, group) ->
@@ -1219,13 +1214,7 @@ class MainActivity : Activity() {
                     }
                     if (stopCoordinates[key] == null) {
                         val historical = coordinateSamples[sharedKey]?.let { samples ->
-                            val weights = samples.map { 1.0 / (it.third.coerceAtLeast(5.0) * it.third.coerceAtLeast(5.0)) }
-                            val totalWeight = weights.sum()
-                            if (totalWeight > 0.0) {
-                                val latitude = samples.indices.sumOf { samples[it].first * weights[it] } / totalWeight
-                                val longitude = samples.indices.sumOf { samples[it].second * weights[it] } / totalWeight
-                                latitude to longitude
-                            } else null
+                            estimateStoredCoordinate(samples)
                         }
                         if (historical != null) {
                             stopCoordinates[sharedKey] = historical
