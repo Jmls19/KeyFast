@@ -1122,17 +1122,23 @@ class MainActivity : Activity() {
             return
         }
 
-        // A posição atual do aparelho é sempre a referência do cálculo e das distâncias
-        // exibidas nos cartões; o início cadastrado continua sendo uma referência da rota,
-        // mas nunca substitui o GPS como origem de uma atualização.
-        if (!hasLocationPermission()) {
+        // Antes de iniciar a distribuição, o planejamento parte da referência inicial
+        // cadastrada. Durante uma distribuição ativa, o GPS atual passa a ser a origem
+        // operacional para recalcular apenas o trecho que ainda falta percorrer.
+        val distributionInProgress = activeRoute?.id == route.id
+        if (distributionInProgress && !hasLocationPermission()) {
             requestPermissions(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION), 734)
             return
         }
         val gpsOrigin = currentDeviceLocation()
-        if (gpsOrigin == null || System.currentTimeMillis() - gpsOrigin.time > 10L * 60L * 1000L) {
+        if (distributionInProgress && (gpsOrigin == null ||
+                System.currentTimeMillis() - gpsOrigin.time > 10L * 60L * 1000L)) {
             Toast.makeText(this, "Não consegui obter uma posição GPS atualizada. Ative o GPS e tente novamente.", Toast.LENGTH_LONG).show()
             centerMapOnCurrentLocation()
+            return
+        }
+        if (!distributionInProgress && route.startStreet.isBlank() && gpsOrigin == null) {
+            Toast.makeText(this, "Cadastre o ponto inicial do roteiro ou permita acesso ao GPS.", Toast.LENGTH_LONG).show()
             return
         }
 
@@ -1271,7 +1277,16 @@ class MainActivity : Activity() {
                 val endKey = "route-end:" + route.id
                 val endPoint = geocode(endKey, route.endStreet, route.endNumber, route.endCep)
                     ?: throw IllegalStateException("Não consegui localizar a referência final cadastrada. Confira o endereço e o CEP.")
-                val originPoint = gpsOrigin.latitude to gpsOrigin.longitude
+                val originPoint = if (distributionInProgress) {
+                    val current = gpsOrigin ?: throw IllegalStateException("A posição GPS atual não está disponível.")
+                    current.latitude to current.longitude
+                } else if (route.startStreet.isNotBlank()) {
+                    geocode("route-start:" + route.id, route.startStreet, route.startNumber, route.startCep)
+                        ?: throw IllegalStateException("Não consegui localizar a referência inicial cadastrada. Confira o logradouro, número e CEP.")
+                } else {
+                    val current = gpsOrigin ?: throw IllegalStateException("Cadastre o ponto inicial do roteiro.")
+                    current.latitude to current.longitude
+                }
 
                 data class RouteNode(val key: String, val point: Pair<Double, Double>, val fixed: FixedStop?)
                 val nodes = mutableListOf<RouteNode>()
@@ -1635,6 +1650,42 @@ class MainActivity : Activity() {
                         improved = true
                     }
                 }
+                // Or-opt: além de inverter trechos (2-opt), reposiciona blocos curtos
+                // de 1 a 3 paradas sem inverter sua ordem interna. Isso corrige situações
+                // em que uma sequência local está boa, mas o bloco inteiro está no lugar errado.
+                // A matriz é dirigida e cada candidato respeita horários e conclusão regional.
+                var orOptPass = 0
+                var orOptImproved = true
+                while (orOptImproved && orOptPass < 6 && order.size >= 3) {
+                    orOptImproved = false
+                    orOptPass++
+                    var bestOrOptOrder: List<Int>? = null
+                    var bestOrOptScore = bestScore
+                    for (blockLength in 1..minOf(3, order.size - 1)) {
+                        for (blockStart in 0..(order.size - blockLength)) {
+                            val block = order.subList(blockStart, blockStart + blockLength).toList()
+                            val remainder = order.toMutableList().apply {
+                                subList(blockStart, blockStart + blockLength).clear()
+                            }
+                            for (insertAt in 0..remainder.size) {
+                                if (insertAt == blockStart) continue
+                                val candidate = remainder.toMutableList().apply { addAll(insertAt, block) }
+                                val score = evaluateWithRegions(candidate)
+                                if (score.cost + 0.01 < bestOrOptScore.cost) {
+                                    bestOrOptScore = score
+                                    bestOrOptOrder = candidate
+                                }
+                            }
+                        }
+                    }
+                    if (bestOrOptOrder != null) {
+                        order.clear()
+                        order.addAll(bestOrOptOrder)
+                        bestScore = bestOrOptScore
+                        orOptImproved = true
+                    }
+                }
+
                 // Regra antirretorno: se o traçado viário final reutiliza ruas já
                 // percorridas, testa alternativas 2-opt e penaliza cada segmento repetido.
                 var roadPattern = runCatching { analyzeRoadPattern(order) }.getOrDefault(RoadPattern(0, 0))
@@ -1667,8 +1718,8 @@ class MainActivity : Activity() {
                 var matrixCurrent = 0
                 order.forEachIndexed { sequence, nodeIndex ->
                     val target = nodeIndex + 1
-                    // Cada cartão mostra a distância viária desde a posição GPS atual,
-                    // e não a distância acumulada desde a parada anterior.
+                    // Cada cartão mostra a distância viária desde a origem usada neste
+                    // cálculo: referência inicial no planejamento ou GPS durante a distribuição.
                     val row = distances.optJSONArray(0)
                     val meters = row?.optDouble(target, Double.NaN) ?: Double.NaN
                     val node = nodes[nodeIndex]
