@@ -955,17 +955,17 @@ class MainActivity : Activity() {
         val address = EditText(this).apply { hint = "Logradouro"; setText(existing?.address ?: "") }
         val number = EditText(this).apply { hint = "Número"; setText(existing?.number ?: "") }
         val cep = EditText(this).apply { hint = "CEP"; setText(existing?.cep ?: ""); inputType = 2 }
-        val startTime = EditText(this).apply { hint = "Horário previsto (HH:MM)"; setText(existing?.startTime ?: "08:00"); inputType = android.text.InputType.TYPE_CLASS_DATETIME or android.text.InputType.TYPE_DATETIME_VARIATION_TIME }
-        val endTime = EditText(this).apply { hint = "Limite de chegada (HH:MM)"; setText(existing?.endTime ?: "09:00"); inputType = android.text.InputType.TYPE_CLASS_DATETIME or android.text.InputType.TYPE_DATETIME_VARIATION_TIME }
+        val startTime = EditText(this).apply { hint = "Início da janela (HH:MM)"; setText(existing?.startTime ?: "08:00"); inputType = android.text.InputType.TYPE_CLASS_DATETIME or android.text.InputType.TYPE_DATETIME_VARIATION_TIME }
+        val endTime = EditText(this).apply { hint = "Fim da janela (HH:MM)"; setText(existing?.endTime ?: "09:00"); inputType = android.text.InputType.TYPE_CLASS_DATETIME or android.text.InputType.TYPE_DATETIME_VARIATION_TIME }
         val mapButton = modernButton("⌖  Escolher no Google Maps", { launchGoogleMapsPicker("Ponto diário", existing?.let { stopCoordinates["fixed:" + it.id] }, "fixed:" + (existing?.id ?: pendingNewDailyPointId)) }, true)
-        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(6), dp(18), 0); addView(name); addView(address); addView(number); addView(cep); addView(mapButton); addView(label("PREVISÃO DE CHEGADA", 11f, blue, true)); addView(startTime); addView(endTime) }
+        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(6), dp(18), 0); addView(name); addView(address); addView(number); addView(cep); addView(mapButton); addView(label("JANELA DE CHEGADA", 11f, blue, true)); addView(startTime); addView(endTime) }
         AlertDialog.Builder(dialogContext()).setTitle(if (existing == null) "Novo ponto diário" else "Editar ponto diário").setView(form)
             .setNegativeButton("Cancelar", null).setPositiveButton("Salvar") { _, _ ->
                 val start = startTime.text.toString().trim()
                 val end = endTime.text.toString().trim()
                 if (routeId.isNullOrBlank()) { Toast.makeText(this, "Selecione uma rota para cadastrar o ponto diário.", Toast.LENGTH_LONG).show(); return@setPositiveButton }
                 if (name.text.isBlank() || address.text.isBlank() || number.text.isBlank() || (!Regex("^(?:[01][0-9]|2[0-3]):[0-5][0-9]$").matches(start) || !Regex("^(?:[01][0-9]|2[0-3]):[0-5][0-9]$").matches(end) || start >= end)) {
-                    Toast.makeText(this, "Informe nome, endereço, número e uma previsão válida (horário previsto antes do limite).", Toast.LENGTH_LONG).show(); return@setPositiveButton
+                    Toast.makeText(this, "Informe nome, endereço, número e uma janela válida (início antes do fim).", Toast.LENGTH_LONG).show(); return@setPositiveButton
                 }
                 val item = FixedStop(existing?.id ?: pendingNewDailyPointId, routeId.orEmpty(), name.text.toString().trim(), address.text.toString().trim(), number.text.toString().trim(), cep.text.toString().trim(), start, end)
                 fixedStops.removeAll { it.id == item.id }; fixedStops.add(item); saveData(); render()
