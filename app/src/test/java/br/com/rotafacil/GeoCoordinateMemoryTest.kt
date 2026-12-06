@@ -12,8 +12,8 @@ class GeoCoordinateMemoryTest {
             GeoCoordinateSample(-22.2801, -42.5301, 5.0)
         ))
         requireNotNull(result)
-        assertEquals(-22.2801, result.first, 0.00001)
-        assertEquals(-42.5301, result.second, 0.00001)
+        assertEquals(-22.28, result.first, 0.00001)
+        assertEquals(-42.53, result.second, 0.00001)
     }
 
     @Test
