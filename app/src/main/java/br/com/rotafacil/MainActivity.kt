@@ -110,6 +110,9 @@ class MainActivity : Activity() {
                 content.post { refreshStopDistances() }
             } else if (previous == null) {
                 lastAutoRecalcLocation = android.location.Location(location)
+                if (userStopDistances.isEmpty() && !distanceLookupRunning) {
+                    content.post { refreshStopDistances() }
+                }
             }
         }
     }
@@ -143,7 +146,7 @@ class MainActivity : Activity() {
         val previous = lastAutoRecalcLocation
         val moved = location != null && previous != null && previous.distanceTo(location) >= 150f
         val retryPending = route != null && prefs.getBoolean("route_recalc_pending_" + route.id, false)
-        if (route != null && location != null && (moved || retryPending) &&
+        if (route != null && location != null && (moved || retryPending || userStopDistances.isEmpty()) &&
             System.currentTimeMillis() - lastAutoRecalcAt >= 120000L &&
             !distanceLookupRunning && (stopOrder.isNotEmpty() || retryPending)) {
             lastAutoRecalcAt = System.currentTimeMillis()
