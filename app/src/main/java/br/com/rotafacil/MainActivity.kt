@@ -872,11 +872,39 @@ class MainActivity : Activity() {
         else { prefs.edit().putBoolean("location_enabled",true).apply(); showSettingsDialog() }
     }
 
-    private fun chooseNewLoad() {
-        val routeId = selectedRouteId ?: run { Toast.makeText(this, "Selecione um roteiro primeiro.", Toast.LENGTH_LONG).show(); return }
-        showStyledMenu("Novo carregamento", listOf("Carregar PDF", "Colar lista")) { which ->
-            if (which == 0) choosePdf(routeId) else pasteDeliveriesDialog()
+    // Centraliza a abertura do seletor de PDF. Nunca cria uma rota automaticamente
+    // como efeito colateral de tocar em Carregar PDF ou + Carga.
+    private fun startPdfLoad(append: Boolean) {
+        appendNextLoad = append
+        val routeId = selectedRouteId?.takeIf { id -> routes.any { it.id == id } }
+        if (routeId != null) {
+            importRouteId = routeId
+            choosePdf(routeId)
+            return
         }
+
+        if (routes.isEmpty()) {
+            appendNextLoad = false
+            Toast.makeText(this, "Nenhuma rota cadastrada. Abra Rotas para cadastrar ou importar uma rota.", Toast.LENGTH_LONG).show()
+            routesPageDialog()
+            return
+        }
+
+        showActiveRouteSelector { selectedId ->
+            selectedRouteId = selectedId
+            activeRoute = routes.firstOrNull { it.id == selectedId }
+            loadDeliveriesForRoute(selectedId)
+            prefs.edit().putString("selected_route_id", selectedId).apply()
+            stopDistances.clear()
+            userStopDistances.clear()
+            stopOrder.clear()
+            importRouteId = selectedId
+            choosePdf(selectedId)
+        }
+    }
+
+    private fun chooseNewLoad() {
+        startPdfLoad(append = true)
     }
 
     private fun finishCurrentRoute() {
@@ -2278,15 +2306,7 @@ class MainActivity : Activity() {
             showReportsDialog()
         }
         shortcut("▣", "Carga", navy) {
-            val options = arrayOf("Carregar PDF", "Colar lista", "+ Carga", "Finalizar rota")
-            showStyledMenu("Carga", options.toList()) { which ->
-                when (which) {
-                    0 -> if (selectedRouteId == null) addRoute() else choosePdf(selectedRouteId)
-                    1 -> if (selectedRouteId == null) addRoute() else pasteDeliveriesDialog()
-                    2 -> chooseNewLoad()
-                    3 -> finishCurrentRoute()
-                }
-            }
+            showLoadMenu()
         }
         shortcut("⌖", "Mapa", Color.rgb(40, 170, 120)) { openOverviewMap() }
         content.addView(shortcuts, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(3) })
@@ -2294,7 +2314,7 @@ class MainActivity : Activity() {
 
     }
 
-    private fun showActiveRouteSelector() {
+    private fun showActiveRouteSelector(onSelected: ((String) -> Unit)? = null) {
         val ordered=routes.sortedWith(compareBy<RoutePlan>{it.name.trim().toIntOrNull()?:Int.MAX_VALUE}.thenBy{it.name.trim().lowercase(Locale.ROOT)})
         if(ordered.isEmpty()){Toast.makeText(this,"Cadastre ou importe uma rota primeiro.",Toast.LENGTH_SHORT).show();return}
         val dialog=android.app.Dialog(dialogContext())
@@ -2307,7 +2327,11 @@ class MainActivity : Activity() {
                 prefs.edit().putString("selected_route_id",route.id).apply()
                 loadDeliveriesForRoute(route.id);stopDistances.clear();userStopDistances.clear();stopOrder.clear()
                 dialog.dismiss();render()
-                if(prefs.getBoolean("location_enabled",true)&&hasLocationPermission()&&deliveries.any{!it.completed}) content.post{refreshStopDistances()}
+                if (onSelected != null) {
+                    onSelected(route.id)
+                } else if(prefs.getBoolean("location_enabled",true)&&hasLocationPermission()&&deliveries.any{!it.completed}) {
+                    content.post{refreshStopDistances()}
+                }
             },route.id==selectedRouteId),LinearLayout.LayoutParams(-1,dp(48)).apply{bottomMargin=dp(7)})
         }
         box.addView(ScrollView(this).apply{addView(list)},LinearLayout.LayoutParams(-1,0,1f))
@@ -2317,8 +2341,13 @@ class MainActivity : Activity() {
     }
 
     private fun showLoadMenu() {
-        showStyledMenu("Carga",listOf("Carregar PDF","Colar Lista","+ Carga","Finalizar Rota")) { which ->
-            when(which) { 0 -> {appendNextLoad=false;choosePdf(selectedRouteId)};1 -> {appendNextLoad=false;pasteDeliveriesDialog()};2 -> {appendNextLoad=true;choosePdf(selectedRouteId)};3 -> finishCurrentRoute() }
+        showStyledMenu("Carga", listOf("Carregar PDF", "Colar lista", "+ Carga", "Finalizar rota")) { which ->
+            when (which) {
+                0 -> startPdfLoad(append = false)
+                1 -> { appendNextLoad = false; pasteDeliveriesDialog() }
+                2 -> startPdfLoad(append = true)
+                3 -> finishCurrentRoute()
+            }
         }
     }
 
