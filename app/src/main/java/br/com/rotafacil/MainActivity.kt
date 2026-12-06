@@ -817,18 +817,42 @@ class MainActivity : Activity() {
     }
 
     private fun showSettingsDialog() {
-        val locationEnabled=prefs.getBoolean("location_enabled",true)
-        showStyledMenu("Configurações",listOf(
-            "Localização: "+if(locationEnabled) "Ligada" else "Desligada",
-            "Comando de Voz",
-            "Tema: "+if(darkTheme) "Escuro" else "Claro"
+        val locationEnabled = prefs.getBoolean("location_enabled", true)
+        val ruteEnabled = prefs.getBoolean("rute_enabled", false)
+        showStyledMenu("Configurações", listOf(
+            "Localização: " + if (locationEnabled) "Ligada" else "Desligada",
+            "Rute: " + if (ruteEnabled) "Ativada" else "Desativada",
+            "Tema: " + if (darkTheme) "Escuro" else "Claro"
         )) { which ->
-            when(which) {
-                0 -> if(locationEnabled && !hasLocationPermission()) requestLocationPermissionForSetting() else toggleLocationMode()
-                1 -> Toast.makeText(this,"Comando de voz será implementado futuramente.",Toast.LENGTH_LONG).show()
-                2 -> { prefs.edit().putBoolean("dark_theme",!darkTheme).apply(); render(); showSettingsDialog() }
+            when (which) {
+                0 -> if (locationEnabled && !hasLocationPermission()) requestLocationPermissionForSetting() else toggleLocationMode()
+                1 -> toggleRute()
+                2 -> { prefs.edit().putBoolean("dark_theme", !darkTheme).apply(); render(); showSettingsDialog() }
             }
         }
+    }
+
+    private fun toggleRute() {
+        val enabled = prefs.getBoolean("rute_enabled", false)
+        if (enabled) {
+            prefs.edit().putBoolean("rute_enabled", false).apply()
+            stopService(Intent(this, VoiceWakeService::class.java))
+            Toast.makeText(this, "Rute desativada.", Toast.LENGTH_SHORT).show()
+            showSettingsDialog()
+            return
+        }
+        prefs.edit().putBoolean("rute_enabled", true).apply()
+        val routeId = activeRoute?.id ?: selectedRouteId
+        if (android.os.Build.VERSION.SDK_INT >= 23 &&
+            checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            if (routeId != null) startRouteId = routeId
+            requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 737)
+        } else if (!routeId.isNullOrBlank()) {
+            startVoiceWakeService(routeId)
+        } else {
+            Toast.makeText(this, "Rute ativada. Ela começará a ouvir quando você iniciar uma rota.", Toast.LENGTH_LONG).show()
+        }
+        showSettingsDialog()
     }
 
     private fun toggleLocationMode() {
@@ -2856,11 +2880,15 @@ class MainActivity : Activity() {
         if (loc == null) { Toast.makeText(this, "GPS sem posição recente. Ative a localização e tente novamente.", Toast.LENGTH_LONG).show(); return }
         activeRoute = route
         saveGpsSample(route.id, loc)
-        if (android.os.Build.VERSION.SDK_INT >= 23 &&
-            checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 736)
+        if (prefs.getBoolean("rute_enabled", false)) {
+            if (android.os.Build.VERSION.SDK_INT >= 23 &&
+                checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 736)
+            } else {
+                startVoiceWakeService(route.id)
+            }
         } else {
-            startVoiceWakeService(route.id)
+            stopService(Intent(this, VoiceWakeService::class.java))
         }
         val serviceIntent = Intent(this, GpsLearningService::class.java).putExtra("route_id", route.id)
         if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(serviceIntent) else startService(serviceIntent)
@@ -2868,6 +2896,7 @@ class MainActivity : Activity() {
     }
 
     private fun startVoiceWakeService(routeId: String) {
+        if (!prefs.getBoolean("rute_enabled", false)) return
         val intent = Intent(this, VoiceWakeService::class.java).putExtra("route_id", routeId)
         runCatching {
             if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
@@ -2977,11 +3006,21 @@ class MainActivity : Activity() {
             val route = routes.firstOrNull { it.id == startRouteId }
             if (ok && route != null) locateAndOpenMaps(route) else Toast.makeText(this, "Permissão de localização necessária.", Toast.LENGTH_LONG).show()
         } else if (requestCode == 736) {
-            if (grantResults.any { it == android.content.pm.PackageManager.PERMISSION_GRANTED }) {
+            if (grantResults.any { it == android.content.pm.PackageManager.PERMISSION_GRANTED } &&
+                prefs.getBoolean("rute_enabled", false)) {
                 startRouteId?.let { startVoiceWakeService(it) }
             } else {
-                Toast.makeText(this, "Microfone não autorizado. A rota continuará sem o gatilho de voz.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Microfone não autorizado. A rota continuará sem a Rute.", Toast.LENGTH_LONG).show()
             }
+        } else if (requestCode == 737) {
+            if (grantResults.any { it == android.content.pm.PackageManager.PERMISSION_GRANTED }) {
+                (activeRoute?.id ?: startRouteId ?: selectedRouteId)?.let { startVoiceWakeService(it) }
+                Toast.makeText(this, "Rute ativada.", Toast.LENGTH_SHORT).show()
+            } else {
+                prefs.edit().putBoolean("rute_enabled", false).apply()
+                Toast.makeText(this, "Permissão do microfone negada. Rute permanece desativada.", Toast.LENGTH_LONG).show()
+            }
+            showSettingsDialog()
         } else if (requestCode == 732) {
             if (grantResults.any { it == android.content.pm.PackageManager.PERMISSION_GRANTED }) centerMapOnCurrentLocation()
             else Toast.makeText(this, "Permita o acesso à localização para mostrar onde você está no mapa.", Toast.LENGTH_LONG).show()
