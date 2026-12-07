@@ -116,7 +116,10 @@ class MainActivity : Activity() {
             val response = handleVoiceCommand(command)
             val normalized = voiceNormalize(command)
             val priority = if (normalized == "chegamos" || normalized.startsWith("navegar") ||
-                normalized == "atualizar" || normalized == "atualizar rota") 1 else 2
+                normalized == "atualizar" || normalized == "atualizar rota" ||
+                normalized.startsWith("confirmar ") || normalized == "pular" ||
+                normalized == "pular essa" || normalized == "cancelar navegacao" ||
+                normalized == "voltar" || normalized == "voltar uma") 1 else 2
             sendBroadcast(Intent(VoiceWakeService.ACTION_RESPONSE).setPackage(packageName)
                 .putExtra("request_id", requestId).putExtra("response", response)
                 .putExtra("priority", priority).putExtra("ttl_ms", 60000L))
