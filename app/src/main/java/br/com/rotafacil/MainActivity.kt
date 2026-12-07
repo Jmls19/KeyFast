@@ -3246,7 +3246,7 @@ class MainActivity : Activity() {
             return "Preciso que você diga sim para confirmar ou não para cancelar."
         }
 
-        if (command == "atualizar" || command == "atualizar rota") {
+        if (command in setOf("atualizar", "atualizar rota", "recalcular", "recalcular rota", "atualiza a rota")) {
             if (!prefs.getBoolean("location_enabled", true)) {
                 return "A localização está desativada no Rota Fácil. Ative-a nas configurações para atualizar a rota pelo GPS."
             }
@@ -3260,18 +3260,21 @@ class MainActivity : Activity() {
             return "Atualizando sua rota a partir da sua localização atual."
         }
 
-        if (command == "proxima" || command == "proxima parada" || command == "repetir" ||
-            command.contains("qual o proximo endereco") || command.contains("proxima parada")) {
+        if (command in setOf("proxima", "proxima parada", "repetir", "repetir proxima", "qual a proxima", "qual e a proxima", "qual o proximo endereco") ||
+            command.contains("qual o proximo endereco") || command.contains("proxima parada") ||
+            command.contains("qual e o proximo") || command.contains("me fala a proxima")) {
             val next = stops.firstOrNull() ?: return "Parabéns! Todas as entregas e pontos diários da rota foram concluídos."
             val distance = userStopDistances[next.key]?.let { distanceLabel(it) } ?: "distância indisponível"
-            if (command.contains("qual o proximo endereco")) return "A próxima parada é " + next.address + "."
+            if (command.contains("qual o proximo endereco") || command.contains("qual e o proximo") || command.contains("qual a proxima") || command.contains("me fala a proxima")) return "A próxima parada é " + next.address + "."
             val objectText = if (next.objectCount > 0) " Há " + next.objectCount + " objetos nesse endereço." else ""
             return "A próxima parada é " + next.address + ". Fica a " + distance + "." + objectText
         }
 
-        if (command == "navegar" || command.startsWith("navegar para ")) {
+        val navigationPrefixes = listOf("navegar para ", "navega para ", "ir para ", "vamos para ", "me leva para ", "me leve para ", "seguir para ")
+        val navigationPrefix = navigationPrefixes.firstOrNull { command.startsWith(it) }
+        if (command == "navegar" || command == "navega" || command == "ir" || navigationPrefix != null) {
             if (stops.isEmpty()) return "Não há paradas pendentes para navegar."
-            val phrase = command.removePrefix("navegar para ").trim()
+            val phrase = navigationPrefix?.let { command.removePrefix(it).trim() }.orEmpty()
             val target = if (phrase.isBlank()) stops.first()
                 else phrase.toIntOrNull()?.takeIf { it in 1..5 }?.let { stops.getOrNull(it - 1) }
                     ?: stops.firstOrNull { voiceNormalize(it.address).contains(phrase) }
@@ -3289,7 +3292,7 @@ class MainActivity : Activity() {
             return "Vamos lá! Navegando para a parada " + position + ": " + target.address + "."
         }
 
-        if (command == "chegamos") {
+        if (command in setOf("chegamos", "cheguei", "estou aqui", "chegamos aqui", "cheguei no endereco", "cheguei ao destino")) {
             val key = prefs.getString("active_navigation_stop_key", "").orEmpty()
             if (key.isBlank()) return "Não há um destino de navegação ativo. Diga navegar para uma parada primeiro."
             val target = stops.firstOrNull { it.key == key }
@@ -3312,7 +3315,7 @@ class MainActivity : Activity() {
                 "? Diga sim para confirmar ou não para cancelar."
         }
 
-        if (command == "pular essa" || command == "pular") {
+        if (command in setOf("pular essa", "pular", "deixa essa", "deixar essa para depois", "passar essa", "proxima entrega")) {
             if (stops.isEmpty()) return "Não há paradas pendentes para pular."
             persistVoiceStopOrder(stops.drop(1) + listOf(stops.first()))
             render()
@@ -3332,19 +3335,19 @@ class MainActivity : Activity() {
             return "Destino ativo da Rute cancelado. Se o Google Maps estiver aberto, encerre a navegação nele. A entrega continua pendente na sua rota."
         }
 
-        if (command == "quanto falta" || command.contains("quantos objetos faltam")) {
+        if (command == "quanto falta" || command.contains("quantos objetos faltam") || command.contains("quantos objetos") || command.contains("quantas entregas faltam") || command == "o que falta") {
             val objects = stops.sumOf { it.objectCount }
             return if (stops.isEmpty()) "Parabéns! Todas as entregas e pontos diários da rota foram concluídos."
                 else "Você ainda tem " + objects + " objetos para entregar, distribuídos em " + stops.size + " paradas."
         }
 
-        if (command == "resumo da rota" || command == "resumo") {
+        if (command == "resumo da rota" || command == "resumo" || command == "como esta a rota" || command == "situacao da rota") {
             if (stops.isEmpty()) return "Sua rota foi concluída! Não há mais paradas pendentes."
             return "Você tem " + stops.size + " paradas e " + stops.sumOf { it.objectCount } +
                 " objetos restantes. A próxima parada é " + stops.first().address + "."
         }
 
-        if (command == "tem algo perto" || command == "tem alguma coisa perto") {
+        if (command in setOf("tem algo perto", "tem alguma coisa perto", "tem entrega perto", "tem parada perto", "o que tem por perto")) {
             if (reliableVoiceLocation() == null) {
                 return "Estou sem sinal de GPS confiável. Não vou informar distâncias de proximidade até a localização ser atualizada."
             }
@@ -3363,7 +3366,7 @@ class MainActivity : Activity() {
             } + "."
         }
 
-        if (command == "onde estamos" || command == "onde eu estou") {
+        if (command in setOf("onde estamos", "onde eu estou", "qual minha localizacao", "onde estou")) {
             val location = reliableVoiceLocation()
                 ?: return "Estou sem sinal de GPS confiável e não consigo determinar sua localização com segurança."
             return runCatching {
