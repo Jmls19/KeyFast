@@ -207,7 +207,8 @@ class VoiceWakeService : Service() {
     }
 
     private fun speak(message: String) {
-        tts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "rute-response-" + System.currentTimeMillis())
+        // Respostas e alertas entram na fila para não cortar uma instrução já falada.
+        tts?.speak(message, TextToSpeech.QUEUE_ADD, null, "rute-response-" + System.currentTimeMillis())
     }
 
     override fun onDestroy() {
