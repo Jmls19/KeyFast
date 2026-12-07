@@ -163,7 +163,7 @@ class VoiceWakeService : Service() {
         if (!waitingForCommand) {
             if (phrase.contains("ei rute") || phrase.contains("ei route")) {
                 waitingForCommand = true
-                tts?.speak("Estou ouvindo.", TextToSpeech.QUEUE_FLUSH, null, "wake-prompt")
+                tts?.speak("Oi! Estou ouvindo. Pode falar.", TextToSpeech.QUEUE_FLUSH, null, "wake-prompt")
             } else {
                 scheduleListening(350)
             }
