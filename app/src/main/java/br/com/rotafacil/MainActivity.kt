@@ -1943,8 +1943,19 @@ class MainActivity : Activity() {
                     .remove("route_recalc_pending_" + route.id).apply()
                 saveRoutePlanCache(route.id, estimatedMinutes.toDouble())
 
+                val approachCandidates = nodes.map { node ->
+                    val description = node.fixed?.let { fixed ->
+                        listOf(fixed.address, fixed.number, fixed.cep).filter { it.isNotBlank() }.joinToString(", ")
+                    } ?: pendingGroups[node.key]?.firstOrNull()?.let { delivery ->
+                        listOf(delivery.address, delivery.number, delivery.cep).filter { it.isNotBlank() }.joinToString(", ")
+                    }.orEmpty()
+                    val objectCount = if (node.fixed == null) pendingGroups[node.key]?.size ?: 0 else 0
+                    Triple(node.key, description, objectCount)
+                }.filter { it.second.isNotBlank() }
+
                 runOnUiThread {
                     distanceLookupRunning = false
+                    announceRoadApproachAlerts(route, approachCandidates, calculatedUserDistances)
                     render()
                     val routeMessage = when {
                         roadPattern.repeated == 0 && roadPattern.prematureAnchorPassages == 0 ->
@@ -1972,6 +1983,36 @@ class MainActivity : Activity() {
             }
         }.start()
     }
+    private fun announceRoadApproachAlerts(
+        route: RoutePlan,
+        candidates: List<Triple<String, String, Int>>,
+        roadDistances: Map<String, Float>
+    ) {
+        if (!prefs.getBoolean("rute_enabled", false) || reliableVoiceLocation() == null) return
+        val loadId = currentDailyLoadId()
+        val editor = prefs.edit()
+        val messages = mutableListOf<String>()
+        candidates.forEach { (key, address, objectCount) ->
+            val meters = roadDistances[key]?.takeIf { it.isFinite() && it >= 0f } ?: return@forEach
+            val stateKey = "rute_approach_${route.id}_${loadId}_${key.hashCode()}"
+            val previous = prefs.getFloat(stateKey, -1f)
+            if (meters <= 300f && (previous < 0f || previous > 500f)) {
+                val countText = if (objectCount > 0) " Há $objectCount objetos nesta parada." else ""
+                messages.add("Atenção! Parada a aproximadamente ${meters.toInt()} metros, em $address.$countText")
+            }
+            editor.putFloat(stateKey, meters)
+        }
+        editor.apply()
+        if (messages.isNotEmpty()) {
+            val nearbyCount = candidates.count { (key, _, _) ->
+                roadDistances[key]?.let { it.isFinite() && it in 0f..300f } == true
+            }
+            val extra = if (nearbyCount > messages.size) " Há mais ${nearbyCount - messages.size} paradas próximas neste percurso." else ""
+            sendBroadcast(Intent(VoiceWakeService.ACTION_RESPONSE).setPackage(packageName)
+                .putExtra("response", messages.joinToString(" ") + extra))
+        }
+    }
+
     private fun homePage() {
         val selected = routes.firstOrNull { it.id == selectedRouteId } ?: routes.firstOrNull()
         if (selectedRouteId == null && selected != null) selectedRouteId = selected.id
