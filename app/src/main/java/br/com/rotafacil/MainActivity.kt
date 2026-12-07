@@ -3145,6 +3145,42 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun updateRouteForVoice(route: RoutePlan) {
+        val before = prefs.getLong("route_eta_updated_" + route.id, 0L)
+        prefs.edit().putBoolean("route_gps_origin_" + route.id, true).apply()
+        centerMapOnCurrentLocation()
+        refreshStopDistances()
+        val startedAt = System.currentTimeMillis()
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        val poll = object : Runnable {
+            override fun run() {
+                if (!distanceLookupRunning) {
+                    val updatedAt = prefs.getLong("route_eta_updated_" + route.id, 0L)
+                    val pending = voicePendingStops(route)
+                    val response = when {
+                        updatedAt > before && pending.isEmpty() ->
+                            "Rota atualizada! Todas as entregas e pontos diários foram concluídos."
+                        updatedAt > before -> {
+                            val next = pending.first()
+                            val distance = userStopDistances[next.key]?.let { distanceLabel(it) } ?: "distância indisponível"
+                            val objects = if (next.objectCount > 0) " Há " + next.objectCount + " objetos nessa parada." else ""
+                            "Rota atualizada! A próxima parada é " + next.address + ". Fica a " + distance + "." + objects
+                        }
+                        else -> "Não foi possível atualizar sua rota neste momento. Sua sequência atual foi mantida. Podemos tentar novamente daqui a pouco."
+                    }
+                    sendBroadcast(Intent(VoiceWakeService.ACTION_RESPONSE).setPackage(packageName)
+                        .putExtra("response", response))
+                } else if (System.currentTimeMillis() - startedAt >= 45000L) {
+                    sendBroadcast(Intent(VoiceWakeService.ACTION_RESPONSE).setPackage(packageName)
+                        .putExtra("response", "A atualização está demorando mais que o esperado. Mantive sua rota atual e você pode tentar novamente daqui a pouco."))
+                } else {
+                    handler.postDelayed(this, 400L)
+                }
+            }
+        }
+        handler.postDelayed(poll, 400L)
+    }
+
     private fun handleVoiceCommand(rawCommand: String): String {
         val command = voiceNormalize(rawCommand)
         val route = activeRoute ?: routes.firstOrNull { it.id == selectedRouteId }
@@ -3206,10 +3242,9 @@ class MainActivity : Activity() {
             reliableVoiceLocation()
                 ?: return if (rawLocation.accuracy > 50f) "O sinal do GPS está fraco e não consigo determinar sua localização com segurança. Aguarde um pouco e tente novamente."
                     else "A localização do GPS está desatualizada. Aguarde uma posição recente e tente novamente."
-            prefs.edit().putBoolean("route_gps_origin_" + route.id, true).apply()
-            centerMapOnCurrentLocation()
-            refreshStopDistances()
-            return "Atualizando sua rota. Estou recalculando os trajetos a partir da sua localização atual."
+            if (stops.isEmpty()) return "Sua rota já está concluída! Não há paradas pendentes."
+            updateRouteForVoice(route)
+            return "Atualizando sua rota a partir da sua localização atual."
         }
 
         if (command == "proxima" || command == "proxima parada" || command == "repetir" ||
