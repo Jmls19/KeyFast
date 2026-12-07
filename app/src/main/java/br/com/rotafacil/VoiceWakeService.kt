@@ -244,7 +244,7 @@ class VoiceWakeService : Service() {
     }
 
     private fun playNextSpeech() {
-        if (speechInProgress) return
+        if (destroyed || speechInProgress) return
         val engine = tts ?: return
         while (speechQueue.isNotEmpty() && speechQueue.peek().expiresAt < System.currentTimeMillis()) {
             speechQueue.poll()
@@ -267,6 +267,7 @@ class VoiceWakeService : Service() {
 
     override fun onDestroy() {
         destroyed = true
+        speechQueue.clear()
         runCatching { unregisterReceiver(responseReceiver) }
         handler.removeCallbacksAndMessages(null)
         gpsHealthHandler.removeCallbacksAndMessages(null)
