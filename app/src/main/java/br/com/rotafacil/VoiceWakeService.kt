@@ -90,10 +90,19 @@ class VoiceWakeService : Service() {
         }
         tts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                tts?.language = Locale("pt", "BR")
-                // Perfil padrão da Rute: fala natural em português brasileiro, ritmo normal.
-                tts?.setSpeechRate(1.0f)
-                tts?.setPitch(1.0f)
+                val engine = tts ?: return@TextToSpeech
+                val brazilianVoices = engine.voices.orEmpty()
+                    .filter { it.locale.language == "pt" && it.locale.country.equals("BR", true) }
+                val preferredVoice = brazilianVoices
+                    .filter { !it.isNetworkConnectionRequired }
+                    .sortedWith(compareByDescending<android.speech.tts.Voice> { it.quality }
+                        .thenBy { if (it.name.contains("female", true) || it.name.contains("femin", true)) 0 else 1 })
+                    .firstOrNull()
+                    ?: brazilianVoices.maxByOrNull { it.quality }
+                if (preferredVoice != null) engine.voice = preferredVoice
+                else engine.language = Locale("pt", "BR")
+                engine.setSpeechRate(0.94f)
+                engine.setPitch(1.06f)
                 tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {}
                     override fun onDone(utteranceId: String?) {
@@ -165,24 +174,29 @@ class VoiceWakeService : Service() {
             .replace(Regex("\\s+"), " ")
             .trim()
 
-    private fun scheduleListening(delay: Long = 500) {
-        if (destroyed) return
+    private fun scheduleListening(delay: Long = 1000) {
+        if (destroyed || speechInProgress) return
         handler.removeCallbacksAndMessages(null)
         handler.postDelayed({ startListening() }, delay)
     }
 
+    private fun stopRecognitionSession() {
+        listeningNow = false
+        runCatching { recognizer?.cancel() }
+    }
+
     private fun startListening() {
-        if (destroyed) return
+        if (destroyed || speechInProgress || listeningNow) return
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             handler.postDelayed({ startListening() }, 5000)
             return
         }
         runCatching {
-            recognizer?.cancel()
             recognizer?.destroy()
+            listeningNow = false
             recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
                 setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: android.os.Bundle?) {}
+                    override fun onReadyForSpeech(params: android.os.Bundle?) { listeningNow = true }
                     override fun onBeginningOfSpeech() {}
                     override fun onRmsChanged(rmsdB: Float) {}
                     override fun onBufferReceived(buffer: ByteArray?) {}
@@ -190,12 +204,19 @@ class VoiceWakeService : Service() {
                     override fun onEvent(eventType: Int, params: android.os.Bundle?) {}
                     override fun onPartialResults(partialResults: android.os.Bundle?) {}
                     override fun onResults(results: android.os.Bundle?) {
+                        listeningNow = false
                         val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                             ?.firstOrNull().orEmpty()
                         processSpeech(spoken)
                     }
                     override fun onError(error: Int) {
-                        scheduleListening(if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 1200 else 650)
+                        listeningNow = false
+                        val delay = when (error) {
+                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 1800L
+                            SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 1400L
+                            else -> 1800L
+                        }
+                        scheduleListening(delay)
                     }
                 })
             }
@@ -204,10 +225,10 @@ class VoiceWakeService : Service() {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "pt-BR")
                 putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1100L)
             }
             recognizer?.startListening(request)
         }.onFailure {
@@ -222,17 +243,24 @@ class VoiceWakeService : Service() {
             return
         }
         if (!waitingForCommand) {
-            if (phrase.contains("ei rute") || phrase.contains("ei route")) {
-                waitingForCommand = true
-                tts?.speak("Oi! Estou ouvindo. Pode falar.", TextToSpeech.QUEUE_FLUSH, null, "wake-prompt")
+            val wakeWords = listOf("ei rute", "ei route", "hey rute")
+            val wakeIndex = wakeWords.map { phrase.indexOf(it) }.filter { it >= 0 }.minOrNull() ?: -1
+            if (wakeIndex >= 0) {
+                val wakePhrase = wakeWords.firstOrNull { phrase.indexOf(it) == wakeIndex }.orEmpty()
+                val commandTail = phrase.substring(wakeIndex + wakePhrase.length).trim()
+                if (commandTail.isNotBlank()) {
+                    executeCommand(commandTail)
+                } else {
+                    waitingForCommand = true
+                    speak("Oi! Pode falar, estou ouvindo.", priority = 1, ttlMs = 10000L)
+                }
             } else {
-                scheduleListening(350)
+                scheduleListening(1000)
             }
             return
         }
         waitingForCommand = false
         executeCommand(raw)
-        scheduleListening(2500)
     }
 
     private fun executeCommand(raw: String) {
@@ -243,6 +271,7 @@ class VoiceWakeService : Service() {
     private fun speak(message: String, priority: Int = 2, ttlMs: Long = 45000L) {
         if (message.isBlank()) return
         handler.removeCallbacksAndMessages(null)
+        stopRecognitionSession()
         val now = System.currentTimeMillis()
         speechQueue.add(QueuedSpeech(message, priority.coerceIn(0, 3), now, now + ttlMs.coerceAtLeast(1000L)))
         playNextSpeech()
@@ -256,7 +285,7 @@ class VoiceWakeService : Service() {
         }
         val next = speechQueue.poll()
         if (next == null) {
-            scheduleListening(300)
+            scheduleListening(1000)
             return
         }
         speechInProgress = true
@@ -276,6 +305,7 @@ class VoiceWakeService : Service() {
         runCatching { unregisterReceiver(responseReceiver) }
         handler.removeCallbacksAndMessages(null)
         gpsHealthHandler.removeCallbacksAndMessages(null)
+        listeningNow = false
         runCatching { recognizer?.cancel() }
         runCatching { recognizer?.destroy() }
         recognizer = null
