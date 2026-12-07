@@ -41,7 +41,10 @@ class GpsLearningService : Service(), LocationListener {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        routeId = intent?.getStringExtra("route_id") ?: routeId
+        val settings = getSharedPreferences("rota_facil_data", MODE_PRIVATE)
+        routeId = intent?.getStringExtra("route_id")?.takeIf { it.isNotBlank() }
+            ?: settings.getString("gps_learning_route_id", "").orEmpty()
+        if (routeId.isNotBlank()) settings.edit().putString("gps_learning_route_id", routeId).apply()
         if (checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
             checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
             stopSelf()
