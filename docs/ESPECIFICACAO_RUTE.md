@@ -189,14 +189,13 @@ A Rute não deve interromper uma instrução importante de navegação para fala
 ## 7. Auditoria da implementação atual
 
 Auditoria do código consultado na branch `fix/rotafacil-osrm-oneway-routing`:
-- **Já presente no protótipo:** serviço Android de voz, palavra de ativação “Ei, Rute”, reconhecimento pt-BR, tentativa de preferência offline, TTS em pt-BR e taxa/tom padrão 1.0.
-- **Parcial:** o serviço lê dados JSON de entregas e possui respostas preliminares para quantidade, próxima entrega, listagem e solicitação de navegação. Isso não implementa os fluxos completos aprovados.
-- **Não comprovado/pendente:** integração confiável com o estado atual da rota e sua ordenação efetiva; distância viária em tempo real; armazenamento persistente do destino de navegação ativo; confirmação da parada correta; confirmação verbal de “Confirmar 1–5”; busca de endereço com desambiguação; “Pular essa”, “Voltar uma”, “Cancelar navegação”, resumo e consultas completas; alertas automáticos; prioridade/interrupção de fala; detecção de GPS impreciso/desatualizado; funcionamento confiável com tela apagada.
-- O código atual de `VoiceWakeService.kt` responde a “quantas faltam” apenas com quantidade de entregas/paradas do conjunto lido, sem separar objetos de paradas; a resposta de próxima não inclui distância nem contagem de objetos; e a confirmação por voz ainda recusa a baixa e orienta a usar a tela.
-- O serviço consulta preferências/estruturas JSON próprias para montar a lista e a ordenação. Essa leitura precisa ser validada contra o modelo real persistido pelo aplicativo antes de ser usada como fonte oficial.
-- O receptor de comandos da Activity e o comportamento em segundo plano/tela apagada precisam ser verificados em execução real, não presumidos apenas pela existência do serviço.
-- Portanto, **a Rute ainda não deve ser considerada totalmente implementada**. A especificação funcional está consolidada; os itens acima são trabalho de implementação e validação.
-
+- **Implementado no protótipo atual:** serviço Android em primeiro plano, palavra de ativação “Ei, Rute”, reconhecimento pt-BR com preferência por offline, TTS em pt-BR com taxa/tom 1.0, resposta de ativação aprovada, persistência da rota vinculada ao serviço para recuperação após reinício e receptor de comandos mantido enquanto a Activity existir, inclusive após `onStop`.
+- **Comandos implementados parcialmente:** próxima/repetir, busca de endereço, navegação para uma parada, confirmação de destino ativo, confirmação verbal de 1–5, pular, voltar uma (somente informa a parada anterior), cancelar navegação, quanto falta, resumo, tem algo perto e onde estamos.
+- **Melhorias recentes:** desambiguação de endereços com escolha verbal por posição; validação de atualidade e precisão do GPS antes de informar proximidade/localização; resposta de ativação conforme texto aprovado; correção de “Voltar uma” para não alterar a sequência nem iniciar navegação.
+- **Menus e cargas:** fluxos independentes de Carregar PDF, Colar lista, + Carga e Finalizar rota; + Carga preserva o ciclo diário existente e Carregar PDF inicia um novo ciclo.
+- **Ainda pendente para considerar a Rute pronta:** incluir pontos diários em todos os comandos de voz e na confirmação de destino; garantir resposta de “Atualizar” somente após conclusão do recálculo; alertas automáticos por distância viária de 300 m; detecção/anúncio de perda e recuperação do GPS; fila de fala com prioridades e descarte de avisos obsoletos; desambiguação mais robusta para endereços muito semelhantes; operação garantida quando a Activity for destruída pelo Android; testes reais com tela apagada, permissões, rede, GPS fraco, mão única e várias paradas próximas.
+- As distâncias para “Tem algo perto?” vêm de uma matriz OSRM de percurso viário quando disponível, mas dependem de recálculo recente e agora são omitidas se o GPS atual estiver ausente, antigo ou com precisão insuficiente.
+- Portanto, **a Rute ainda não deve ser declarada totalmente pronta**. O protótipo foi melhorado, mas os itens pendentes e os testes de campo desta seção continuam obrigatórios antes da implantação final.
 ## 8. Plano de implementação e testes
 
 1. Conectar o serviço de voz ao mesmo repositório/estado de rota usado pela interface; eliminar estruturas JSON paralelas ou não verificadas.
