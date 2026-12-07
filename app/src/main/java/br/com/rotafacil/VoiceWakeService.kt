@@ -99,12 +99,13 @@ class VoiceWakeService : Service() {
                     }
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) {
-                        if (utteranceId?.startsWith("rute-response-") == true) {
+                        val remaining = if (utteranceId?.startsWith("rute-response-") == true) {
                             synchronized(this@VoiceWakeService) {
                                 pendingSpeechCount = (pendingSpeechCount - 1).coerceAtLeast(0)
+                                pendingSpeechCount
                             }
-                        }
-                        scheduleListening(500)
+                        } else 0
+                        if (remaining == 0) scheduleListening(500)
                     }
                 })
             }
