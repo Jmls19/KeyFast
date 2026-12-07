@@ -873,9 +873,8 @@ class MainActivity : Activity() {
     }
 
     private fun chooseNewLoad() {
-        val routeId = selectedRouteId ?: run { Toast.makeText(this, "Selecione um roteiro primeiro.", Toast.LENGTH_LONG).show(); return }
-        showStyledMenu("Novo carregamento", listOf("Carregar PDF", "Colar lista")) { which ->
-            if (which == 0) choosePdf(routeId) else pasteDeliveriesDialog()
+        showStyledMenu("Nova carga", listOf("Carregar PDF", "Colar lista")) { which ->
+            if (which == 0) beginPdfImport(append = false) else beginPasteImport(append = false)
         }
     }
 
@@ -2278,19 +2277,7 @@ class MainActivity : Activity() {
             showReportsDialog()
         }
         shortcut("▣", "Carga", navy) {
-            val options = arrayOf("Carregar PDF", "Colar lista", "+ Carga", "Finalizar rota")
-            showStyledMenu("Carga", options.toList()) { which ->
-                when (which) {
-                    0 -> {
-                        appendNextLoad = false
-                        if (selectedRouteId == null) showActiveRouteSelector { route -> choosePdf(route.id) }
-                        else choosePdf(selectedRouteId)
-                    }
-                    1 -> if (selectedRouteId == null) addRoute() else pasteDeliveriesDialog()
-                    2 -> chooseNewLoad()
-                    3 -> finishCurrentRoute()
-                }
-            }
+            showLoadMenu()
         }
         shortcut("⌖", "Mapa", Color.rgb(40, 170, 120)) { openOverviewMap() }
         content.addView(shortcuts, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(3) })
@@ -2321,9 +2308,33 @@ class MainActivity : Activity() {
         dialog.window?.setLayout((resources.displayMetrics.widthPixels*.88f).toInt(),(resources.displayMetrics.heightPixels*.72f).toInt())
     }
 
+    private fun beginPdfImport(append: Boolean) {
+        appendNextLoad = append
+        val routeId = selectedRouteId
+        if (routeId != null) {
+            choosePdf(routeId)
+        } else {
+            showActiveRouteSelector { route -> appendNextLoad = append; choosePdf(route.id) }
+        }
+    }
+
+    private fun beginPasteImport(append: Boolean = false) {
+        appendNextLoad = append
+        if (selectedRouteId != null) {
+            pasteDeliveriesDialog()
+        } else {
+            showActiveRouteSelector { _ -> appendNextLoad = append; pasteDeliveriesDialog() }
+        }
+    }
+
     private fun showLoadMenu() {
-        showStyledMenu("Carga",listOf("Carregar PDF","Colar Lista","+ Carga","Finalizar Rota")) { which ->
-            when(which) { 0 -> {appendNextLoad=false;choosePdf(selectedRouteId)};1 -> {appendNextLoad=false;pasteDeliveriesDialog()};2 -> {appendNextLoad=true;choosePdf(selectedRouteId)};3 -> finishCurrentRoute() }
+        showStyledMenu("Carga", listOf("Carregar PDF", "Colar lista", "+ Carga", "Finalizar rota")) { which ->
+            when (which) {
+                0 -> beginPdfImport(append = false)
+                1 -> beginPasteImport(append = false)
+                2 -> beginPdfImport(append = true)
+                3 -> finishCurrentRoute()
+            }
         }
     }
 
@@ -3040,10 +3051,8 @@ class MainActivity : Activity() {
             val previousKey = prefs.getString("last_navigation_stop_key", "").orEmpty()
             val previous = groups.firstOrNull { stopKey(it) == previousKey }
                 ?: return "Não há uma parada anterior registrada nesta navegação."
-            prefs.edit().putString("last_navigation_stop_key", prefs.getString("active_navigation_stop_key", ""))
-                .putString("active_navigation_stop_key", previousKey).apply()
-            navigateToStop(previous)
-            return "Você está voltando para a parada anterior: " + voiceAddress(previous) + "."
+            return "A parada anterior foi " + voiceAddress(previous) +
+                ". A sequência e a navegação atual foram mantidas."
         }
 
         if (command == "cancelar navegacao") {
