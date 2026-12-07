@@ -70,8 +70,9 @@ class VoiceWakeService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        routeId = intent?.getStringExtra("route_id").orEmpty()
         val settings = getSharedPreferences("rota_facil_data", MODE_PRIVATE)
+        routeId = intent?.getStringExtra("route_id")?.takeIf { it.isNotBlank() }
+            ?: settings.getString("voice_route_id", "").orEmpty()
         if (!settings.getBoolean("rute_enabled", false) || routeId.isBlank()) {
             stopSelf()
             return START_NOT_STICKY
