@@ -96,9 +96,9 @@ class VoiceWakeService : Service() {
                             pendingSpeechCount = (pendingSpeechCount - 1).coerceAtLeast(0)
                             speechInProgress = false
                             playNextSpeech()
-                        } else if (speechQueue.isNotEmpty()) {
+                        } else if (!speechInProgress && speechQueue.isNotEmpty()) {
                             playNextSpeech()
-                        } else {
+                        } else if (!speechInProgress) {
                             scheduleListening(300)
                         }
                     }
@@ -108,9 +108,9 @@ class VoiceWakeService : Service() {
                             pendingSpeechCount = (pendingSpeechCount - 1).coerceAtLeast(0)
                             speechInProgress = false
                             playNextSpeech()
-                        } else if (speechQueue.isNotEmpty()) {
+                        } else if (!speechInProgress && speechQueue.isNotEmpty()) {
                             playNextSpeech()
-                        } else {
+                        } else if (!speechInProgress) {
                             scheduleListening(500)
                         }
                     }
