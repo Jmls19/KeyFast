@@ -49,10 +49,10 @@ class GpsLearningService : Service(), LocationListener {
         }
         manager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         try {
-            // Atualização automática de referência a cada 5 minutos durante a distribuição.
-            // Distância mínima zero: mesmo parado, o serviço tenta renovar a posição.
-            manager?.requestLocationUpdates(LocationManager.GPS_PROVIDER, 300000L, 0f, this)
-            runCatching { manager?.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 300000L, 0f, this) }
+            // Durante a rota ativa, atualiza a posição com frequência suficiente para
+            // acompanhar aproximações viárias sem esperar vários minutos.
+            manager?.requestLocationUpdates(LocationManager.GPS_PROVIDER, 10000L, 5f, this)
+            runCatching { manager?.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 20000L, 15f, this) }
             manager?.getProviders(true)?.mapNotNull { provider ->
                 runCatching { manager?.getLastKnownLocation(provider) }.getOrNull()
             }?.maxByOrNull { it.time }?.let { onLocationChanged(it) }
@@ -67,14 +67,17 @@ class GpsLearningService : Service(), LocationListener {
         val prefs = getSharedPreferences("rota_facil_data", MODE_PRIVATE)
         val samples = JSONArray(prefs.getString("gps_observations", "[]"))
         val last = if (samples.length() > 0) samples.optJSONObject(samples.length() - 1) else null
-        if (last != null && last.optString("routeId") == routeId &&
-            System.currentTimeMillis() - last.optLong("time") < 30000L) return
-        samples.put(JSONObject().put("routeId", routeId).put("lat", location.latitude)
-            .put("lon", location.longitude).put("accuracy", location.accuracy)
-            .put("speed", location.speed).put("bearing", location.bearing)
-            .put("time", location.time))
-        while (samples.length() > 10000) samples.remove(0)
-        prefs.edit().putString("gps_observations", samples.toString()).apply()
+        val shouldStore = last == null || last.optString("routeId") != routeId ||
+            System.currentTimeMillis() - last.optLong("time") >= 30000L
+        if (shouldStore) {
+            samples.put(JSONObject().put("routeId", routeId).put("lat", location.latitude)
+                .put("lon", location.longitude).put("accuracy", location.accuracy)
+                .put("speed", location.speed).put("bearing", location.bearing)
+                .put("time", location.time))
+            while (samples.length() > 10000) samples.remove(0)
+            prefs.edit().putString("gps_observations", samples.toString()).apply()
+        }
+        // O broadcast é frequente para aproximação; o histórico continua limitado a 30 s.
         sendBroadcast(Intent("br.com.rotafacil.GPS_LOCATION_UPDATED").setPackage(packageName))
     }
 
