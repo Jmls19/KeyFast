@@ -53,6 +53,9 @@ data class RouteSegment(
 )
 data class RoutePlan(val id: String, val name: String, val startStreet: String, val startCep: String, val startNumber: String, val endStreet: String, val endCep: String, val endNumber: String)
 data class FixedStop(val id: String, val routeId: String, val name: String, val address: String, val number: String, val cep: String, val startTime: String, val endTime: String)
+data class VoiceStop(val key: String, val address: String, val deliveries: List<Delivery> = emptyList(), val fixed: FixedStop? = null) {
+    val objectCount: Int get() = deliveries.size
+}
 
 class MainActivity : Activity() {
     private val navy: Int get() = if (darkTheme) Color.rgb(35, 61, 96) else Color.rgb(8, 43, 75)
@@ -103,7 +106,7 @@ class MainActivity : Activity() {
     private var gpsReceiverRegistered = false
     private var voiceReceiverRegistered = false
     private var voicePendingConfirmation: List<String>? = null
-    private var voicePendingDisambiguation: List<List<Delivery>>? = null
+    private var voicePendingDisambiguation: List<VoiceStop>? = null
     private var voiceTts: android.speech.tts.TextToSpeech? = null
     private val voiceCommandAction = "br.com.rotafacil.VOICE_COMMAND"
     private val voiceCommandReceiver = object : android.content.BroadcastReceiver() {
@@ -3060,6 +3063,60 @@ class MainActivity : Activity() {
             .groupBy { deliveryAddressKey(it.address, it.number, it.cep) }
             .values.sortedBy { group -> stopOrder[stopKey(group)] ?: Int.MAX_VALUE }
 
+    private fun voicePendingStops(route: RoutePlan): List<VoiceStop> {
+        val result = mutableListOf<VoiceStop>()
+        voicePendingGroups().forEach { group ->
+            result.add(VoiceStop(stopKey(group), voiceAddress(group), group, null))
+        }
+        fixedStops.filter { it.routeId == route.id && !isFixedStopConfirmed(it) }.forEach { fixed ->
+            result.add(VoiceStop(
+                "fixed:" + fixed.id,
+                listOf(fixed.address, fixed.number, fixed.cep).filter { it.isNotBlank() }.joinToString(", ")
+                    .ifBlank { fixed.name },
+                emptyList(),
+                fixed
+            ))
+        }
+        return result.sortedBy { stopOrder[it.key] ?: Int.MAX_VALUE }
+    }
+
+    private fun navigateVoiceStop(stop: VoiceStop) {
+        prefs.edit().putString("last_navigation_stop_key", prefs.getString("active_navigation_stop_key", ""))
+            .putString("active_navigation_stop_key", stop.key).apply()
+        if (stop.fixed != null) navigateToFixedStop(stop.fixed)
+        else navigateToStop(stop.deliveries)
+    }
+
+    private fun confirmVoiceStop(stop: VoiceStop, route: RoutePlan): Boolean {
+        if (stop.fixed != null) {
+            confirmFixedStop(stop.fixed, route)
+            return isFixedStopConfirmed(stop.fixed)
+        }
+        if (stop.deliveries.isEmpty()) return false
+        confirmStop(stop.deliveries, route)
+        return stop.deliveries.all { item -> deliveries.firstOrNull { it.id == item.id }?.completed == true }
+    }
+
+    private fun persistVoiceStopOrder(stops: List<VoiceStop>) {
+        val order = JSONObject()
+        stopOrder.clear()
+        stops.forEachIndexed { index, stop ->
+            order.put(stop.key, index)
+            stopOrder[stop.key] = index
+            stop.deliveries.forEach { item ->
+                order.put(item.id, index)
+                stopOrder[item.id] = index
+            }
+        }
+        val routeId = activeRoute?.id ?: selectedRouteId
+        if (!routeId.isNullOrBlank()) {
+            val cache = runCatching { JSONObject(prefs.getString("route_plan_cache_" + routeId, "{}") ?: "{}") }
+                .getOrDefault(JSONObject())
+            cache.put("order", order).put("savedAt", System.currentTimeMillis())
+            prefs.edit().putString("route_plan_cache_" + routeId, cache.toString()).apply()
+        }
+    }
+
     private fun reliableVoiceLocation(): android.location.Location? {
         val location = currentDeviceLocation() ?: return null
         val age = System.currentTimeMillis() - location.time
@@ -3089,9 +3146,10 @@ class MainActivity : Activity() {
 
     private fun handleVoiceCommand(rawCommand: String): String {
         val command = voiceNormalize(rawCommand)
-        val groups = voicePendingGroups()
         val route = activeRoute ?: routes.firstOrNull { it.id == selectedRouteId }
             ?: return "Não há uma rota ativa no momento."
+        val stops = voicePendingStops(route)
+
         val awaitingDisambiguation = voicePendingDisambiguation
         if (awaitingDisambiguation != null) {
             val choice = when (command) {
@@ -3111,18 +3169,24 @@ class MainActivity : Activity() {
             }
             val target = awaitingDisambiguation[choice]
             voicePendingDisambiguation = null
-            val key = stopKey(target)
-            prefs.edit().putString("last_navigation_stop_key", prefs.getString("active_navigation_stop_key", ""))
-                .putString("active_navigation_stop_key", key).apply()
-            navigateToStop(target)
-            return "Encontrei. Navegando para " + voiceAddress(target) + "."
+            navigateVoiceStop(target)
+            return "Encontrei. Navegando para " + target.address + "."
         }
+
         val awaiting = voicePendingConfirmation
         if (awaiting != null) {
             if (command == "sim" || command == "confirmo" || command == "pode confirmar") {
                 voicePendingConfirmation = null
+                val fixedToken = awaiting.firstOrNull { it.startsWith("fixed:") }
+                if (fixedToken != null) {
+                    val fixed = fixedStops.firstOrNull { "fixed:" + it.id == fixedToken && it.routeId == route.id && !isFixedStopConfirmed(it) }
+                        ?: return "Não encontrei mais esse ponto diário pendente. Nenhuma baixa foi realizada."
+                    confirmFixedStop(fixed, route)
+                    return if (isFixedStopConfirmed(fixed)) "Ponto diário confirmado com sucesso!"
+                        else "Não consegui confirmar o ponto diário. Verifique o sinal do GPS e tente novamente."
+                }
                 val selected = awaiting.mapNotNull { id -> deliveries.firstOrNull { it.id == id && !it.completed } }
-                if (selected.isEmpty() || route == null) return "Não encontrei mais essa parada pendente. Nenhuma entrega foi confirmada."
+                if (selected.isEmpty()) return "Não encontrei mais essa parada pendente. Nenhuma entrega foi confirmada."
                 confirmStop(selected, route)
                 return if (selected.all { item -> deliveries.firstOrNull { it.id == item.id }?.completed == true })
                     "Parada confirmada com sucesso!"
@@ -3138,33 +3202,32 @@ class MainActivity : Activity() {
         if (command == "atualizar" || command == "atualizar rota") {
             val rawLocation = currentDeviceLocation()
                 ?: return "Não consegui atualizar sua rota porque estou sem sinal de GPS. Verifique se a localização do celular está ativada e tente novamente."
-            val location = reliableVoiceLocation()
+            reliableVoiceLocation()
                 ?: return if (rawLocation.accuracy > 50f) "O sinal do GPS está fraco e não consigo determinar sua localização com segurança. Aguarde um pouco e tente novamente."
                     else "A localização do GPS está desatualizada. Aguarde uma posição recente e tente novamente."
-            val routeId = route?.id ?: return "Não há uma rota ativa no momento."
-            prefs.edit().putBoolean("route_gps_origin_" + routeId, true).apply()
+            prefs.edit().putBoolean("route_gps_origin_" + route.id, true).apply()
             centerMapOnCurrentLocation()
             refreshStopDistances()
-            return "Atualizando sua rota. Estou recalculando as distâncias a partir da sua localização atual."
+            return "Atualizando sua rota. Estou recalculando os trajetos a partir da sua localização atual."
         }
 
         if (command == "proxima" || command == "proxima parada" || command == "repetir" ||
             command.contains("qual o proximo endereco") || command.contains("proxima parada")) {
-            val next = groups.firstOrNull() ?: return "Parabéns! Todas as entregas da rota foram concluídas."
-            val address = voiceAddress(next)
-            val distance = userStopDistances[stopKey(next)]?.let { distanceLabel(it) } ?: "distância indisponível"
-            if (command.contains("qual o proximo endereco")) return "A próxima parada é " + address + "."
-            return "A próxima parada é " + address + ". Fica a " + distance + ". Há " + next.size + " objetos nesse endereço."
+            val next = stops.firstOrNull() ?: return "Parabéns! Todas as entregas e pontos diários da rota foram concluídos."
+            val distance = userStopDistances[next.key]?.let { distanceLabel(it) } ?: "distância indisponível"
+            if (command.contains("qual o proximo endereco")) return "A próxima parada é " + next.address + "."
+            val objectText = if (next.objectCount > 0) " Há " + next.objectCount + " objetos nesse endereço." else ""
+            return "A próxima parada é " + next.address + ". Fica a " + distance + "." + objectText
         }
 
         if (command == "navegar" || command.startsWith("navegar para ")) {
-            if (groups.isEmpty()) return "Não há paradas pendentes para navegar."
+            if (stops.isEmpty()) return "Não há paradas pendentes para navegar."
             val phrase = command.removePrefix("navegar para ").trim()
-            val target = if (phrase.isBlank()) groups.first()
-                else phrase.toIntOrNull()?.takeIf { it in 1..5 }?.let { groups.getOrNull(it - 1) }
-                    ?: groups.filter { voiceNormalize(voiceAddress(it)).contains(phrase) }.singleOrNull()
+            val target = if (phrase.isBlank()) stops.first()
+                else phrase.toIntOrNull()?.takeIf { it in 1..5 }?.let { stops.getOrNull(it - 1) }
+                    ?: stops.firstOrNull { voiceNormalize(it.address).contains(phrase) }
             if (target == null) {
-                val matches = groups.filter { voiceNormalize(voiceAddress(it)).contains(phrase) }
+                val matches = stops.filter { voiceNormalize(it.address).contains(phrase) }
                 if (matches.size > 1) {
                     voicePendingDisambiguation = matches.take(5)
                     return "Encontrei " + matches.size + " paradas com esse endereço. Diga primeira, segunda, terceira ou a posição desejada."
@@ -3172,86 +3235,82 @@ class MainActivity : Activity() {
                 return if (phrase.toIntOrNull() != null) "Não encontrei essa posição entre as cinco primeiras paradas."
                     else "Não encontrei esse endereço entre as paradas pendentes. Confira o endereço e tente novamente."
             }
-            val key = stopKey(target)
-            prefs.edit().putString("last_navigation_stop_key", prefs.getString("active_navigation_stop_key", ""))
-                .putString("active_navigation_stop_key", key).apply()
-            navigateToStop(target)
-            val position = groups.indexOfFirst { stopKey(it) == key } + 1
-            return "Vamos lá! Navegando para a parada " + position + ": " + voiceAddress(target) + "."
+            navigateVoiceStop(target)
+            val position = stops.indexOfFirst { it.key == target.key } + 1
+            return "Vamos lá! Navegando para a parada " + position + ": " + target.address + "."
         }
 
         if (command == "chegamos") {
             val key = prefs.getString("active_navigation_stop_key", "").orEmpty()
             if (key.isBlank()) return "Não há um destino de navegação ativo. Diga navegar para uma parada primeiro."
-            val target = groups.firstOrNull { stopKey(it) == key }
+            val target = stops.firstOrNull { it.key == key }
                 ?: return "O destino ativo não está mais pendente. Não confirmei nenhuma entrega."
-            if (route == null) return "Não há uma rota ativa no momento."
-            confirmStop(target, route)
-            val completed = target.all { item -> deliveries.firstOrNull { it.id == item.id }?.completed == true }
-            if (completed) {
+            if (confirmVoiceStop(target, route)) {
                 prefs.edit().remove("active_navigation_stop_key").apply()
-                return "Entrega confirmada! Podemos seguir para a próxima."
+                return if (target.fixed != null) "Ponto diário confirmado! Podemos seguir para a próxima."
+                    else "Entrega confirmada! Podemos seguir para a próxima."
             }
-            return "Não consegui confirmar a entrega. Verifique se o GPS está confiável. A parada continua pendente."
+            return "Não consegui confirmar a parada. Verifique se o GPS está confiável. Ela continua pendente."
         }
 
         val confirmMatch = Regex("^confirmar ([1-5])$").find(command)
         if (confirmMatch != null) {
             val index = confirmMatch.groupValues[1].toInt() - 1
-            val target = groups.getOrNull(index) ?: return "Não há uma parada nessa posição."
-            voicePendingConfirmation = target.map { it.id }
-            return "Você deseja confirmar a parada " + (index + 1) + ", " + voiceAddress(target) +
+            val target = stops.getOrNull(index) ?: return "Não há uma parada nessa posição."
+            voicePendingConfirmation = if (target.fixed != null) listOf("fixed:" + target.fixed.id)
+                else target.deliveries.map { it.id }
+            return "Você deseja confirmar a parada " + (index + 1) + ", " + target.address +
                 "? Diga sim para confirmar ou não para cancelar."
         }
 
         if (command == "pular essa" || command == "pular") {
-            if (groups.isEmpty()) return "Não há paradas pendentes para pular."
-            persistVoiceOrder(groups.drop(1) + listOf(groups.first()))
+            if (stops.isEmpty()) return "Não há paradas pendentes para pular."
+            persistVoiceStopOrder(stops.drop(1) + listOf(stops.first()))
             render()
             return "Tudo bem! Vou deixar essa entrega para depois e seguir para a próxima."
         }
 
         if (command == "voltar uma" || command == "voltar") {
             val previousKey = prefs.getString("last_navigation_stop_key", "").orEmpty()
-            val previous = groups.firstOrNull { stopKey(it) == previousKey }
+            val previous = stops.firstOrNull { it.key == previousKey }
                 ?: return "Não há uma parada anterior registrada nesta navegação."
-            return "A parada anterior foi " + voiceAddress(previous) +
+            return "A parada anterior foi " + previous.address +
                 ". A sequência e a navegação atual foram mantidas."
         }
 
         if (command == "cancelar navegacao") {
             prefs.edit().remove("active_navigation_stop_key").apply()
-            return "Destino ativo da Rute cancelado. Se o Google Maps estiver aberto, encerre a navegação nele. A entrega continua pendente na sua rota."
+            return "Navegação cancelada. A entrega continua pendente na sua rota."
         }
 
         if (command == "quanto falta" || command.contains("quantos objetos faltam")) {
-            val objects = groups.sumOf { it.size }
-            return if (objects == 0) "Parabéns! Todas as entregas da rota foram concluídas."
-                else "Você ainda tem " + objects + " objetos para entregar, distribuídos em " + groups.size + " paradas."
+            val objects = stops.sumOf { it.objectCount }
+            return if (stops.isEmpty()) "Parabéns! Todas as entregas e pontos diários da rota foram concluídos."
+                else "Você ainda tem " + objects + " objetos para entregar, distribuídos em " + stops.size + " paradas."
         }
 
         if (command == "resumo da rota" || command == "resumo") {
-            if (groups.isEmpty()) return "Sua rota foi concluída! Não há mais paradas pendentes."
-            return "Você tem " + groups.size + " paradas e " + groups.sumOf { it.size } +
-                " objetos restantes. A próxima parada é " + voiceAddress(groups.first()) + "."
+            if (stops.isEmpty()) return "Sua rota foi concluída! Não há mais paradas pendentes."
+            return "Você tem " + stops.size + " paradas e " + stops.sumOf { it.objectCount } +
+                " objetos restantes. A próxima parada é " + stops.first().address + "."
         }
 
         if (command == "tem algo perto" || command == "tem alguma coisa perto") {
             if (reliableVoiceLocation() == null) {
                 return "Estou sem sinal de GPS confiável. Não vou informar distâncias de proximidade até a localização ser atualizada."
             }
-            val near = groups.mapNotNull { group ->
-                userStopDistances[stopKey(group)]?.takeIf { it.isFinite() && it >= 0f && it <= 1000f }
-                    ?.let { group to it }
+            val near = stops.mapNotNull { stop ->
+                userStopDistances[stop.key]?.takeIf { it.isFinite() && it >= 0f && it <= 1000f }
+                    ?.let { stop to it }
             }.sortedBy { it.second }.take(3)
             if (near.isEmpty()) {
-                val next = groups.firstOrNull() ?: return "Não há paradas pendentes."
-                val distance = userStopDistances[stopKey(next)]?.let { distanceLabel(it) } ?: "distância indisponível"
+                val next = stops.firstOrNull() ?: return "Não há paradas pendentes."
+                val distance = userStopDistances[next.key]?.let { distanceLabel(it) } ?: "distância indisponível"
                 return "Não encontrei outras paradas próximas. A próxima da sua lista fica na " +
-                    voiceAddress(next) + ", a " + distance + "."
+                    next.address + ", a " + distance + "."
             }
             return "Encontrei " + near.size + " paradas próximas: " + near.joinToString(". ") {
-                voiceAddress(it.first) + ", a " + distanceLabel(it.second)
+                it.first.address + ", a " + distanceLabel(it.second)
             } + "."
         }
 
@@ -3271,6 +3330,7 @@ class MainActivity : Activity() {
 
         return "Não entendi esse comando. Pode repetir, por favor?"
     }
+
     private fun saveGpsSample(routeId: String, loc: android.location.Location) {
         if (loc.accuracy > 100f) return
         val samples = JSONArray(prefs.getString("gps_observations", "[]"))
