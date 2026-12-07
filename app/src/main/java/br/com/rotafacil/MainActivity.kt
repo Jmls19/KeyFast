@@ -2281,7 +2281,11 @@ class MainActivity : Activity() {
             val options = arrayOf("Carregar PDF", "Colar lista", "+ Carga", "Finalizar rota")
             showStyledMenu("Carga", options.toList()) { which ->
                 when (which) {
-                    0 -> if (selectedRouteId == null) addRoute() else choosePdf(selectedRouteId)
+                    0 -> {
+                        appendNextLoad = false
+                        if (selectedRouteId == null) showActiveRouteSelector { route -> choosePdf(route.id) }
+                        else choosePdf(selectedRouteId)
+                    }
                     1 -> if (selectedRouteId == null) addRoute() else pasteDeliveriesDialog()
                     2 -> chooseNewLoad()
                     3 -> finishCurrentRoute()
@@ -2294,7 +2298,7 @@ class MainActivity : Activity() {
 
     }
 
-    private fun showActiveRouteSelector() {
+    private fun showActiveRouteSelector(afterSelection: ((RoutePlan) -> Unit)? = null) {
         val ordered=routes.sortedWith(compareBy<RoutePlan>{it.name.trim().toIntOrNull()?:Int.MAX_VALUE}.thenBy{it.name.trim().lowercase(Locale.ROOT)})
         if(ordered.isEmpty()){Toast.makeText(this,"Cadastre ou importe uma rota primeiro.",Toast.LENGTH_SHORT).show();return}
         val dialog=android.app.Dialog(dialogContext())
@@ -2307,6 +2311,7 @@ class MainActivity : Activity() {
                 prefs.edit().putString("selected_route_id",route.id).apply()
                 loadDeliveriesForRoute(route.id);stopDistances.clear();userStopDistances.clear();stopOrder.clear()
                 dialog.dismiss();render()
+                if (afterSelection != null) afterSelection(route)
                 if(prefs.getBoolean("location_enabled",true)&&hasLocationPermission()&&deliveries.any{!it.completed}) content.post{refreshStopDistances()}
             },route.id==selectedRouteId),LinearLayout.LayoutParams(-1,dp(48)).apply{bottomMargin=dp(7)})
         }
