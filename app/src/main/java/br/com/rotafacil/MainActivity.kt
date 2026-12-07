@@ -141,23 +141,9 @@ class MainActivity : Activity() {
             }
             gpsReceiverRegistered = true
         }
-        if (!voiceReceiverRegistered) {
-            val voiceFilter = android.content.IntentFilter(voiceCommandAction)
-            if (android.os.Build.VERSION.SDK_INT >= 33) {
-                registerReceiver(voiceCommandReceiver, voiceFilter, android.content.Context.RECEIVER_NOT_EXPORTED)
-            } else {
-                @Suppress("DEPRECATION")
-                registerReceiver(voiceCommandReceiver, voiceFilter)
-            }
-            voiceReceiverRegistered = true
-        }
     }
 
     override fun onStop() {
-        if (voiceReceiverRegistered) {
-            runCatching { unregisterReceiver(voiceCommandReceiver) }
-            voiceReceiverRegistered = false
-        }
         if (gpsReceiverRegistered) {
             runCatching { unregisterReceiver(gpsUpdateReceiver) }
             gpsReceiverRegistered = false
@@ -283,6 +269,16 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!voiceReceiverRegistered) {
+            val voiceFilter = android.content.IntentFilter(voiceCommandAction)
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(voiceCommandReceiver, voiceFilter, android.content.Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("DEPRECATION")
+                registerReceiver(voiceCommandReceiver, voiceFilter)
+            }
+            voiceReceiverRegistered = true
+        }
         PDFBoxResourceLoader.init(applicationContext)
         loadData()
         handleSharedGoogleMapsIntent(intent)
@@ -2959,6 +2955,7 @@ class MainActivity : Activity() {
         val command = voiceNormalize(rawCommand)
         val groups = voicePendingGroups()
         val route = activeRoute ?: routes.firstOrNull { it.id == selectedRouteId }
+            ?: return "Não há uma rota ativa no momento."
         val awaiting = voicePendingConfirmation
         if (awaiting != null) {
             if (command == "sim" || command == "confirmo" || command == "pode confirmar") {
@@ -3625,6 +3622,14 @@ class MainActivity : Activity() {
             val o = data.getJSONObject(i)
             deliveries.add(Delivery(o.getString("id"), o.getString("code"), o.optString("address"), o.optString("number"), o.optString("cep"), o.optBoolean("completed")))
         }
+    }
+
+    override fun onDestroy() {
+        if (voiceReceiverRegistered) {
+            runCatching { unregisterReceiver(voiceCommandReceiver) }
+            voiceReceiverRegistered = false
+        }
+        super.onDestroy()
     }
 
     private fun loadData() {
