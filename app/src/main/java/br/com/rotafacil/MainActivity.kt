@@ -3237,6 +3237,9 @@ class MainActivity : Activity() {
         }
 
         if (command == "atualizar" || command == "atualizar rota") {
+            if (!prefs.getBoolean("location_enabled", true)) {
+                return "A localização está desativada no Rota Fácil. Ative-a nas configurações para atualizar a rota pelo GPS."
+            }
             val rawLocation = currentDeviceLocation()
                 ?: return "Não consegui atualizar sua rota porque estou sem sinal de GPS. Verifique se a localização do celular está ativada e tente novamente."
             reliableVoiceLocation()
