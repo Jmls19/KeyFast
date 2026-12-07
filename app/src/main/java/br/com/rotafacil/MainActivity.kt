@@ -836,7 +836,7 @@ class MainActivity : Activity() {
     private fun toggleRute() {
         val enabled = prefs.getBoolean("rute_enabled", false)
         if (enabled) {
-            prefs.edit().putBoolean("rute_enabled", false).apply()
+            prefs.edit().putBoolean("rute_enabled", false).remove("voice_route_id").apply()
             stopService(Intent(this, VoiceWakeService::class.java))
             Toast.makeText(this, "Rute desativada.", Toast.LENGTH_SHORT).show()
             showSettingsDialog()
@@ -880,6 +880,7 @@ class MainActivity : Activity() {
             .setMessage("Apagar a lista atual e liberar uma nova importação? O histórico de entregas e os pontos GPS aprendidos não serão apagados.")
             .setNegativeButton("Cancelar", null).setPositiveButton("Finalizar e limpar") { _, _ ->
                 stopService(Intent(this, VoiceWakeService::class.java))
+                prefs.edit().remove("voice_route_id").apply()
                 deliveries.clear(); stopDistances.clear(); userStopDistances.clear(); stopOrder.clear()
                 startNewDailyLoad()
                 prefs.edit().remove("loaded_route_id").apply()
@@ -2914,6 +2915,7 @@ class MainActivity : Activity() {
 
     private fun startVoiceWakeService(routeId: String) {
         if (!prefs.getBoolean("rute_enabled", false)) return
+        prefs.edit().putString("voice_route_id", routeId).apply()
         val intent = Intent(this, VoiceWakeService::class.java).putExtra("route_id", routeId)
         runCatching {
             if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
