@@ -443,6 +443,9 @@ class MainActivity : Activity() {
                 )
                 startActivity(Intent(Intent.ACTION_VIEW, mapsUrl))
             }
+            val previousTarget = prefs.getString("active_navigation_stop_key", "").orEmpty()
+            prefs.edit().putString("last_navigation_stop_key", previousTarget)
+                .putString("active_navigation_stop_key", coordinateKey).apply()
         } catch (_: Exception) {
             Toast.makeText(this, "Não foi possível abrir o Google Maps.", Toast.LENGTH_LONG).show()
         }
@@ -3081,8 +3084,6 @@ class MainActivity : Activity() {
     }
 
     private fun navigateVoiceStop(stop: VoiceStop) {
-        prefs.edit().putString("last_navigation_stop_key", prefs.getString("active_navigation_stop_key", ""))
-            .putString("active_navigation_stop_key", stop.key).apply()
         if (stop.fixed != null) navigateToFixedStop(stop.fixed)
         else navigateToStop(stop.deliveries)
     }
@@ -3280,7 +3281,7 @@ class MainActivity : Activity() {
 
         if (command == "cancelar navegacao") {
             prefs.edit().remove("active_navigation_stop_key").apply()
-            return "Navegação cancelada. A entrega continua pendente na sua rota."
+            return "Destino ativo da Rute cancelado. Se o Google Maps estiver aberto, encerre a navegação nele. A entrega continua pendente na sua rota."
         }
 
         if (command == "quanto falta" || command.contains("quantos objetos faltam")) {
