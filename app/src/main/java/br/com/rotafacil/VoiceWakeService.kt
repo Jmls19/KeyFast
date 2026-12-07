@@ -115,6 +115,7 @@ class VoiceWakeService : Service() {
                         }
                     }
                 })
+                if (speechQueue.isNotEmpty()) playNextSpeech()
             }
         }
     }
@@ -235,7 +236,7 @@ class VoiceWakeService : Service() {
     }
 
     private fun speak(message: String, priority: Int = 2, ttlMs: Long = 45000L) {
-        if (tts == null || message.isBlank()) return
+        if (message.isBlank()) return
         handler.removeCallbacksAndMessages(null)
         val now = System.currentTimeMillis()
         speechQueue.add(QueuedSpeech(message, priority.coerceIn(0, 3), now, now + ttlMs.coerceAtLeast(1000L)))
@@ -244,6 +245,7 @@ class VoiceWakeService : Service() {
 
     private fun playNextSpeech() {
         if (speechInProgress) return
+        val engine = tts ?: return
         while (speechQueue.isNotEmpty() && speechQueue.peek().expiresAt < System.currentTimeMillis()) {
             speechQueue.poll()
         }
@@ -252,7 +254,6 @@ class VoiceWakeService : Service() {
             scheduleListening(300)
             return
         }
-        val engine = tts ?: return
         speechInProgress = true
         pendingSpeechCount += 1
         val utteranceId = "rute-response-" + System.currentTimeMillis()
