@@ -27,11 +27,35 @@ import java.util.Locale
  */
 class VoiceWakeService : Service() {
     private val handler = Handler(Looper.getMainLooper())
+    private val gpsHealthHandler = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var routeId: String = ""
     private var waitingForCommand = false
     private var destroyed = false
+    private val gpsHealthCheck = object : Runnable {
+        override fun run() {
+            if (destroyed || routeId.isBlank()) return
+            val settings = getSharedPreferences("rota_facil_data", MODE_PRIVATE)
+            val samples = JSONArray(settings.getString("gps_observations", "[]"))
+            val latest = (0 until samples.length()).mapNotNull { samples.optJSONObject(it) }
+                .filter { it.optString("routeId") == routeId }
+                .maxByOrNull { it.optLong("time") }
+            val age = latest?.let { System.currentTimeMillis() - it.optLong("time") } ?: Long.MAX_VALUE
+            val accuracy = latest?.optDouble("accuracy", Double.POSITIVE_INFINITY) ?: Double.POSITIVE_INFINITY
+            val reliable = age in 0..45000L && accuracy.isFinite() && accuracy <= 50.0
+            val lostKey = "rute_gps_lost_announced_" + routeId
+            val alreadyAnnounced = settings.getBoolean(lostKey, false)
+            if (!reliable && !alreadyAnnounced) {
+                settings.edit().putBoolean(lostKey, true).apply()
+                speak("Estou sem sinal de GPS confiável. Vou manter sua rota, mas não consigo informar distâncias ou aproximações neste momento.")
+            } else if (reliable && alreadyAnnounced) {
+                settings.edit().remove(lostKey).apply()
+                speak("GPS recuperado! Sua localização foi atualizada. Podemos continuar.")
+            }
+            gpsHealthHandler.postDelayed(this, 15000L)
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -79,6 +103,8 @@ class VoiceWakeService : Service() {
         }
         destroyed = false
         scheduleListening(250)
+        gpsHealthHandler.removeCallbacks(gpsHealthCheck)
+        gpsHealthHandler.postDelayed(gpsHealthCheck, 15000L)
         return START_STICKY
     }
 
@@ -188,6 +214,7 @@ class VoiceWakeService : Service() {
         destroyed = true
         runCatching { unregisterReceiver(responseReceiver) }
         handler.removeCallbacksAndMessages(null)
+        gpsHealthHandler.removeCallbacksAndMessages(null)
         runCatching { recognizer?.cancel() }
         runCatching { recognizer?.destroy() }
         recognizer = null
