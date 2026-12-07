@@ -236,6 +236,7 @@ class VoiceWakeService : Service() {
 
     private fun speak(message: String, priority: Int = 2, ttlMs: Long = 45000L) {
         if (tts == null || message.isBlank()) return
+        handler.removeCallbacksAndMessages(null)
         val now = System.currentTimeMillis()
         speechQueue.add(QueuedSpeech(message, priority.coerceIn(0, 3), now, now + ttlMs.coerceAtLeast(1000L)))
         playNextSpeech()
