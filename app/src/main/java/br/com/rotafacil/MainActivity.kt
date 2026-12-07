@@ -880,6 +880,7 @@ class MainActivity : Activity() {
             .setMessage("Apagar a lista atual e liberar uma nova importação? O histórico de entregas e os pontos GPS aprendidos não serão apagados.")
             .setNegativeButton("Cancelar", null).setPositiveButton("Finalizar e limpar") { _, _ ->
                 stopService(Intent(this, VoiceWakeService::class.java))
+                stopGpsLearning()
                 prefs.edit().remove("voice_route_id").apply()
                 deliveries.clear(); stopDistances.clear(); userStopDistances.clear(); stopOrder.clear()
                 startNewDailyLoad()
@@ -3351,7 +3352,10 @@ class MainActivity : Activity() {
         if (stops.size > 9) Toast.makeText(this, "O Google Maps recebeu os primeiros 9 pontos. Os demais continuam na lista do Rota Fácil.", Toast.LENGTH_LONG).show()
     }
 
-    private fun stopGpsLearning() { stopService(Intent(this, GpsLearningService::class.java)) }
+    private fun stopGpsLearning() {
+        prefs.edit().remove("gps_learning_route_id").apply()
+        stopService(Intent(this, GpsLearningService::class.java))
+    }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
