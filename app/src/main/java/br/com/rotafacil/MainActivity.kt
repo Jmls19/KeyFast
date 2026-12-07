@@ -94,6 +94,9 @@ class MainActivity : Activity() {
     @Volatile private var distanceLookupRunning = false
     private var lastAutoRecalcAt = 0L
     private var lastAutoRecalcLocation: android.location.Location? = null
+    private var lastApproachLookupAt = 0L
+    private var lastApproachLookupLocation: android.location.Location? = null
+    @Volatile private var approachLookupRunning = false
     // Impede que uma falha de cálculo reinicie automaticamente o mesmo cálculo a cada render().
     private var autoRecalcAttemptKey: String? = null
     private val gpsUpdateAction = "br.com.rotafacil.GPS_LOCATION_UPDATED"
@@ -115,6 +118,7 @@ class MainActivity : Activity() {
         override fun onReceive(context: android.content.Context?, intent: Intent?) {
             val route = activeRoute ?: return
             val location = currentDeviceLocation() ?: return
+            if (prefs.getBoolean("rute_enabled", false)) content.post { refreshApproachDistances() }
             val previous = lastAutoRecalcLocation
             val moved = previous != null && previous.distanceTo(location) >= 150f
             if (moved && System.currentTimeMillis() - lastAutoRecalcAt >= 120000L && !distanceLookupRunning) {
@@ -132,23 +136,9 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        if (!gpsReceiverRegistered) {
-            val filter = android.content.IntentFilter(gpsUpdateAction)
-            if (android.os.Build.VERSION.SDK_INT >= 33) {
-                registerReceiver(gpsUpdateReceiver, filter, android.content.Context.RECEIVER_NOT_EXPORTED)
-            } else {
-                @Suppress("DEPRECATION")
-                registerReceiver(gpsUpdateReceiver, filter)
-            }
-            gpsReceiverRegistered = true
-        }
     }
 
     override fun onStop() {
-        if (gpsReceiverRegistered) {
-            runCatching { unregisterReceiver(gpsUpdateReceiver) }
-            gpsReceiverRegistered = false
-        }
         super.onStop()
     }
 
@@ -284,6 +274,16 @@ class MainActivity : Activity() {
         loadData()
         handleSharedGoogleMapsIntent(intent)
         render()
+        if (!gpsReceiverRegistered) {
+            val gpsFilter = android.content.IntentFilter(gpsUpdateAction)
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(gpsUpdateReceiver, gpsFilter, android.content.Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("DEPRECATION")
+                registerReceiver(gpsUpdateReceiver, gpsFilter)
+            }
+            gpsReceiverRegistered = true
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -1983,6 +1983,90 @@ class MainActivity : Activity() {
             }
         }.start()
     }
+    private fun refreshApproachDistances() {
+        if (!prefs.getBoolean("rute_enabled", false) || approachLookupRunning) return
+        val route = activeRoute ?: routes.firstOrNull { it.id == selectedRouteId } ?: return
+        val origin = reliableVoiceLocation() ?: return
+        val now = System.currentTimeMillis()
+        val previous = lastApproachLookupLocation
+        if (previous != null && now - lastApproachLookupAt < 20_000L && previous.distanceTo(origin) < 25f) return
+
+        runCatching {
+            val saved = JSONObject(prefs.getString("stop_coordinates", "{}") ?: "{}")
+            saved.keys().forEach { key ->
+                val point = saved.optJSONObject(key) ?: return@forEach
+                val lat = point.optDouble("lat", Double.NaN)
+                val lon = point.optDouble("lon", Double.NaN)
+                if (lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0) {
+                    stopCoordinates[key] = lat to lon
+                }
+            }
+        }
+        val candidates = mutableListOf<Triple<String, String, Int>>()
+        deliveries.filter { !it.completed }.groupBy { deliveryAddressKey(it.address, it.number, it.cep) }
+            .forEach { (key, group) ->
+                val first = group.first()
+                if (stopCoordinates[key] == null) {
+                    stopCoordinates[sharedCoordinateKey(first.address, first.number, first.cep)]?.let { stopCoordinates[key] = it }
+                }
+                val description = listOf(first.address, first.number, first.cep).filter { it.isNotBlank() }.joinToString(", ")
+                if (stopCoordinates[key] != null && description.isNotBlank()) candidates.add(Triple(key, description, group.size))
+            }
+        fixedStops.filter { it.routeId == route.id && !isFixedStopConfirmed(it) }.forEach { fixed ->
+            val key = "fixed:" + fixed.id
+            val description = listOf(fixed.address, fixed.number, fixed.cep).filter { it.isNotBlank() }.joinToString(", ")
+            if (stopCoordinates[key] != null && description.isNotBlank()) candidates.add(Triple(key, description, 0))
+        }
+        if (candidates.isEmpty()) return
+
+        approachLookupRunning = true
+        lastApproachLookupAt = now
+        lastApproachLookupLocation = android.location.Location(origin)
+        Thread {
+            try {
+                val points = mutableListOf<Pair<Double, Double>>()
+                points.add(origin.latitude to origin.longitude)
+                candidates.forEach { candidate -> stopCoordinates[candidate.first]?.let { points.add(it) } }
+                if (points.size <= 1) throw IllegalStateException("Sem coordenadas para calcular aproximações.")
+                val path = points.joinToString(";") { (lat, lon) -> lon.toString() + "," + lat.toString() }
+                val destinations = (1 until points.size).joinToString(";")
+                val endpoint = URL("https://router.project-osrm.org/table/v1/driving/" + path +
+                    "?sources=0&destinations=" + destinations + "&annotations=distance")
+                val connection = (endpoint.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 7000
+                    readTimeout = 10000
+                    setRequestProperty("User-Agent", "RotaFacil-Android/1.0")
+                }
+                val response = try {
+                    val status = connection.responseCode
+                    if (status !in 200..299) throw IllegalStateException("OSRM indisponível")
+                    connection.inputStream.bufferedReader().use { it.readText() }
+                } finally {
+                    connection.disconnect()
+                }
+                val matrix = JSONObject(response)
+                if (matrix.optString("code") != "Ok") throw IllegalStateException("OSRM não calculou aproximações")
+                val row = matrix.optJSONArray("distances")?.optJSONArray(0)
+                    ?: throw IllegalStateException("OSRM não retornou distâncias")
+                val distances = mutableMapOf<String, Float>()
+                candidates.forEachIndexed { index, candidate ->
+                    val meters = row.optDouble(index, Double.NaN)
+                    if (meters.isFinite() && meters >= 0.0) distances[candidate.first] = meters.toFloat()
+                }
+                runOnUiThread {
+                    approachLookupRunning = false
+                    if (selectedRouteId != route.id || reliableVoiceLocation() == null) return@runOnUiThread
+                    userStopDistances.clear()
+                    userStopDistances.putAll(distances)
+                    announceRoadApproachAlerts(route, candidates, distances)
+                }
+            } catch (_: Exception) {
+                runOnUiThread { approachLookupRunning = false }
+            }
+        }.start()
+    }
+
     private fun announceRoadApproachAlerts(
         route: RoutePlan,
         candidates: List<Triple<String, String, Int>>,
@@ -3205,6 +3289,7 @@ class MainActivity : Activity() {
         lastAutoRecalcLocation = android.location.Location(loc)
         lastAutoRecalcAt = System.currentTimeMillis()
         render()
+        content.post { refreshApproachDistances() }
     }
 
     private fun confirmDelivery(item: Delivery, route: RoutePlan) {
@@ -3713,6 +3798,10 @@ class MainActivity : Activity() {
         if (voiceReceiverRegistered) {
             runCatching { unregisterReceiver(voiceCommandReceiver) }
             voiceReceiverRegistered = false
+        }
+        if (gpsReceiverRegistered) {
+            runCatching { unregisterReceiver(gpsUpdateReceiver) }
+            gpsReceiverRegistered = false
         }
         super.onDestroy()
     }
