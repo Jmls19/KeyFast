@@ -34,6 +34,11 @@ class VoiceWakeService : Service() {
     private var waitingForCommand = false
     private var destroyed = false
     private var pendingSpeechCount = 0
+    private var speechInProgress = false
+    private data class QueuedSpeech(val text: String, val priority: Int, val createdAt: Long, val expiresAt: Long)
+    private val speechQueue = java.util.PriorityQueue<QueuedSpeech>(
+        compareBy<QueuedSpeech> { it.priority }.thenBy { it.createdAt }
+    )
     private val gpsHealthCheck = object : Runnable {
         override fun run() {
             if (destroyed || routeId.isBlank()) return
@@ -49,10 +54,10 @@ class VoiceWakeService : Service() {
             val alreadyAnnounced = settings.getBoolean(lostKey, false)
             if (!reliable && !alreadyAnnounced) {
                 settings.edit().putBoolean(lostKey, true).apply()
-                speak("Estou sem sinal de GPS confiável. Vou manter sua rota, mas não consigo informar distâncias ou aproximações neste momento.")
+                speak("Estou sem sinal de GPS confiável. Vou manter sua rota, mas não consigo informar distâncias ou aproximações neste momento.", priority = 0, ttlMs = 90000L)
             } else if (reliable && alreadyAnnounced) {
                 settings.edit().remove(lostKey).apply()
-                speak("GPS recuperado! Sua localização foi atualizada. Podemos continuar.")
+                speak("GPS recuperado! Sua localização foi atualizada. Podemos continuar.", priority = 0, ttlMs = 90000L)
             }
             gpsHealthHandler.postDelayed(this, 15000L)
         }
@@ -88,24 +93,26 @@ class VoiceWakeService : Service() {
                     override fun onStart(utteranceId: String?) {}
                     override fun onDone(utteranceId: String?) {
                         if (utteranceId?.startsWith("rute-response-") == true) {
-                            val remaining = synchronized(this@VoiceWakeService) {
-                                pendingSpeechCount = (pendingSpeechCount - 1).coerceAtLeast(0)
-                                pendingSpeechCount
-                            }
-                            if (remaining == 0) scheduleListening(300)
+                            pendingSpeechCount = (pendingSpeechCount - 1).coerceAtLeast(0)
+                            speechInProgress = false
+                            playNextSpeech()
+                        } else if (speechQueue.isNotEmpty()) {
+                            playNextSpeech()
                         } else {
                             scheduleListening(300)
                         }
                     }
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) {
-                        val remaining = if (utteranceId?.startsWith("rute-response-") == true) {
-                            synchronized(this@VoiceWakeService) {
-                                pendingSpeechCount = (pendingSpeechCount - 1).coerceAtLeast(0)
-                                pendingSpeechCount
-                            }
-                        } else 0
-                        if (remaining == 0) scheduleListening(500)
+                        if (utteranceId?.startsWith("rute-response-") == true) {
+                            pendingSpeechCount = (pendingSpeechCount - 1).coerceAtLeast(0)
+                            speechInProgress = false
+                            playNextSpeech()
+                        } else if (speechQueue.isNotEmpty()) {
+                            playNextSpeech()
+                        } else {
+                            scheduleListening(500)
+                        }
                     }
                 })
             }
@@ -130,7 +137,9 @@ class VoiceWakeService : Service() {
     private val responseReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context?, intent: Intent?) {
             val response = intent?.getStringExtra("response").orEmpty()
-            if (response.isNotBlank()) speak(response)
+            val priority = intent?.getIntExtra("priority", 2) ?: 2
+            val ttl = intent?.getLongExtra("ttl_ms", 45000L) ?: 45000L
+            if (response.isNotBlank()) speak(response, priority, ttl)
         }
     }
 
@@ -225,14 +234,32 @@ class VoiceWakeService : Service() {
             .putExtra("command", raw).putExtra("route_id", routeId))
     }
 
-    private fun speak(message: String) {
-        // Respostas e alertas entram na fila para não cortar uma instrução já falada.
+    private fun speak(message: String, priority: Int = 2, ttlMs: Long = 45000L) {
+        if (tts == null || message.isBlank()) return
+        val now = System.currentTimeMillis()
+        speechQueue.add(QueuedSpeech(message, priority.coerceIn(0, 3), now, now + ttlMs.coerceAtLeast(1000L)))
+        playNextSpeech()
+    }
+
+    private fun playNextSpeech() {
+        if (speechInProgress) return
+        while (speechQueue.isNotEmpty() && speechQueue.peek().expiresAt < System.currentTimeMillis()) {
+            speechQueue.poll()
+        }
+        val next = speechQueue.poll()
+        if (next == null) {
+            scheduleListening(300)
+            return
+        }
         val engine = tts ?: return
+        speechInProgress = true
+        pendingSpeechCount += 1
         val utteranceId = "rute-response-" + System.currentTimeMillis()
-        synchronized(this) { pendingSpeechCount += 1 }
-        val result = engine.speak(message, TextToSpeech.QUEUE_ADD, null, utteranceId)
+        val result = engine.speak(next.text, TextToSpeech.QUEUE_ADD, null, utteranceId)
         if (result == TextToSpeech.ERROR) {
-            synchronized(this) { pendingSpeechCount = (pendingSpeechCount - 1).coerceAtLeast(0) }
+            pendingSpeechCount = (pendingSpeechCount - 1).coerceAtLeast(0)
+            speechInProgress = false
+            playNextSpeech()
         }
     }
 
