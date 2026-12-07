@@ -35,6 +35,7 @@ class VoiceWakeService : Service() {
     private var destroyed = false
     private var pendingSpeechCount = 0
     private var speechInProgress = false
+    private var listeningNow = false
     private data class QueuedSpeech(val text: String, val priority: Int, val createdAt: Long, val expiresAt: Long)
     private val speechQueue = java.util.PriorityQueue<QueuedSpeech>(
         compareBy<QueuedSpeech> { it.priority }.thenBy { it.createdAt }
