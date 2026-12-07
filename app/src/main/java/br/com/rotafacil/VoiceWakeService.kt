@@ -44,9 +44,14 @@ class VoiceWakeService : Service() {
             if (destroyed || routeId.isBlank()) return
             val settings = getSharedPreferences("rota_facil_data", MODE_PRIVATE)
             val samples = JSONArray(settings.getString("gps_observations", "[]"))
-            val latest = (0 until samples.length()).mapNotNull { samples.optJSONObject(it) }
-                .filter { it.optString("routeId") == routeId }
-                .maxByOrNull { it.optLong("time") }
+            var latest: JSONObject? = null
+            for (index in samples.length() - 1 downTo 0) {
+                val sample = samples.optJSONObject(index) ?: continue
+                if (sample.optString("routeId") == routeId) {
+                    latest = sample
+                    break
+                }
+            }
             val age = latest?.let { System.currentTimeMillis() - it.optLong("time") } ?: Long.MAX_VALUE
             val accuracy = latest?.optDouble("accuracy", Double.POSITIVE_INFINITY) ?: Double.POSITIVE_INFINITY
             val reliable = age in 0..45000L && accuracy.isFinite() && accuracy <= 50.0
