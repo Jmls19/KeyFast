@@ -100,6 +100,7 @@ class MainActivity : Activity() {
     private var gpsReceiverRegistered = false
     private var voiceReceiverRegistered = false
     private var voicePendingConfirmation: List<String>? = null
+    private var voicePendingDisambiguation: List<List<Delivery>>? = null
     private var voiceTts: android.speech.tts.TextToSpeech? = null
     private val voiceCommandAction = "br.com.rotafacil.VOICE_COMMAND"
     private val voiceCommandReceiver = object : android.content.BroadcastReceiver() {
@@ -2931,6 +2932,13 @@ class MainActivity : Activity() {
             .groupBy { deliveryAddressKey(it.address, it.number, it.cep) }
             .values.sortedBy { group -> stopOrder[stopKey(group)] ?: Int.MAX_VALUE }
 
+    private fun reliableVoiceLocation(): android.location.Location? {
+        val location = currentDeviceLocation() ?: return null
+        val age = System.currentTimeMillis() - location.time
+        if (age !in 0..120_000L || !location.accuracy.isFinite() || location.accuracy > 50f) return null
+        return location
+    }
+
     private fun voiceAddress(group: List<Delivery>): String {
         val first = group.firstOrNull() ?: return "endereço indisponível"
         return listOf(first.address, first.number, first.cep).filter { it.isNotBlank() }.joinToString(", ")
@@ -2956,6 +2964,31 @@ class MainActivity : Activity() {
         val groups = voicePendingGroups()
         val route = activeRoute ?: routes.firstOrNull { it.id == selectedRouteId }
             ?: return "Não há uma rota ativa no momento."
+        val awaitingDisambiguation = voicePendingDisambiguation
+        if (awaitingDisambiguation != null) {
+            val choice = when (command) {
+                "primeira", "a primeira", "um", "uma", "1" -> 0
+                "segunda", "a segunda", "dois", "duas", "2" -> 1
+                "terceira", "a terceira", "tres", "3" -> 2
+                "quarta", "a quarta", "quatro", "4" -> 3
+                "quinta", "a quinta", "cinco", "5" -> 4
+                else -> -1
+            }
+            if (choice !in awaitingDisambiguation.indices) {
+                if (command == "cancelar" || command == "cancela" || command == "nao") {
+                    voicePendingDisambiguation = null
+                    return "Tudo bem. Não iniciei nenhuma navegação."
+                }
+                return "Não identifiquei a opção. Diga primeira, segunda ou a posição desejada."
+            }
+            val target = awaitingDisambiguation[choice]
+            voicePendingDisambiguation = null
+            val key = stopKey(target)
+            prefs.edit().putString("last_navigation_stop_key", prefs.getString("active_navigation_stop_key", ""))
+                .putString("active_navigation_stop_key", key).apply()
+            navigateToStop(target)
+            return "Encontrei. Navegando para " + voiceAddress(target) + "."
+        }
         val awaiting = voicePendingConfirmation
         if (awaiting != null) {
             if (command == "sim" || command == "confirmo" || command == "pode confirmar") {
@@ -2975,8 +3008,11 @@ class MainActivity : Activity() {
         }
 
         if (command == "atualizar" || command == "atualizar rota") {
-            val location = currentDeviceLocation()
+            val rawLocation = currentDeviceLocation()
                 ?: return "Não consegui atualizar sua rota porque estou sem sinal de GPS. Verifique se a localização do celular está ativada e tente novamente."
+            val location = reliableVoiceLocation()
+                ?: return if (rawLocation.accuracy > 50f) "O sinal do GPS está fraco e não consigo determinar sua localização com segurança. Aguarde um pouco e tente novamente."
+                    else "A localização do GPS está desatualizada. Aguarde uma posição recente e tente novamente."
             val routeId = route?.id ?: return "Não há uma rota ativa no momento."
             prefs.edit().putBoolean("route_gps_origin_" + routeId, true).apply()
             centerMapOnCurrentLocation()
@@ -3001,7 +3037,10 @@ class MainActivity : Activity() {
                     ?: groups.filter { voiceNormalize(voiceAddress(it)).contains(phrase) }.singleOrNull()
             if (target == null) {
                 val matches = groups.filter { voiceNormalize(voiceAddress(it)).contains(phrase) }
-                if (matches.size > 1) return "Encontrei mais de uma parada com esse endereço. Qual delas você deseja?"
+                if (matches.size > 1) {
+                    voicePendingDisambiguation = matches.take(5)
+                    return "Encontrei " + matches.size + " paradas com esse endereço. Diga primeira, segunda, terceira ou a posição desejada."
+                }
                 return if (phrase.toIntOrNull() != null) "Não encontrei essa posição entre as cinco primeiras paradas."
                     else "Não encontrei esse endereço entre as paradas pendentes. Confira o endereço e tente novamente."
             }
@@ -3070,6 +3109,9 @@ class MainActivity : Activity() {
         }
 
         if (command == "tem algo perto" || command == "tem alguma coisa perto") {
+            if (reliableVoiceLocation() == null) {
+                return "Estou sem sinal de GPS confiável. Não vou informar distâncias de proximidade até a localização ser atualizada."
+            }
             val near = groups.mapNotNull { group ->
                 userStopDistances[stopKey(group)]?.takeIf { it.isFinite() && it >= 0f && it <= 1000f }
                     ?.let { group to it }
@@ -3086,8 +3128,8 @@ class MainActivity : Activity() {
         }
 
         if (command == "onde estamos" || command == "onde eu estou") {
-            val location = currentDeviceLocation()
-                ?: return "Estou sem sinal de GPS confiável e não consigo determinar sua localização."
+            val location = reliableVoiceLocation()
+                ?: return "Estou sem sinal de GPS confiável e não consigo determinar sua localização com segurança."
             return runCatching {
                 @Suppress("DEPRECATION")
                 val result = android.location.Geocoder(this, Locale("pt", "BR"))
