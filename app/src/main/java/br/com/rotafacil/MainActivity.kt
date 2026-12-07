@@ -112,9 +112,14 @@ class MainActivity : Activity() {
     private val voiceCommandReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context?, intent: Intent?) {
             val requestId = intent?.getStringExtra("request_id").orEmpty()
-            val response = handleVoiceCommand(intent?.getStringExtra("command").orEmpty())
+            val command = intent?.getStringExtra("command").orEmpty()
+            val response = handleVoiceCommand(command)
+            val normalized = voiceNormalize(command)
+            val priority = if (normalized == "chegamos" || normalized.startsWith("navegar") ||
+                normalized == "atualizar" || normalized == "atualizar rota") 1 else 2
             sendBroadcast(Intent(VoiceWakeService.ACTION_RESPONSE).setPackage(packageName)
-                .putExtra("request_id", requestId).putExtra("response", response))
+                .putExtra("request_id", requestId).putExtra("response", response)
+                .putExtra("priority", priority).putExtra("ttl_ms", 60000L))
         }
     }
     private val gpsUpdateReceiver = object : android.content.BroadcastReceiver() {
@@ -2100,7 +2105,8 @@ class MainActivity : Activity() {
             }
             val extra = if (nearbyCount > messages.size) " Há mais ${nearbyCount - messages.size} paradas próximas neste percurso." else ""
             sendBroadcast(Intent(VoiceWakeService.ACTION_RESPONSE).setPackage(packageName)
-                .putExtra("response", messages.joinToString(" ") + extra))
+                .putExtra("response", messages.joinToString(" ") + extra)
+                .putExtra("priority", 1).putExtra("ttl_ms", 30000L))
         }
     }
 
@@ -3169,10 +3175,11 @@ class MainActivity : Activity() {
                         else -> "Não foi possível atualizar sua rota neste momento. Sua sequência atual foi mantida. Podemos tentar novamente daqui a pouco."
                     }
                     sendBroadcast(Intent(VoiceWakeService.ACTION_RESPONSE).setPackage(packageName)
-                        .putExtra("response", response))
+                        .putExtra("response", response).putExtra("priority", 1).putExtra("ttl_ms", 60000L))
                 } else if (System.currentTimeMillis() - startedAt >= 45000L) {
                     sendBroadcast(Intent(VoiceWakeService.ACTION_RESPONSE).setPackage(packageName)
-                        .putExtra("response", "A atualização está demorando mais que o esperado. Mantive sua rota atual e você pode tentar novamente daqui a pouco."))
+                        .putExtra("response", "A atualização está demorando mais que o esperado. Mantive sua rota atual e você pode tentar novamente daqui a pouco.")
+                        .putExtra("priority", 1).putExtra("ttl_ms", 60000L))
                 } else {
                     handler.postDelayed(this, 400L)
                 }
