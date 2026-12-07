@@ -33,6 +33,7 @@ class VoiceWakeService : Service() {
     private var routeId: String = ""
     private var waitingForCommand = false
     private var destroyed = false
+    private var pendingSpeechCount = 0
     private val gpsHealthCheck = object : Runnable {
         override fun run() {
             if (destroyed || routeId.isBlank()) return
@@ -85,9 +86,26 @@ class VoiceWakeService : Service() {
                 tts?.setPitch(1.0f)
                 tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {}
-                    override fun onDone(utteranceId: String?) { scheduleListening(300) }
+                    override fun onDone(utteranceId: String?) {
+                        if (utteranceId?.startsWith("rute-response-") == true) {
+                            val remaining = synchronized(this@VoiceWakeService) {
+                                pendingSpeechCount = (pendingSpeechCount - 1).coerceAtLeast(0)
+                                pendingSpeechCount
+                            }
+                            if (remaining == 0) scheduleListening(300)
+                        } else {
+                            scheduleListening(300)
+                        }
+                    }
                     @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) { scheduleListening(500) }
+                    override fun onError(utteranceId: String?) {
+                        if (utteranceId?.startsWith("rute-response-") == true) {
+                            synchronized(this@VoiceWakeService) {
+                                pendingSpeechCount = (pendingSpeechCount - 1).coerceAtLeast(0)
+                            }
+                        }
+                        scheduleListening(500)
+                    }
                 })
             }
         }
@@ -208,7 +226,13 @@ class VoiceWakeService : Service() {
 
     private fun speak(message: String) {
         // Respostas e alertas entram na fila para não cortar uma instrução já falada.
-        tts?.speak(message, TextToSpeech.QUEUE_ADD, null, "rute-response-" + System.currentTimeMillis())
+        val engine = tts ?: return
+        val utteranceId = "rute-response-" + System.currentTimeMillis()
+        synchronized(this) { pendingSpeechCount += 1 }
+        val result = engine.speak(message, TextToSpeech.QUEUE_ADD, null, utteranceId)
+        if (result == TextToSpeech.ERROR) {
+            synchronized(this) { pendingSpeechCount = (pendingSpeechCount - 1).coerceAtLeast(0) }
+        }
     }
 
     override fun onDestroy() {
