@@ -1872,9 +1872,6 @@ class MainActivity : Activity() {
                         etaCurrentMatrix = target
                     }
                 }
-                stopArrivalTimes.clear()
-                stopArrivalTimes.putAll(predictedArrivals)
-
                 stopDistances.clear()
                 userStopDistances.clear()
                 userStopDistances.putAll(calculatedUserDistances)
@@ -1917,6 +1914,8 @@ class MainActivity : Activity() {
                 saveRoutePlanCache(route.id, estimatedMinutes.toDouble())
 
                 runOnUiThread {
+                    stopArrivalTimes.clear()
+                    stopArrivalTimes.putAll(predictedArrivals)
                     distanceLookupRunning = false
                     render()
                     val routeMessage = when {
