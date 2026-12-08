@@ -2925,16 +2925,8 @@ class MainActivity : Activity() {
     }
 
     private fun confirmDelivery(item: Delivery, route: RoutePlan) {
-        val manager = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
-        val location = runCatching {
-            manager.getProviders(true).mapNotNull { provider ->
-                runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
-            }.filter { it.accuracy <= 100f }.maxByOrNull { it.time }
-        }.getOrNull()
-        if (location == null) {
-            Toast.makeText(this, "Não foi possível obter uma posição GPS confiável. Aguarde o GPS e tente novamente.", Toast.LENGTH_LONG).show()
-            return
-        }
+        // Confirmar atendimento não é uma nova coleta de coordenadas.
+        // A referência geográfica aprendida/manual permanece inalterada.
         val confirmations = JSONArray(prefs.getString("delivery_confirmations", "[]"))
         val key = listOf(item.address.trim().lowercase(Locale.ROOT), item.number.trim().lowercase(Locale.ROOT), item.cep.trim()).joinToString("|")
         val today = java.text.SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(java.util.Date())
@@ -2953,23 +2945,18 @@ class MainActivity : Activity() {
             .put("address", item.address)
             .put("number", item.number)
             .put("cep", item.cep)
-            .put("latitude", location.latitude)
-            .put("longitude", location.longitude)
-            .put("accuracy", location.accuracy)
             .put("confirmedAt", System.currentTimeMillis())
             .put("referenceStart", route.startStreet + ", " + route.startNumber + ", " + route.startCep)
             .put("referenceEnd", route.endStreet + ", " + route.endNumber + ", " + route.endCep))
         finishStopService(route, key)
-        // A confirmação GPS alimenta o cadastro geográfico comum a todos os roteiros.
-        stopCoordinates[sharedCoordinateKey(item.address, item.number, item.cep)] =
-            location.latitude to location.longitude
-        persistStopCoordinates()
         val index = deliveries.indexOfFirst { it.id == item.id }
         if (index >= 0) deliveries[index] = deliveries[index].copy(completed = true)
         prefs.edit().putString("delivery_confirmations", confirmations.toString()).apply()
         saveData()
-        showDistribution(route, location)
-        Toast.makeText(this, "Entrega confirmada. GPS atualizado; a ordem das demais paradas foi mantida.", Toast.LENGTH_LONG).show()
+        activeRoute = route
+        selectedRouteId = route.id
+        render()
+        Toast.makeText(this, "Ponto atendido. A coordenada salva foi preservada.", Toast.LENGTH_LONG).show()
     }
 
     private fun openGoogleRoute(route: RoutePlan, loc: android.location.Location) {
