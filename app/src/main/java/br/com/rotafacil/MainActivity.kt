@@ -40,7 +40,8 @@ data class Delivery(
     val address: String,
     val number: String,
     val cep: String,
-    val completed: Boolean = false
+    val completed: Boolean = false,
+    val sourceLoadId: String = "carga-anterior"
 )
 data class RouteSegment(
     val id: String,
@@ -1048,13 +1049,12 @@ class MainActivity : Activity() {
     }
 
     private fun onDeliveryListLoaded(routeId: String, found: List<Delivery>) {
-        // Uma carga nova reabre os pontos diários e calcula a primeira sequência.
-        // "+ Carga" apenas acrescenta objetos e nunca reordena a lista atual.
-        val calculateFirstPlan = !appendNextLoad
+        // PDF novo inicia um ciclo diário; + Carga preserva o ciclo e mescla
+        // os objetos à lista existente, mantendo a origem de cada PDF.
+        val isAppend = appendNextLoad
+        val calculateFirstPlan = !isAppend
         if (calculateFirstPlan) {
             startNewDailyLoad()
-            // Uma carga nova inicia novamente pela referência inicial cadastrada
-            // e descarta o plano anterior, que pertence a outro ciclo de entregas.
             prefs.edit()
                 .remove("route_gps_origin_" + routeId)
                 .remove("route_plan_cache_" + routeId)
@@ -1063,33 +1063,56 @@ class MainActivity : Activity() {
                 .remove("route_eta_finish_at_" + routeId)
                 .apply()
         }
-        val combined=if(appendNextLoad) deliveries.toList()+found else found
-        val unique=linkedMapOf<String,Delivery>()
+        val sourceId = UUID.randomUUID().toString()
+        val incoming = found.map { it.copy(sourceLoadId = sourceId) }
+        val combined = if (isAppend) deliveries.toList() + incoming else incoming
+        val unique = linkedMapOf<String, Delivery>()
         combined.forEach { item ->
-            val code=item.code.trim().uppercase(Locale.ROOT)
-            if(code.isBlank()) return@forEach
-            val previous=unique[code]
-            if(previous==null) unique[code]=item
-            else if(previous.address.isBlank()&&item.address.isNotBlank()) unique[code]=item.copy(id=previous.id,completed=previous.completed||item.completed)
+            val code = item.code.trim().uppercase(Locale.ROOT)
+            if (code.isBlank()) return@forEach
+            val previous = unique[code]
+            if (previous == null) unique[code] = item
+            else if (previous.address.isBlank() && item.address.isNotBlank()) {
+                unique[code] = item.copy(
+                    id = previous.id,
+                    completed = previous.completed || item.completed,
+                    sourceLoadId = previous.sourceLoadId
+                )
+            }
         }
-        deliveries.clear();deliveries.addAll(unique.values)
-        appendNextLoad=false
+        deliveries.clear()
+        deliveries.addAll(unique.values)
+        appendNextLoad = false
         if (calculateFirstPlan) {
             stopDistances.clear()
             userStopDistances.clear()
             stopOrder.clear()
             stopArrivalTimes.clear()
+        } else {
+            // A lista inteira precisa ser replanejada: novas numerações podem
+            // entrar entre paradas já carregadas, sem reiniciar pontos diários.
+            stopDistances.clear()
+            userStopDistances.clear()
+            stopOrder.clear()
+            stopArrivalTimes.clear()
         }
-        // Em "+ Carga", mantém ordem, distâncias e previsões das paradas já planejadas;
-        // os novos endereços entram ao final, sem recálculo automático.
         selectedRouteId = routeId
         activeRoute = routes.firstOrNull { it.id == routeId }
-        prefs.edit().putString("loaded_route_id",routeId).putString("selected_route_id",routeId).apply()
+        prefs.edit().putString("loaded_route_id", routeId).putString("selected_route_id", routeId).apply()
         saveData()
-        if (calculateFirstPlan) {
-            // Primeira carga: origem e destino cadastrados + janelas dos pontos diários.
-            // O botão "+ Carga" não passa por este caminho.
-            refreshStopDistances()
+        refreshStopDistances()
+        if (isAppend) {
+            Toast.makeText(this, "Carga adicionada. Recalculando a sequência completa.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun objectCountLabel(items: List<Delivery>): String {
+        val counts = items.groupingBy { it.sourceLoadId.ifBlank { "carga-anterior" } }.eachCount()
+        val total = items.size
+        return if (counts.size > 1) {
+            counts.values.sortedDescending().joinToString("+") + " / " + total + " objetos"
+        } else {
+            "$total " + if (total == 1) "objeto" else "objetos"
         }
     }
 
@@ -2185,8 +2208,7 @@ class MainActivity : Activity() {
                             }
                             details.addView(label(locationStatus, 12f, if (stopCoordinates[deliveryKey] == null) muted else blue, true).apply { setPadding(0, 0, 0, 0) })
                             details.addView(label(arrivalForecastText(deliveryKey), 11f, blue, true).apply { setPadding(0, 0, 0, 0) })
-                            details.addView(label("▥  " + first.cep + "  •  " + items.size + " " +
-                                if (items.size == 1) "objeto" else "objetos", 11f, ink).apply {
+                            details.addView(label("▥  " + first.cep + "  •  " + objectCountLabel(items), 11f, ink).apply {
                                 setPadding(0, 0, 0, 0)
                                 maxLines = 1
                                 ellipsize = android.text.TextUtils.TruncateAt.END
@@ -2388,7 +2410,7 @@ class MainActivity : Activity() {
                             background = rounded(cardColor, 14)
                         }
                         card.addView(label("${index + 1}. ${listOf(first.address.ifBlank { "Endereço não identificado" }, first.number).filter { it.isNotBlank() }.joinToString(", ")}", 13f, navy, true))
-                        card.addView(label("${group.size} objetos  ·  CEP ${first.cep}  ·  PENDENTE", 11f, muted, true))
+                        card.addView(label("${objectCountLabel(group)}  ·  CEP ${first.cep}  ·  PENDENTE", 11f, muted, true))
                         card.addView(label(arrivalForecastText(stopKey(group)), 10f, blue, true))
                         card.addView(label(group.joinToString("  ·  ") { it.code }, 10f, muted))
                         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
@@ -3339,7 +3361,7 @@ class MainActivity : Activity() {
         val r = JSONArray()
         routes.forEach { r.put(JSONObject().put("id", it.id).put("name", it.name).put("startStreet", it.startStreet).put("startCep", it.startCep).put("startNumber", it.startNumber).put("endStreet", it.endStreet).put("endCep", it.endCep).put("endNumber", it.endNumber)) }
         val d = JSONArray()
-        deliveries.forEach { d.put(JSONObject().put("id", it.id).put("code", it.code).put("address", it.address).put("number", it.number).put("cep", it.cep).put("completed", it.completed)) }
+        deliveries.forEach { d.put(JSONObject().put("id", it.id).put("code", it.code).put("address", it.address).put("number", it.number).put("cep", it.cep).put("completed", it.completed).put("sourceLoadId", it.sourceLoadId)) }
         val s = JSONArray()
         segments.forEach { s.put(JSONObject().put("id", it.id).put("route", it.route).put("cep", it.cep).put("street", it.street).put("first", it.first).put("last", it.last).put("direction", it.direction).put("parity", it.parity)) }
         val f = JSONArray()
@@ -3362,7 +3384,7 @@ class MainActivity : Activity() {
         val data = JSONArray(raw)
         for (i in 0 until data.length()) {
             val o = data.getJSONObject(i)
-            deliveries.add(Delivery(o.getString("id"), o.getString("code"), o.optString("address"), o.optString("number"), o.optString("cep"), o.optBoolean("completed")))
+            deliveries.add(Delivery(o.getString("id"), o.getString("code"), o.optString("address"), o.optString("number"), o.optString("cep"), o.optBoolean("completed"), o.optString("sourceLoadId", "carga-anterior")))
         }
     }
 
