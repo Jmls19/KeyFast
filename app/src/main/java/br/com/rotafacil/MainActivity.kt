@@ -92,71 +92,6 @@ class MainActivity : Activity() {
     private val userStopDistances = mutableMapOf<String, Float>()
     private val stopOrder = mutableMapOf<String, Int>()
     @Volatile private var distanceLookupRunning = false
-    private var lastAutoRecalcAt = 0L
-    private var lastAutoRecalcLocation: android.location.Location? = null
-    // Impede que uma falha de cálculo reinicie automaticamente o mesmo cálculo a cada render().
-    private var autoRecalcAttemptKey: String? = null
-    private val gpsUpdateAction = "br.com.rotafacil.GPS_LOCATION_UPDATED"
-    private var gpsReceiverRegistered = false
-    private val gpsUpdateReceiver = object : android.content.BroadcastReceiver() {
-        override fun onReceive(context: android.content.Context?, intent: Intent?) {
-            val route = activeRoute ?: return
-            val location = currentDeviceLocation() ?: return
-            val previous = lastAutoRecalcLocation
-            val moved = previous != null && previous.distanceTo(location) >= 150f
-            if (moved && System.currentTimeMillis() - lastAutoRecalcAt >= 120000L && !distanceLookupRunning) {
-                lastAutoRecalcAt = System.currentTimeMillis()
-                lastAutoRecalcLocation = android.location.Location(location)
-                content.post { refreshStopDistances() }
-            } else if (previous == null) {
-                lastAutoRecalcLocation = android.location.Location(location)
-                if (userStopDistances.isEmpty() && !distanceLookupRunning) {
-                    content.post { refreshStopDistances() }
-                }
-            }
-        }
-    }
-
-    override fun onStart() {
-        super.onStart()
-        if (!gpsReceiverRegistered) {
-            val filter = android.content.IntentFilter(gpsUpdateAction)
-            if (android.os.Build.VERSION.SDK_INT >= 33) {
-                registerReceiver(gpsUpdateReceiver, filter, android.content.Context.RECEIVER_NOT_EXPORTED)
-            } else {
-                @Suppress("DEPRECATION")
-                registerReceiver(gpsUpdateReceiver, filter)
-            }
-            gpsReceiverRegistered = true
-        }
-    }
-
-    override fun onStop() {
-        if (gpsReceiverRegistered) {
-            runCatching { unregisterReceiver(gpsUpdateReceiver) }
-            gpsReceiverRegistered = false
-        }
-        super.onStop()
-    }
-
-    override fun onResume() {
-        super.onResume()
-        val route = activeRoute ?: routes.firstOrNull { it.id == selectedRouteId }
-        val location = if (hasLocationPermission()) currentDeviceLocation() else null
-        val previous = lastAutoRecalcLocation
-        val moved = location != null && previous != null && previous.distanceTo(location) >= 150f
-        val retryPending = route != null && prefs.getBoolean("route_recalc_pending_" + route.id, false)
-        if (route != null && location != null && (moved || retryPending || userStopDistances.isEmpty()) &&
-            System.currentTimeMillis() - lastAutoRecalcAt >= 120000L &&
-            !distanceLookupRunning && (stopOrder.isNotEmpty() || retryPending)) {
-            lastAutoRecalcAt = System.currentTimeMillis()
-            lastAutoRecalcLocation = android.location.Location(location)
-            content.post { refreshStopDistances() }
-        } else if (location != null && previous == null) {
-            lastAutoRecalcLocation = android.location.Location(location)
-        }
-    }
-
     private fun saveRoutePlanCache(routeId: String, etaMinutes: Double) {
         val orderJson = JSONObject()
         stopOrder.forEach { (key, value) -> orderJson.put(key, value) }
@@ -613,7 +548,7 @@ class MainActivity : Activity() {
         val count = parseCoordinateImport(raw, route)
         Toast.makeText(this, if (count > 0) "$count coordenada(s) importada(s)." else
             "Nenhuma coordenada associada. Use Nome;Latitude;Longitude e nomes iguais aos pontos cadastrados.", Toast.LENGTH_LONG).show()
-        if (count > 0) refreshStopDistances()
+        if (count > 0) Toast.makeText(this, "Coordenadas salvas. Use Atualizar lista quando quiser recalcular a sequência.", Toast.LENGTH_LONG).show()
     }
 
     private fun loadMapEmbed(latitude: Double, longitude: Double, zoom: Int) {
@@ -646,9 +581,12 @@ class MainActivity : Activity() {
             return
         }
         val manager = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
-        val loc = currentDeviceLocation()
-        if (loc != null) {
-            loadMapAt(loc)
+        val recent = currentDeviceLocation()?.takeIf { location ->
+            val age = System.currentTimeMillis() - location.time
+            age in 0..60000L && location.accuracy <= 100f
+        }
+        if (recent != null) {
+            loadMapAt(recent)
             return
         }
         val provider = runCatching {
@@ -662,9 +600,16 @@ class MainActivity : Activity() {
             requestMapLocationPermission()
             return
         }
-        Toast.makeText(this, "Obtendo sua posição GPS…", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "Obtendo uma posição GPS atual…", Toast.LENGTH_LONG).show()
         runCatching {
-            manager.requestSingleUpdate(provider, { fresh -> loadMapAt(fresh) }, mainLooper)
+            manager.requestSingleUpdate(provider, { fresh ->
+                val age = System.currentTimeMillis() - fresh.time
+                if (age in 0..120000L && fresh.accuracy <= 100f) {
+                    loadMapAt(fresh)
+                } else {
+                    Toast.makeText(this, "A posição recebida ainda não é confiável. Aguarde o GPS e tente novamente.", Toast.LENGTH_LONG).show()
+                }
+            }, mainLooper)
         }.onFailure {
             Toast.makeText(this, "Não foi possível obter a posição. Confira as permissões e o GPS do aparelho.", Toast.LENGTH_LONG).show()
         }
@@ -959,8 +904,7 @@ class MainActivity : Activity() {
         activeRoute = route
         saveGpsSample(route.id, location)
         showDistribution(route, location)
-        content.post { if (!distanceLookupRunning) refreshStopDistances() }
-        Toast.makeText(this, "Ponto diário confirmado. GPS atualizado e rota recalculada; ele volta amanhã.", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "Ponto diário confirmado. GPS atualizado; a ordem da lista foi mantida. Ele volta amanhã.", Toast.LENGTH_LONG).show()
     }
 
     private var pendingNewDailyPointId: String = ""
@@ -1969,7 +1913,7 @@ class MainActivity : Activity() {
         val locationText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         locationText.addView(label("Minha localização", 14f, ink, true).apply { setPadding(0, 0, 0, 0) })
         val currentAddress = label(
-            if (hasLocationPermission()) gpsFreshnessLabel(selectedRouteId) else "Toque em Atualizar para ativar o GPS",
+            if (hasLocationPermission()) gpsFreshnessLabel(selectedRouteId) else "Toque em Posição GPS para ativar o GPS",
             11f, navy
         ).apply {
             setPadding(0, 0, 0, 0)
@@ -1978,13 +1922,33 @@ class MainActivity : Activity() {
         }
         locationText.addView(currentAddress)
         locationPanel.addView(locationText, LinearLayout.LayoutParams(0, -2, 1f))
-        locationPanel.addView(modernButton("➤  Atualizar", {
-            if (hasLocationPermission()) {
-                selected?.let { prefs.edit().putBoolean("route_gps_origin_" + it.id, true).apply() }
-                centerMapOnCurrentLocation()
-                refreshStopDistances()
-            } else requestMapLocationPermission()
-        }, true).apply { setPadding(dp(5), dp(3), dp(5), dp(3)); isSingleLine = true; minHeight = dp(40) }, LinearLayout.LayoutParams(dp(108), dp(40)))
+        val locationActions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(modernButton("⌖ Posição GPS", {
+                if (hasLocationPermission()) centerMapOnCurrentLocation()
+                else requestMapLocationPermission()
+            }).apply {
+                textSize = 11f
+                maxLines = 2
+                setPadding(dp(3), dp(3), dp(3), dp(3))
+                minHeight = dp(44)
+            }, LinearLayout.LayoutParams(dp(91), dp(44)))
+            addView(modernButton("↻ Atualizar lista", {
+                if (!hasLocationPermission()) {
+                    requestMapLocationPermission()
+                } else {
+                    selected?.let { prefs.edit().putBoolean("route_gps_origin_" + it.id, true).apply() }
+                    refreshStopDistances()
+                }
+            }, true).apply {
+                textSize = 11f
+                maxLines = 2
+                setPadding(dp(3), dp(3), dp(3), dp(3))
+                minHeight = dp(44)
+            }, LinearLayout.LayoutParams(dp(96), dp(44)).apply { leftMargin = dp(5) })
+        }
+        locationPanel.addView(locationActions)
         if (hasLocationPermission()) {
             val lastLocation = currentDeviceLocation()
             if (lastLocation != null) {
@@ -2014,23 +1978,6 @@ class MainActivity : Activity() {
             listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|")
         }.values.sortedBy { group -> stopOrder[stopKey(group)] ?: Int.MAX_VALUE }
         val fixedForRoute = fixedStops.filter { it.routeId == selected?.id && !isFixedStopConfirmed(it) }.sortedWith(compareBy<FixedStop> { stopOrder["fixed:" + it.id] ?: Int.MAX_VALUE }.thenBy { it.startTime })
-        val autoRecalcKey = listOf(
-            selected?.id.orEmpty(),
-            grouped.map { stopKey(it) }.sorted().joinToString(","),
-            fixedForRoute.map { it.id }.sorted().joinToString(",")
-        ).joinToString("|")
-        if ((grouped.isNotEmpty() || fixedForRoute.isNotEmpty()) &&
-            (stopOrder.isEmpty() || (userStopDistances.isEmpty() && hasLocationPermission() && currentDeviceLocation() != null)) &&
-            !distanceLookupRunning && autoRecalcAttemptKey != autoRecalcKey) {
-            // Marca antes do post: renderizações intermediárias não podem enfileirar novas tentativas.
-            autoRecalcAttemptKey = autoRecalcKey
-            content.post {
-                if (!distanceLookupRunning && selectedRouteId == selected?.id) {
-                    refreshStopDistances()
-                }
-            }
-        }
-
         val stopHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -2256,7 +2203,7 @@ class MainActivity : Activity() {
                 prefs.edit().putString("selected_route_id",route.id).apply()
                 loadDeliveriesForRoute(route.id);stopDistances.clear();userStopDistances.clear();stopOrder.clear()
                 dialog.dismiss();render()
-                if(prefs.getBoolean("location_enabled",true)&&hasLocationPermission()&&deliveries.any{!it.completed}) content.post{refreshStopDistances()}
+                if (deliveries.any { !it.completed }) Toast.makeText(this, "Rota selecionada. Toque em Atualizar lista para calcular a sequência.", Toast.LENGTH_LONG).show()
             },route.id==selectedRouteId),LinearLayout.LayoutParams(-1,dp(48)).apply{bottomMargin=dp(7)})
         }
         box.addView(ScrollView(this).apply{addView(list)},LinearLayout.LayoutParams(-1,0,1f))
@@ -2854,8 +2801,6 @@ class MainActivity : Activity() {
         activeRoute = route
         selectedRouteId = route.id
         saveGpsSample(route.id, loc)
-        lastAutoRecalcLocation = android.location.Location(loc)
-        lastAutoRecalcAt = System.currentTimeMillis()
         render()
     }
 
@@ -2904,8 +2849,7 @@ class MainActivity : Activity() {
         prefs.edit().putString("delivery_confirmations", confirmations.toString()).apply()
         saveData()
         showDistribution(route, location)
-        content.post { if (!distanceLookupRunning) refreshStopDistances() }
-        Toast.makeText(this, "Entrega confirmada. GPS atualizado e próxima decisão recalculada.", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "Entrega confirmada. GPS atualizado; a ordem das demais paradas foi mantida.", Toast.LENGTH_LONG).show()
     }
 
     private fun openGoogleRoute(route: RoutePlan, loc: android.location.Location) {
@@ -2930,9 +2874,6 @@ class MainActivity : Activity() {
         } else if (requestCode == 732) {
             if (grantResults.any { it == android.content.pm.PackageManager.PERMISSION_GRANTED }) centerMapOnCurrentLocation()
             else Toast.makeText(this, "Permita o acesso à localização para mostrar onde você está no mapa.", Toast.LENGTH_LONG).show()
-        } else if (requestCode == 734) {
-            if (grantResults.any { it == android.content.pm.PackageManager.PERMISSION_GRANTED }) refreshStopDistances()
-            else Toast.makeText(this, "Permita o acesso à localização para calcular a proximidade.", Toast.LENGTH_LONG).show()
         }
     }
     private fun deliveryRow(item: Delivery) {
