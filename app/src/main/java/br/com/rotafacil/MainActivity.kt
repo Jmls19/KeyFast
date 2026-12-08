@@ -2167,13 +2167,17 @@ class MainActivity : Activity() {
         }
         locationText.addView(currentAddress)
         locationPanel.addView(locationText, LinearLayout.LayoutParams(0, -2, 1f))
-        locationPanel.addView(modernButton("➤  Atualizar", {
+        locationPanel.addView(modernButton("⌖  Posição GPS", {
+            if (hasLocationPermission()) {
+                centerMapOnCurrentLocation()
+            } else requestMapLocationPermission()
+        }, true).apply { setPadding(dp(4), dp(3), dp(4), dp(3)); isSingleLine = true; minHeight = dp(40); textSize = 11f }, LinearLayout.LayoutParams(dp(104), dp(40)).apply { rightMargin = dp(5) })
+        locationPanel.addView(modernButton("↻  Atualizar lista", {
             if (hasLocationPermission()) {
                 selected?.let { prefs.edit().putBoolean("route_gps_origin_" + it.id, true).apply() }
-                centerMapOnCurrentLocation()
                 refreshStopDistances()
             } else requestMapLocationPermission()
-        }, true).apply { setPadding(dp(5), dp(3), dp(5), dp(3)); isSingleLine = true; minHeight = dp(40) }, LinearLayout.LayoutParams(dp(108), dp(40)))
+        }, true).apply { setPadding(dp(4), dp(3), dp(4), dp(3)); isSingleLine = true; minHeight = dp(40); textSize = 11f }, LinearLayout.LayoutParams(dp(108), dp(40)))
         if (hasLocationPermission()) {
             val lastLocation = currentDeviceLocation()
             if (lastLocation != null) {
