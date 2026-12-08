@@ -793,7 +793,7 @@ class MainActivity : Activity() {
         AlertDialog.Builder(dialogContext()).setTitle("Finalizar rota")
             .setMessage("Apagar a lista atual e liberar uma nova importação? O histórico de entregas e os pontos GPS aprendidos não serão apagados.")
             .setNegativeButton("Cancelar", null).setPositiveButton("Finalizar e limpar") { _, _ ->
-                deliveries.clear(); stopDistances.clear(); userStopDistances.clear(); stopOrder.clear()
+                deliveries.clear(); stopDistances.clear(); userStopDistances.clear(); stopOrder.clear(); stopArrivalTimes.clear()
                 startNewDailyLoad()
                 prefs.edit().remove("loaded_route_id").apply()
                 saveData(); render()
@@ -2273,7 +2273,7 @@ class MainActivity : Activity() {
             list.addView(modernButton((if(route.id==selectedRouteId) "✓  " else "")+"Rota "+route.name,{
                 selectedRouteId=route.id;activeRoute=route
                 prefs.edit().putString("selected_route_id",route.id).apply()
-                loadDeliveriesForRoute(route.id);stopDistances.clear();userStopDistances.clear();stopOrder.clear()
+                loadDeliveriesForRoute(route.id);stopDistances.clear();userStopDistances.clear();stopOrder.clear();stopArrivalTimes.clear()
                 dialog.dismiss();render()
                 if (deliveries.any { !it.completed }) Toast.makeText(this, "Rota selecionada. Toque em Atualizar lista para calcular a sequência.", Toast.LENGTH_LONG).show()
             },route.id==selectedRouteId),LinearLayout.LayoutParams(-1,dp(48)).apply{bottomMargin=dp(7)})
