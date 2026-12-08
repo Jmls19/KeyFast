@@ -28,14 +28,14 @@ class RouteObjectiveTest {
 
     @Test
     fun repeatedRoadSegmentsArePenalizedStrongly() {
-        assertEquals(20.0, routeRoadReusePenalty(1, 0), 0.001)
-        assertEquals(100.0, routeRoadReusePenalty(5, 0), 0.001)
+        assertEquals(5_000.0, routeRoadReusePenalty(1, 0), 0.001)
+        assertEquals(25_000.0, routeRoadReusePenalty(5, 0), 0.001)
     }
 
     @Test
     fun prematurePassageThroughDailyAnchorHasHigherPenalty() {
         assertEquals(500.0, routeRoadReusePenalty(0, 1), 0.001)
-        assertEquals(520.0, routeRoadReusePenalty(1, 1), 0.001)
+        assertEquals(5_500.0, routeRoadReusePenalty(1, 1), 0.001)
     }
 
     @Test
