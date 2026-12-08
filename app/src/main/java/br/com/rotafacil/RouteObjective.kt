@@ -23,10 +23,15 @@ internal fun routeObjectiveCost(
  * absoluta; depois disso, evitar retornar por ruas já percorridas vale
  * mais do que pequenas economias de tempo.
  */
+internal const val ROAD_REUSE_PENALTY_LEVEL = 5
+
 internal fun routeRoadReusePenalty(
     repeatedSegments: Int,
     prematureAnchorPassages: Int
 ): Double {
-    return repeatedSegments.coerceAtLeast(0) * 20.0 +
+    // Nível 5/5: cada segmento viário repetido recebe penalidade máxima.
+    // A prioridade das janelas dos pontos diários continua definida antes
+    // desta penalização, em routeObjectiveCost.
+    return repeatedSegments.coerceAtLeast(0) * ROAD_REUSE_PENALTY_LEVEL * 1_000.0 +
         prematureAnchorPassages.coerceAtLeast(0) * 500.0
 }
