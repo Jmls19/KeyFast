@@ -130,18 +130,8 @@ class MainActivity : Activity() {
             val route = activeRoute ?: return
             val location = currentDeviceLocation() ?: return
             if (prefs.getBoolean("rute_enabled", false)) content.post { refreshApproachDistances() }
-            val previous = lastAutoRecalcLocation
-            val moved = previous != null && previous.distanceTo(location) >= 150f
-            if (moved && System.currentTimeMillis() - lastAutoRecalcAt >= 120000L && !distanceLookupRunning) {
-                lastAutoRecalcAt = System.currentTimeMillis()
-                lastAutoRecalcLocation = android.location.Location(location)
-                content.post { refreshStopDistances() }
-            } else if (previous == null) {
-                lastAutoRecalcLocation = android.location.Location(location)
-                if (userStopDistances.isEmpty() && !distanceLookupRunning) {
-                    content.post { refreshStopDistances() }
-                }
-            }
+            // O GPS continua recebendo posições automaticamente, mas não altera a ordem da lista.
+            // O reposicionamento das paradas ocorre somente por ação manual do usuário.
         }
     }
 
@@ -155,20 +145,8 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        val route = activeRoute ?: routes.firstOrNull { it.id == selectedRouteId }
-        val location = if (hasLocationPermission()) currentDeviceLocation() else null
-        val previous = lastAutoRecalcLocation
-        val moved = location != null && previous != null && previous.distanceTo(location) >= 150f
-        val retryPending = route != null && prefs.getBoolean("route_recalc_pending_" + route.id, false)
-        if (route != null && location != null && (moved || retryPending || userStopDistances.isEmpty()) &&
-            System.currentTimeMillis() - lastAutoRecalcAt >= 120000L &&
-            !distanceLookupRunning && (stopOrder.isNotEmpty() || retryPending)) {
-            lastAutoRecalcAt = System.currentTimeMillis()
-            lastAutoRecalcLocation = android.location.Location(location)
-            content.post { refreshStopDistances() }
-        } else if (location != null && previous == null) {
-            lastAutoRecalcLocation = android.location.Location(location)
-        }
+        // Ao voltar para a tela, não recalcula nem reposiciona a lista automaticamente.
+        // A posição GPS é atualizada pelo serviço de localização; a lista, pelo botão próprio.
     }
 
     private fun saveRoutePlanCache(routeId: String, etaMinutes: Double) {
@@ -2207,22 +2185,7 @@ class MainActivity : Activity() {
             listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|")
         }.values.sortedBy { group -> stopOrder[stopKey(group)] ?: Int.MAX_VALUE }
         val fixedForRoute = fixedStops.filter { it.routeId == selected?.id && !isFixedStopConfirmed(it) }.sortedWith(compareBy<FixedStop> { stopOrder["fixed:" + it.id] ?: Int.MAX_VALUE }.thenBy { it.startTime })
-        val autoRecalcKey = listOf(
-            selected?.id.orEmpty(),
-            grouped.map { stopKey(it) }.sorted().joinToString(","),
-            fixedForRoute.map { it.id }.sorted().joinToString(",")
-        ).joinToString("|")
-        if ((grouped.isNotEmpty() || fixedForRoute.isNotEmpty()) &&
-            (stopOrder.isEmpty() || (userStopDistances.isEmpty() && hasLocationPermission() && currentDeviceLocation() != null)) &&
-            !distanceLookupRunning && autoRecalcAttemptKey != autoRecalcKey) {
-            // Marca antes do post: renderizações intermediárias não podem enfileirar novas tentativas.
-            autoRecalcAttemptKey = autoRecalcKey
-            content.post {
-                if (!distanceLookupRunning && selectedRouteId == selected?.id) {
-                    refreshStopDistances()
-                }
-            }
-        }
+        // A renderização não dispara recálculo: a lista só muda de posição quando o usuário solicita.
 
         val stopHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -3161,7 +3124,6 @@ class MainActivity : Activity() {
     private fun updateRouteForVoice(route: RoutePlan) {
         val before = prefs.getLong("route_eta_updated_" + route.id, 0L)
         prefs.edit().putBoolean("route_gps_origin_" + route.id, true).apply()
-        centerMapOnCurrentLocation()
         refreshStopDistances()
         val startedAt = System.currentTimeMillis()
         val handler = android.os.Handler(android.os.Looper.getMainLooper())
