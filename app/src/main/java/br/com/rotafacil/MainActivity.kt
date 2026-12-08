@@ -91,6 +91,8 @@ class MainActivity : Activity() {
     // Distância exibida nos cartões: sempre da posição GPS atual até cada parada.
     private val userStopDistances = mutableMapOf<String, Float>()
     private val stopOrder = mutableMapOf<String, Int>()
+    // Horário previsto de chegada por parada, calculado com a sequência e os tempos OSRM.
+    private val stopArrivalTimes = mutableMapOf<String, Long>()
     @Volatile private var distanceLookupRunning = false
     private fun saveRoutePlanCache(routeId: String, etaMinutes: Double) {
         val orderJson = JSONObject()
@@ -115,6 +117,8 @@ class MainActivity : Activity() {
         stopOrder.clear()
         stopDistances.clear()
         userStopDistances.clear()
+        // Um plano offline antigo preserva a ordem, mas não uma previsão de chegada atual.
+        stopArrivalTimes.clear()
         val order = cache.optJSONObject("order") ?: JSONObject()
         val orderKeys = order.keys()
         while (orderKeys.hasNext()) {
@@ -136,6 +140,16 @@ class MainActivity : Activity() {
             .putLong("route_eta_finish_at_" + routeId, if (hasCurrentEtaFormula) cache.optLong("etaFinishAt", savedAt + cache.optDouble("etaMinutes", 0.0).toLong() * 60000L) else 0L)
             .apply()
         return stopOrder.isNotEmpty()
+    }
+
+    private fun arrivalForecastText(stopKey: String): String {
+        val arrival = stopArrivalTimes[stopKey]
+            ?: return "Chegada prevista indisponível"
+        val timeFormat = java.text.SimpleDateFormat("HH:mm", Locale("pt", "BR"))
+        val dateFormat = java.text.SimpleDateFormat("yyyyMMdd", Locale.ROOT)
+        val arrivalDate = Date(arrival)
+        val suffix = if (dateFormat.format(arrivalDate) != dateFormat.format(Date())) " (dia seguinte)" else ""
+        return "Chegada prevista: " + timeFormat.format(arrivalDate) + suffix
     }
 
     private fun serviceStatsKey(routeId: String, stopKey: String) = routeId + "::" + stopKey
@@ -1033,8 +1047,10 @@ class MainActivity : Activity() {
     }
 
     private fun onDeliveryListLoaded(routeId: String, found: List<Delivery>) {
-        // Uma carga nova reabre os pontos diários; "+ Carga" mantém o mesmo ciclo.
-        if (!appendNextLoad) {
+        // Uma carga nova reabre os pontos diários e calcula a primeira sequência.
+        // "+ Carga" apenas acrescenta objetos e nunca reordena a lista atual.
+        val calculateFirstPlan = !appendNextLoad
+        if (calculateFirstPlan) {
             startNewDailyLoad()
             // Uma carga nova inicia novamente pela referência inicial cadastrada.
             prefs.edit().remove("route_gps_origin_" + routeId).apply()
@@ -1050,9 +1066,16 @@ class MainActivity : Activity() {
         }
         deliveries.clear();deliveries.addAll(unique.values)
         appendNextLoad=false
-        stopDistances.clear();userStopDistances.clear();stopOrder.clear()
+        stopDistances.clear();userStopDistances.clear();stopOrder.clear();stopArrivalTimes.clear()
+        selectedRouteId = routeId
+        activeRoute = routes.firstOrNull { it.id == routeId }
         prefs.edit().putString("loaded_route_id",routeId).putString("selected_route_id",routeId).apply()
         saveData()
+        if (calculateFirstPlan) {
+            // Primeira carga: origem e destino cadastrados + janelas dos pontos diários.
+            // O botão "+ Carga" não passa por este caminho.
+            refreshStopDistances()
+        }
     }
 
     private fun refreshStopDistances() {
@@ -1116,6 +1139,7 @@ class MainActivity : Activity() {
             return
         }
         userStopDistances.clear()
+        stopArrivalTimes.clear()
         distanceLookupRunning = true
         Toast.makeText(this, if (useGpsAsOrigin) "Atualizando rota a partir do GPS..." else "Calculando a rota a partir da referência inicial...", Toast.LENGTH_SHORT).show()
         Thread {
@@ -1326,6 +1350,12 @@ class MainActivity : Activity() {
                 val now = java.util.Calendar.getInstance()
                 val startMinute = now.get(java.util.Calendar.HOUR_OF_DAY) * 60.0 +
                     now.get(java.util.Calendar.MINUTE) + now.get(java.util.Calendar.SECOND) / 60.0
+                val startOfDay = now.clone() as java.util.Calendar
+                startOfDay.set(java.util.Calendar.HOUR_OF_DAY, 0)
+                startOfDay.set(java.util.Calendar.MINUTE, 0)
+                startOfDay.set(java.util.Calendar.SECOND, 0)
+                startOfDay.set(java.util.Calendar.MILLISECOND, 0)
+                val startOfDayMillis = startOfDay.timeInMillis
 
                 fun parseClock(value: String, fallback: Int): Int {
                     val parts = value.split(":")
@@ -1798,6 +1828,38 @@ class MainActivity : Activity() {
                 }
                 bestScore = evaluate(order)
 
+                // Calcula a previsão individual de cada parada na sequência final.
+                // A chegada é registrada antes de eventual espera pela janela diária;
+                // essa espera e o tempo de atendimento deslocam as paradas seguintes.
+                val predictedArrivals = mutableMapOf<String, Long>()
+                var etaClock = startMinute
+                var etaCurrentMatrix = 0
+                order.forEach { nodeIndex ->
+                    val target = nodeIndex + 1
+                    val row = durations.optJSONArray(etaCurrentMatrix)
+                    val seconds = row?.optDouble(target, Double.NaN) ?: Double.NaN
+                    if (seconds.isFinite()) {
+                        etaClock += seconds / 60.0
+                        val node = nodes[nodeIndex]
+                        predictedArrivals[node.key] = startOfDayMillis + (etaClock * 60000.0).toLong()
+                        val fixed = node.fixed
+                        if (fixed != null) {
+                            val window = evaluateArrivalWindow(
+                                etaClock,
+                                parseClock(fixed.startTime, 0).toDouble(),
+                                parseClock(fixed.endTime, 1439).toDouble()
+                            )
+                            etaClock = window.effectiveArrivalMinute +
+                                learnedServiceMinutes(route.id, node.key, 10.0)
+                        } else {
+                            etaClock += learnedServiceMinutes(route.id, node.key, 5.0)
+                        }
+                        etaCurrentMatrix = target
+                    }
+                }
+                stopArrivalTimes.clear()
+                stopArrivalTimes.putAll(predictedArrivals)
+
                 stopDistances.clear()
                 userStopDistances.clear()
                 userStopDistances.putAll(calculatedUserDistances)
@@ -2044,7 +2106,8 @@ class MainActivity : Activity() {
                             userStopDistances[fixedKey] != null -> "Distância: " + distanceLabel(userStopDistances[fixedKey])
                             else -> "Distância indisponível"
                         }
-                        details.addView(label(stop.startTime + "–" + stop.endTime + "  •  " + fixedDistanceText, 11f, blue, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+                        details.addView(label(arrivalForecastText(fixedKey), 11f, blue, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+                        details.addView(label("Janela " + stop.startTime + "–" + stop.endTime + "  •  " + fixedDistanceText, 10f, secondaryTextColor).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
                         card.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
                         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
                         actions.addView(modernButton("➤", { navigateToFixedStop(stop) }, true), LinearLayout.LayoutParams(dp(50), dp(50)).apply { rightMargin = dp(3) })
@@ -2107,6 +2170,7 @@ class MainActivity : Activity() {
                                 else -> "📍  Distância indisponível"
                             }
                             details.addView(label(locationStatus, 12f, if (stopCoordinates[deliveryKey] == null) muted else blue, true).apply { setPadding(0, 0, 0, 0) })
+                            details.addView(label(arrivalForecastText(deliveryKey), 11f, blue, true).apply { setPadding(0, 0, 0, 0) })
                             details.addView(label("▥  " + first.cep + "  •  " + items.size + " " +
                                 if (items.size == 1) "objeto" else "objetos", 11f, ink).apply {
                                 setPadding(0, 0, 0, 0)
@@ -2280,6 +2344,7 @@ class MainActivity : Activity() {
                         }
                         card.addView(label("${index + 1}. PARADA DIÁRIA • ${stop.name}", 12f, navy, true))
                         card.addView(label("${stop.startTime}–${stop.endTime} • ${stop.address}, ${stop.number}", 10f, ink))
+                        card.addView(label(arrivalForecastText("fixed:" + stop.id), 10f, blue, true))
                         if (stop.cep.isNotBlank()) card.addView(label("CEP ${stop.cep}", 9f, muted))
                         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
                         actions.addView(modernButton("➤ Navegar", { navigateToFixedStop(stop) }, true),
@@ -2310,6 +2375,7 @@ class MainActivity : Activity() {
                         }
                         card.addView(label("${index + 1}. ${listOf(first.address.ifBlank { "Endereço não identificado" }, first.number).filter { it.isNotBlank() }.joinToString(", ")}", 13f, navy, true))
                         card.addView(label("${group.size} objetos  ·  CEP ${first.cep}  ·  PENDENTE", 11f, muted, true))
+                        card.addView(label(arrivalForecastText(stopKey(group)), 10f, blue, true))
                         card.addView(label(group.joinToString("  ·  ") { it.code }, 10f, muted))
                         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
                         actions.addView(modernButton("▶ Navegar", { navigateToStop(group) }), LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
