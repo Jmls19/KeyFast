@@ -11,9 +11,14 @@ Este documento registra os requisitos aprovados para orientar as próximas imple
 - Otimizar o percurso completo, aproveitando corredores habituais e reduzindo deslocamento total, retornos e passagens repetidas.
 - Ao recalcular durante a execução, usar o GPS atual como nova origem operacional, preservar a referência final e manter todas as entregas pendentes.
 
-## Recalcular
-- Disponibilizar ação 🔁 para recalcular a sequência a partir da posição GPS atual.
+## Recalcular e primeiro carregamento
+- No primeiro carregamento de cada nova lista diária, calcular automaticamente a sequência usando a referência inicial e a referência final cadastradas, além das janelas de horário dos pontos diários.
+- Associar entregas próximas às paradas diárias correspondentes para organizar os corredores locais e chegar à âncora dentro da janela sempre que a malha viária permitir.
+- A ação “Atualizar lista” recalcula a partir da posição GPS atual; “Posição GPS” apenas centraliza o mapa.
+- “+ Carga” acrescenta objetos sem reiniciar o ciclo nem reordenar a sequência atual.
 - Considerar proximidade, tempo de viagem, trânsito, hábitos aprendidos e particularidades cadastradas.
+- Aplicar penalização máxima 5/5 a segmentos viários repetidos, mantendo o cumprimento das janelas dos pontos diários como prioridade superior.
+- Exibir previsão individual de chegada nos cartões das paradas, incluindo entregas e pontos diários; calcular com tempos de percurso, espera das janelas e duração de atendimento. Sem dados confiáveis, mostrar previsão indisponível em vez de inventar horário.
 - Exibir os três próximos destinos recomendados.
 
 ## Aprendizado individual e compartilhamento
