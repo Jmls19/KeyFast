@@ -26,6 +26,7 @@ import com.tom_roush.pdfbox.text.PDFTextStripper
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
+import java.util.Date
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
@@ -1052,8 +1053,15 @@ class MainActivity : Activity() {
         val calculateFirstPlan = !appendNextLoad
         if (calculateFirstPlan) {
             startNewDailyLoad()
-            // Uma carga nova inicia novamente pela referência inicial cadastrada.
-            prefs.edit().remove("route_gps_origin_" + routeId).apply()
+            // Uma carga nova inicia novamente pela referência inicial cadastrada
+            // e descarta o plano anterior, que pertence a outro ciclo de entregas.
+            prefs.edit()
+                .remove("route_gps_origin_" + routeId)
+                .remove("route_plan_cache_" + routeId)
+                .remove("route_eta_minutes_" + routeId)
+                .remove("route_eta_updated_" + routeId)
+                .remove("route_eta_finish_at_" + routeId)
+                .apply()
         }
         val combined=if(appendNextLoad) deliveries.toList()+found else found
         val unique=linkedMapOf<String,Delivery>()
