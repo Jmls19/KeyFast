@@ -1074,7 +1074,14 @@ class MainActivity : Activity() {
         }
         deliveries.clear();deliveries.addAll(unique.values)
         appendNextLoad=false
-        stopDistances.clear();userStopDistances.clear();stopOrder.clear();stopArrivalTimes.clear()
+        if (calculateFirstPlan) {
+            stopDistances.clear()
+            userStopDistances.clear()
+            stopOrder.clear()
+            stopArrivalTimes.clear()
+        }
+        // Em "+ Carga", mantém ordem, distâncias e previsões das paradas já planejadas;
+        // os novos endereços entram ao final, sem recálculo automático.
         selectedRouteId = routeId
         activeRoute = routes.firstOrNull { it.id == routeId }
         prefs.edit().putString("loaded_route_id",routeId).putString("selected_route_id",routeId).apply()
