@@ -41,7 +41,10 @@ class GpsLearningService : Service(), LocationListener {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        routeId = intent?.getStringExtra("route_id") ?: routeId
+        val settings = getSharedPreferences("rota_facil_data", MODE_PRIVATE)
+        routeId = intent?.getStringExtra("route_id")?.takeIf { it.isNotBlank() }
+            ?: settings.getString("gps_learning_route_id", "").orEmpty()
+        if (routeId.isNotBlank()) settings.edit().putString("gps_learning_route_id", routeId).apply()
         if (checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
             checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
             stopSelf()
@@ -49,8 +52,13 @@ class GpsLearningService : Service(), LocationListener {
         }
         manager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         try {
-            manager?.requestLocationUpdates(LocationManager.GPS_PROVIDER, 60000L, 40f, this)
-            manager?.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let { onLocationChanged(it) }
+            // Durante a rota ativa, atualiza a posição com frequência suficiente para
+            // acompanhar aproximações viárias sem esperar vários minutos.
+            manager?.requestLocationUpdates(LocationManager.GPS_PROVIDER, 10000L, 5f, this)
+            runCatching { manager?.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 20000L, 15f, this) }
+            manager?.getProviders(true)?.mapNotNull { provider ->
+                runCatching { manager?.getLastKnownLocation(provider) }.getOrNull()
+            }?.maxByOrNull { it.time }?.let { onLocationChanged(it) }
         } catch (_: SecurityException) {
             stopSelf()
         }
@@ -62,14 +70,18 @@ class GpsLearningService : Service(), LocationListener {
         val prefs = getSharedPreferences("rota_facil_data", MODE_PRIVATE)
         val samples = JSONArray(prefs.getString("gps_observations", "[]"))
         val last = if (samples.length() > 0) samples.optJSONObject(samples.length() - 1) else null
-        if (last != null && last.optString("routeId") == routeId &&
-            System.currentTimeMillis() - last.optLong("time") < 30000L) return
-        samples.put(JSONObject().put("routeId", routeId).put("lat", location.latitude)
-            .put("lon", location.longitude).put("accuracy", location.accuracy)
-            .put("speed", location.speed).put("bearing", location.bearing)
-            .put("time", location.time))
-        while (samples.length() > 10000) samples.remove(0)
-        prefs.edit().putString("gps_observations", samples.toString()).apply()
+        val shouldStore = last == null || last.optString("routeId") != routeId ||
+            System.currentTimeMillis() - last.optLong("time") >= 30000L
+        if (shouldStore) {
+            samples.put(JSONObject().put("routeId", routeId).put("lat", location.latitude)
+                .put("lon", location.longitude).put("accuracy", location.accuracy)
+                .put("speed", location.speed).put("bearing", location.bearing)
+                .put("time", location.time))
+            while (samples.length() > 10000) samples.remove(0)
+            prefs.edit().putString("gps_observations", samples.toString()).apply()
+        }
+        // O broadcast é frequente para aproximação; o histórico continua limitado a 30 s.
+        sendBroadcast(Intent("br.com.rotafacil.GPS_LOCATION_UPDATED").setPackage(packageName))
     }
 
     override fun onProviderEnabled(provider: String) {}
