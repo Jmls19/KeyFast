@@ -785,7 +785,11 @@ class MainActivity : Activity() {
 
     private fun chooseNewLoad() {
         val routeId = selectedRouteId ?: run { Toast.makeText(this, "Selecione um roteiro primeiro.", Toast.LENGTH_LONG).show(); return }
-        showStyledMenu("Novo carregamento", listOf("Carregar PDF", "Colar lista")) { which ->
+        showStyledMenu("+ Carga", listOf("Adicionar PDF à carga atual", "Adicionar lista colada à carga atual")) { which ->
+            // O sinalizador precisa ser definido neste menu principal: este é o
+            // caminho realmente usado pelo botão Carga > + Carga.
+            appendNextLoad = true
+            importRouteId = routeId
             if (which == 0) choosePdf(routeId) else pasteDeliveriesDialog()
         }
     }
@@ -1231,7 +1235,11 @@ class MainActivity : Activity() {
                         .add(GeoCoordinateSample(lat, lon, accuracy))
                 }
                 coordinateSamples.forEach { (key, samples) ->
-                    estimateStoredCoordinate(samples)?.let { stopCoordinates[key] = it }
+                    // Uma coordenada já marcada/aprendida manualmente é a
+                    // referência principal. O histórico só preenche lacunas.
+                    if (stopCoordinates[key] == null) {
+                        estimateStoredCoordinate(samples)?.let { stopCoordinates.putIfAbsent(key, it) }
+                    }
                 }
 
                 pendingGroups.forEach { (key, group) ->
@@ -1248,18 +1256,28 @@ class MainActivity : Activity() {
                             stopCoordinates[oldSharedKey])
                             ?.let { stopCoordinates[key] = it }
                     }
-                    if (stopCoordinates[key] == null) {
+                    // Prioridade absoluta: coordenada já marcada para a
+                    // parada ou endereço global aprendido em confirmação GPS.
+                    val learnedPoint = stopCoordinates[key]
+                        ?: stopCoordinates[sharedKey]
+                        ?: stopCoordinates[oldAddressKey]
+                        ?: stopCoordinates[legacySharedCoordinateKey(first.address, first.number, first.cep)]
+                        ?: stopCoordinates[oldSharedKey]
+                    if (learnedPoint != null) {
+                        stopCoordinates[key] = learnedPoint
+                        stopCoordinates[sharedKey] = learnedPoint
+                    } else {
+                        // Só consulta o geocodificador quando não existe nenhuma
+                        // coordenada previamente marcada/aprendida.
                         val historical = coordinateSamples[sharedKey]?.let { samples ->
                             estimateStoredCoordinate(samples)
                         }
-                        if (historical != null) {
-                            stopCoordinates[sharedKey] = historical
-                            stopCoordinates[key] = historical
-                        } else {
-                            geocode(key, first.address, first.number, first.cep)?.let { stopCoordinates[sharedKey] = it }
+                        val resolved = historical
+                            ?: geocode(key, first.address, first.number, first.cep)
+                        if (resolved != null) {
+                            stopCoordinates[sharedKey] = resolved
+                            stopCoordinates[key] = resolved
                         }
-                    } else {
-                        stopCoordinates[sharedKey] = stopCoordinates[key]!!
                     }
                 }
 
