@@ -2311,21 +2311,39 @@ class MainActivity : Activity() {
     }
 
     private fun openOverviewMap() {
-        val deliveryStops=deliveries.filter{!it.completed}.groupBy{deliveryAddressKey(it.address,it.number,it.cep)}.values
-            .map { group -> (stopOrder[stopKey(group)]?:Int.MAX_VALUE) to listOf(group.first().address,group.first().number,group.first().cep,"Brasil").filter{it.isNotBlank()}.joinToString(", ") }
-        val dailyStops=fixedStops.filter{it.routeId==selectedRouteId&&!isFixedStopConfirmed(it)}
-            .map { stop -> (stopOrder["fixed:"+stop.id]?:Int.MAX_VALUE) to listOf(stop.address,stop.number,stop.cep,"Brasil").filter{it.isNotBlank()}.joinToString(", ") }
-        val stops=(deliveryStops+dailyStops).sortedBy{it.first}.take(5).map{it.second}
-        val origin=if(prefs.getBoolean("location_enabled",true)&&hasLocationPermission()) currentDeviceLocation()?.let{it.latitude.toString()+","+it.longitude}else null
-        val url=if(stops.isEmpty()) {
-            if(origin!=null) "https://www.google.com/maps/search/?api=1&query="+Uri.encode(origin) else "https://www.google.com/maps"
-        } else {
-            val waypoints=stops.dropLast(1).joinToString("|")
-            "https://www.google.com/maps/dir/?api=1"+(origin?.let{"&origin="+Uri.encode(it)}?:"")+
-                "&destination="+Uri.encode(stops.last())+(if(waypoints.isNotBlank()) "&waypoints="+Uri.encode(waypoints) else "")+"&travelmode=driving"
+        loadSavedStopCoordinates()
+        fun destination(address: String, number: String, cep: String, key: String): String {
+            val point = stopCoordinates[key] ?: stopCoordinates[sharedCoordinateKey(address, number, cep)]
+                ?: stopCoordinates[legacySharedCoordinateKey(address, number, cep)]
+            return if (point != null && point.first.isFinite() && point.second.isFinite())
+                point.first.toString() + "," + point.second
+            else listOf(address, number, cep, "Brasil").filter { it.isNotBlank() }.joinToString(", ")
         }
-        runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}
-            .onFailure{Toast.makeText(this,"Não foi possível abrir o mapa.",Toast.LENGTH_LONG).show()}
+        val deliveryStops = deliveries.filter { !it.completed }
+            .groupBy { deliveryAddressKey(it.address, it.number, it.cep) }.values
+            .map { group ->
+                val first = group.first()
+                (stopOrder[stopKey(group)] ?: Int.MAX_VALUE) to
+                    destination(first.address, first.number, first.cep, stopKey(group))
+            }
+        val dailyStops = fixedStops.filter { it.routeId == selectedRouteId && !isFixedStopConfirmed(it) }
+            .map { stop ->
+                (stopOrder["fixed:" + stop.id] ?: Int.MAX_VALUE) to
+                    destination(stop.address, stop.number, stop.cep, "fixed:" + stop.id)
+            }
+        val stops = (deliveryStops + dailyStops).sortedBy { it.first }.take(5).map { it.second }
+        val origin = if (prefs.getBoolean("location_enabled", true) && hasLocationPermission())
+            currentDeviceLocation()?.let { it.latitude.toString() + "," + it.longitude } else null
+        val url = if (stops.isEmpty()) {
+            if (origin != null) "https://www.google.com/maps/search/?api=1&query=" + Uri.encode(origin) else "https://www.google.com/maps"
+        } else {
+            val waypoints = stops.dropLast(1).joinToString("|")
+            "https://www.google.com/maps/dir/?api=1" + (origin?.let { "&origin=" + Uri.encode(it) } ?: "") +
+                "&destination=" + Uri.encode(stops.last()) +
+                (if (waypoints.isNotBlank()) "&waypoints=" + Uri.encode(waypoints) else "") + "&travelmode=driving"
+        }
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+            .onFailure { Toast.makeText(this, "Não foi possível abrir o mapa.", Toast.LENGTH_LONG).show() }
     }
 
     private fun deliveryAddressKey(address:String,number:String,cep:String):String =
