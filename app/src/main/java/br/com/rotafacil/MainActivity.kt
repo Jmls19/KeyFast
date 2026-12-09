@@ -209,6 +209,8 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         PDFBoxResourceLoader.init(applicationContext)
+        appendNextLoad = prefs.getBoolean("append_next_load", false)
+        importRouteId = prefs.getString("append_target_route_id", null)
         loadData()
         handleSharedGoogleMapsIntent(intent)
         render()
@@ -790,6 +792,7 @@ class MainActivity : Activity() {
             // caminho realmente usado pelo botão Carga > + Carga.
             appendNextLoad = true
             importRouteId = routeId
+            prefs.edit().putBoolean("append_next_load", true).putString("append_target_route_id", routeId).apply()
             if (which == 0) choosePdf(routeId) else pasteDeliveriesDialog()
         }
     }
@@ -1055,7 +1058,10 @@ class MainActivity : Activity() {
     private fun onDeliveryListLoaded(routeId: String, found: List<Delivery>) {
         // PDF novo inicia um ciclo diário; + Carga preserva o ciclo e mescla
         // os objetos à lista existente, mantendo a origem de cada PDF.
-        val isAppend = appendNextLoad
+        val isAppend = appendNextLoad || prefs.getBoolean("append_next_load", false)
+        // Recarrega a lista persistida do distrito-alvo antes de mesclar. Isso evita
+        // usar uma lista vazia/stale após o Android recriar a Activity no seletor.
+        if (isAppend) loadDeliveriesForRoute(routeId)
         val calculateFirstPlan = !isAppend
         if (calculateFirstPlan) {
             startNewDailyLoad()
@@ -1087,6 +1093,8 @@ class MainActivity : Activity() {
         deliveries.clear()
         deliveries.addAll(unique.values)
         appendNextLoad = false
+        importRouteId = null
+        prefs.edit().remove("append_next_load").remove("append_target_route_id").apply()
         if (calculateFirstPlan) {
             stopDistances.clear()
             userStopDistances.clear()
@@ -3056,6 +3064,7 @@ class MainActivity : Activity() {
     private fun choosePdf(routeId: String? = selectedRouteId) {
         if (routeId == null) { Toast.makeText(this, "Selecione um roteiro antes de carregar o PDF.", Toast.LENGTH_LONG).show(); return }
         importRouteId = routeId
+        if (appendNextLoad) prefs.edit().putBoolean("append_next_load", true).putString("append_target_route_id", routeId).apply()
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "application/pdf"
@@ -3067,11 +3076,12 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == 410 && resultCode == RESULT_OK) {
-            val uri = data?.data ?: run { appendNextLoad = false; return }
+            val uri = data?.data ?: run { appendNextLoad = false; importRouteId = null; prefs.edit().remove("append_next_load").remove("append_target_route_id").apply(); return }
             readPdf(uri)
         } else if (requestCode == 410) {
             appendNextLoad = false
             importRouteId = null
+            prefs.edit().remove("append_next_load").remove("append_target_route_id").apply()
         } else if (requestCode == 741 && resultCode == RESULT_OK) {
             handleCoordinateImport(data?.data)
         } else if (requestCode == 742 && resultCode == RESULT_OK) {
@@ -3125,6 +3135,8 @@ class MainActivity : Activity() {
                     val found = parseDeliveries(text)
                     if (found.isEmpty()) {
                         appendNextLoad = false
+                        importRouteId = null
+                        prefs.edit().remove("append_next_load").remove("append_target_route_id").apply()
                         val nativeCodes = codePattern.findAll(read.nativeText).count()
                         val ocrCodes = codePattern.findAll(read.ocrText).count()
                         val sample = text.take(900).ifBlank { "(nenhum texto foi reconhecido)" }
