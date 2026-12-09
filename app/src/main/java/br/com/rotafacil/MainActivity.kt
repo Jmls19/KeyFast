@@ -41,7 +41,8 @@ data class Delivery(
     val number: String,
     val cep: String,
     val completed: Boolean = false,
-    val sourceLoadId: String = "carga-anterior"
+    val sourceLoadId: String = "carga-anterior",
+    val notDelivered: Boolean = false
 )
 data class RouteSegment(
     val id: String,
@@ -693,8 +694,9 @@ class MainActivity : Activity() {
     }
 
     private fun showReportsDialog() {
-        val done = deliveries.count { it.completed }
-        val pending = deliveries.size - done
+        val done = deliveries.count { it.completed && !it.notDelivered }
+        val notDelivered = deliveries.count { it.completed && it.notDelivered }
+        val pending = deliveries.count { !it.completed }
         val routeId = selectedRouteId.orEmpty()
         val confirmations = JSONArray(prefs.getString("delivery_confirmations", "[]"))
         val byDay = (0 until confirmations.length()).mapNotNull { confirmations.optJSONObject(it) }
@@ -706,8 +708,10 @@ class MainActivity : Activity() {
             val times = records.map { it.optLong("confirmedAt", 0L) }.filter { it > 0L }
             val elapsed = if (times.size >= 2) (times.max() - times.min()) / 60000L else 0L
             val date = if (day.length == 8) day.substring(6, 8) + "/" + day.substring(4, 6) + "/" + day.substring(0, 4) else day
-            date + " • " + records.size + " confirmações" +
-                if (elapsed > 0) " • " + (elapsed / 60) + "h " + (elapsed % 60) + "min entre a primeira e a última" else ""
+            val visitsWithoutDelivery = records.count { it.optString("outcome") == "not_delivered" }
+            date + " • " + records.size + " visitas" +
+                (if (visitsWithoutDelivery > 0) " • $visitsWithoutDelivery sem entrega" else "") +
+                (if (elapsed > 0) " • " + (elapsed / 60) + "h " + (elapsed % 60) + "min entre a primeira e a última" else "")
         }
         val stats = runCatching { JSONObject(prefs.getString("stop_service_stats", "{}") ?: "{}") }.getOrDefault(JSONObject())
         val slowStops = mutableListOf<Pair<String, Double>>()
@@ -722,7 +726,7 @@ class MainActivity : Activity() {
         val slowText = slowStops.sortedByDescending { it.second }.take(3).joinToString("\n") {
             "• " + it.first + ": " + String.format(Locale("pt", "BR"), "%.1f min", it.second)
         }
-        val message = "Objetos importados: ${deliveries.size}\nEntregues: $done\nPendentes: $pending" +
+        val message = "Objetos importados: ${deliveries.size}\nEntregues: $done\nNão entregues: $notDelivered\nPendentes: $pending" +
             "\n\nÚltimos dias:\n" + historyText.ifBlank { "Sem histórico suficiente." } +
             "\n\nAtendimentos mais demorados (paradas cronometradas):\n" + slowText.ifBlank { "Ainda sem medições." }
         AlertDialog.Builder(dialogContext()).setTitle("Relatório do roteiro")
@@ -1436,6 +1440,7 @@ class MainActivity : Activity() {
                 for (historyIndex in 0 until confirmations.length()) {
                     val record = confirmations.optJSONObject(historyIndex) ?: continue
                     if (record.optString("routeId") != route.id) continue
+                    if (record.optString("outcome") == "not_delivered") continue
                     val address = record.optString("address")
                     if (address.isBlank()) continue
                     val timestamp = record.optLong("confirmedAt", 0L)
@@ -2219,7 +2224,15 @@ class MainActivity : Activity() {
                                 else confirmStop(items, route)
                             }, true)
                             confirm.background = rounded(Color.rgb(16, 164, 55), 14)
-                            actions.addView(confirm, LinearLayout.LayoutParams(dp(52), dp(50)))
+                            actions.addView(confirm, LinearLayout.LayoutParams(dp(52), dp(50)).apply { rightMargin = dp(3) })
+                            val notDeliveredButton = modernButton("✕\nNão entregue", {
+                                val route = selected
+                                if (route == null) Toast.makeText(this, "Selecione uma rota.", Toast.LENGTH_SHORT).show()
+                                else confirmStop(items, route, delivered = false)
+                            }, false)
+                            notDeliveredButton.textSize = 10f
+                            notDeliveredButton.background = rounded(Color.rgb(176, 75, 55), 14)
+                            actions.addView(notDeliveredButton, LinearLayout.LayoutParams(dp(66), dp(50)))
                             card.addView(View(this).apply { setBackgroundColor(if (darkTheme) Color.rgb(65, 78, 98) else Color.rgb(220, 226, 235)) },
                                 LinearLayout.LayoutParams(dp(1), dp(42)).apply { rightMargin = dp(3) })
                             card.addView(actions)
@@ -2466,8 +2479,8 @@ class MainActivity : Activity() {
         dialog.show()
     }
 
-    private fun confirmStop(items: List<Delivery>, route: RoutePlan) {
-        items.forEach { item -> confirmDelivery(item, route) }
+    private fun confirmStop(items: List<Delivery>, route: RoutePlan, delivered: Boolean = true) {
+        items.forEach { item -> confirmDelivery(item, route, delivered) }
         render()
     }
 
@@ -2922,7 +2935,7 @@ class MainActivity : Activity() {
         render()
     }
 
-    private fun confirmDelivery(item: Delivery, route: RoutePlan) {
+    private fun confirmDelivery(item: Delivery, route: RoutePlan, delivered: Boolean = true) {
         // A confirmação aprende a posição GPS somente quando ainda não existe
         // coordenada marcada para este endereço; referências conhecidas são imutáveis.
         val confirmations = JSONArray(prefs.getString("delivery_confirmations", "[]"))
@@ -2989,6 +3002,7 @@ class MainActivity : Activity() {
             .put("number", item.number)
             .put("cep", item.cep)
             .put("confirmedAt", System.currentTimeMillis())
+            .put("outcome", if (delivered) "delivered" else "not_delivered")
             .put("referenceStart", route.startStreet + ", " + route.startNumber + ", " + route.startCep)
             .put("referenceEnd", route.endStreet + ", " + route.endNumber + ", " + route.endCep)
         // Só grava amostra GPS na confirmação que realmente aprendeu um ponto novo.
@@ -3011,7 +3025,7 @@ class MainActivity : Activity() {
         confirmations.put(confirmationRecord)
         finishStopService(route, key)
         val index = deliveries.indexOfFirst { it.id == item.id }
-        if (index >= 0) deliveries[index] = deliveries[index].copy(completed = true)
+        if (index >= 0) deliveries[index] = deliveries[index].copy(completed = true, notDelivered = !delivered)
         prefs.edit().putString("delivery_confirmations", confirmations.toString()).apply()
         saveData()
         activeRoute = route
@@ -3019,9 +3033,10 @@ class MainActivity : Activity() {
         render()
         Toast.makeText(
             this,
-            if (alreadyKnownPoint != null) "Ponto atendido. A coordenada já cadastrada foi preservada."
-            else if (confirmationFix != null) "Ponto atendido. Coordenada GPS aprendida e salva."
-            else "Ponto atendido. GPS sem precisão recente para aprender a coordenada; o endereço foi mantido.",
+            (if (delivered) "Entrega confirmada. " else "Visita registrada sem entrega. ") +
+                (if (alreadyKnownPoint != null) "A coordenada já cadastrada foi preservada."
+                else if (confirmationFix != null) "Coordenada GPS aprendida e salva."
+                else "GPS sem precisão recente para aprender a coordenada; o endereço foi mantido."),
             Toast.LENGTH_LONG
         ).show()
     }
@@ -3451,7 +3466,7 @@ class MainActivity : Activity() {
         val r = JSONArray()
         routes.forEach { r.put(JSONObject().put("id", it.id).put("name", it.name).put("startStreet", it.startStreet).put("startCep", it.startCep).put("startNumber", it.startNumber).put("endStreet", it.endStreet).put("endCep", it.endCep).put("endNumber", it.endNumber)) }
         val d = JSONArray()
-        deliveries.forEach { d.put(JSONObject().put("id", it.id).put("code", it.code).put("address", it.address).put("number", it.number).put("cep", it.cep).put("completed", it.completed).put("sourceLoadId", it.sourceLoadId)) }
+        deliveries.forEach { d.put(JSONObject().put("id", it.id).put("code", it.code).put("address", it.address).put("number", it.number).put("cep", it.cep).put("completed", it.completed).put("sourceLoadId", it.sourceLoadId).put("notDelivered", it.notDelivered)) }
         val s = JSONArray()
         segments.forEach { s.put(JSONObject().put("id", it.id).put("route", it.route).put("cep", it.cep).put("street", it.street).put("first", it.first).put("last", it.last).put("direction", it.direction).put("parity", it.parity)) }
         val f = JSONArray()
@@ -3474,7 +3489,7 @@ class MainActivity : Activity() {
         val data = JSONArray(raw)
         for (i in 0 until data.length()) {
             val o = data.getJSONObject(i)
-            deliveries.add(Delivery(o.getString("id"), o.getString("code"), o.optString("address"), o.optString("number"), o.optString("cep"), o.optBoolean("completed"), o.optString("sourceLoadId", "carga-anterior")))
+            deliveries.add(Delivery(o.getString("id"), o.getString("code"), o.optString("address"), o.optString("number"), o.optString("cep"), o.optBoolean("completed"), o.optString("sourceLoadId", "carga-anterior"), o.optBoolean("notDelivered", false)))
         }
     }
 
