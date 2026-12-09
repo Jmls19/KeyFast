@@ -2917,8 +2917,8 @@ class MainActivity : Activity() {
     }
 
     private fun confirmDelivery(item: Delivery, route: RoutePlan) {
-        // Confirmar atendimento não é uma nova coleta de coordenadas.
-        // A referência geográfica aprendida/manual permanece inalterada.
+        // A confirmação aprende a posição GPS somente quando ainda não existe
+        // coordenada marcada para este endereço; referências conhecidas são imutáveis.
         val confirmations = JSONArray(prefs.getString("delivery_confirmations", "[]"))
         // A confirmação usa exatamente a mesma chave canônica do otimizador.
         // Os campos do endereço também permitem migrar registros antigos com chave legada.
@@ -3021,12 +3021,26 @@ class MainActivity : Activity() {
     }
 
     private fun openGoogleRoute(route: RoutePlan, loc: android.location.Location) {
+        loadSavedStopCoordinates()
+        fun destination(address: String, number: String, cep: String, key: String): String {
+            val point = stopCoordinates[key] ?: stopCoordinates[sharedCoordinateKey(address, number, cep)]
+                ?: stopCoordinates[legacySharedCoordinateKey(address, number, cep)]
+            return if (point != null && point.first.isFinite() && point.second.isFinite())
+                point.first.toString() + "," + point.second
+            else listOf(address, number, cep, "Brasil").filter { it.isNotBlank() }.joinToString(", ")
+        }
         val pending = deliveries.filter { !it.completed }
-        val destination = route.endStreet + ", " + route.endNumber + ", " + route.endCep + ", Brasil"
-        val stops = pending.map { listOf(it.address, it.number, it.cep, "Brasil").filter { part -> part.isNotBlank() }.joinToString(", ") }.filter { it.isNotBlank() }
+        val stops = pending.map { item ->
+            destination(item.address, item.number, item.cep, deliveryAddressKey(item.address, item.number, item.cep))
+        }.filter { it.isNotBlank() }
+        val destination = destination(route.endStreet, route.endNumber, route.endCep, "route-end:" + route.id)
         val waypoints = stops.take(9).joinToString("|")
-        val url = "https://www.google.com/maps/dir/?api=1&origin=" + Uri.encode(loc.latitude.toString() + "," + loc.longitude) + "&destination=" + Uri.encode(destination) + (if (waypoints.isNotBlank()) "&waypoints=" + Uri.encode("optimize:true|" + waypoints) else "") + "&travelmode=driving"
-        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.onFailure { Toast.makeText(this, "Não foi possível abrir o Google Maps.", Toast.LENGTH_LONG).show() }
+        val url = "https://www.google.com/maps/dir/?api=1&origin=" +
+            Uri.encode(loc.latitude.toString() + "," + loc.longitude) + "&destination=" + Uri.encode(destination) +
+            (if (waypoints.isNotBlank()) "&waypoints=" + Uri.encode("optimize:false|" + waypoints) else "") +
+            "&travelmode=driving"
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+            .onFailure { Toast.makeText(this, "Não foi possível abrir o Google Maps.", Toast.LENGTH_LONG).show() }
         if (stops.size > 9) Toast.makeText(this, "O Google Maps recebeu os primeiros 9 pontos. Os demais continuam na lista do Rota Fácil.", Toast.LENGTH_LONG).show()
     }
 
