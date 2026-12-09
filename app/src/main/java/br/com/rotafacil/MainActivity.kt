@@ -2182,7 +2182,8 @@ class MainActivity : Activity() {
                         confirmFixed.background = rounded(Color.rgb(16, 164, 55), 12)
                         actions.addView(confirmFixed, LinearLayout.LayoutParams(dp(50), dp(50)))
                         card.addView(actions)
-                        content.addView(card, LinearLayout.LayoutParams(-1, dp(72)).apply { bottomMargin = dp(7) })
+                        card.minimumHeight = dp(82)
+                        content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
                     }
                     is List<*> -> {
                         val items = item.filterIsInstance<Delivery>()
@@ -2262,7 +2263,8 @@ class MainActivity : Activity() {
                             card.addView(View(this).apply { setBackgroundColor(if (darkTheme) Color.rgb(65, 78, 98) else Color.rgb(220, 226, 235)) },
                                 LinearLayout.LayoutParams(dp(1), dp(42)).apply { rightMargin = dp(3) })
                             card.addView(actions)
-                            content.addView(card, LinearLayout.LayoutParams(-1, dp(82)).apply { bottomMargin = dp(7) })
+                            card.minimumHeight = dp(96)
+                            content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
                         }
                     }
                 }
@@ -2340,7 +2342,17 @@ class MainActivity : Activity() {
 
     private fun showLoadMenu() {
         showStyledMenu("Carga",listOf("Carregar PDF","Colar Lista","+ Carga","Finalizar Rota")) { which ->
-            when(which) { 0 -> {appendNextLoad=false;choosePdf(selectedRouteId)};1 -> {appendNextLoad=false;pasteDeliveriesDialog()};2 -> {appendNextLoad=true;choosePdf(selectedRouteId)};3 -> finishCurrentRoute() }
+            when(which) {
+                0 -> { appendNextLoad = false; prefs.edit().remove("append_next_load").remove("append_target_route_id").apply(); choosePdf(selectedRouteId) }
+                1 -> { appendNextLoad = false; prefs.edit().remove("append_next_load").remove("append_target_route_id").apply(); pasteDeliveriesDialog() }
+                2 -> {
+                    appendNextLoad = true
+                    importRouteId = selectedRouteId
+                    selectedRouteId?.let { prefs.edit().putBoolean("append_next_load", true).putString("append_target_route_id", it).apply() }
+                    choosePdf(selectedRouteId)
+                }
+                3 -> finishCurrentRoute()
+            }
         }
     }
 
