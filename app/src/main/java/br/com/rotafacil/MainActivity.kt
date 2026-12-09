@@ -1430,7 +1430,9 @@ class MainActivity : Activity() {
                 // Aprende o horário habitual por endereço e por roteiro. Coordenadas
                 // são globais, mas este perfil nunca mistura roteiros diferentes.
                 data class HabitTimeProfile(val preferredMinute: Double, val samples: Int)
-                val habitSamples = mutableMapOf<String, MutableList<Double>>()
+                // Um endereço conta uma vez por dia: vários objetos do mesmo
+                // lote não podem simular várias visitas e criar um hábito falso.
+                val habitSamples = mutableMapOf<String, MutableMap<String, Double>>()
                 for (historyIndex in 0 until confirmations.length()) {
                     val record = confirmations.optJSONObject(historyIndex) ?: continue
                     if (record.optString("routeId") != route.id) continue
@@ -1442,10 +1444,14 @@ class MainActivity : Activity() {
                     val minute = calendar.get(java.util.Calendar.HOUR_OF_DAY) * 60.0 +
                         calendar.get(java.util.Calendar.MINUTE) + calendar.get(java.util.Calendar.SECOND) / 60.0
                     val historyKey = deliveryAddressKey(address, record.optString("number"), record.optString("cep"))
-                    habitSamples.getOrPut(historyKey) { mutableListOf() }.add(minute)
+                    val visitDay = record.optString("dayKey").ifBlank {
+                        java.text.SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(java.util.Date(timestamp))
+                    }
+                    habitSamples.getOrPut(historyKey) { mutableMapOf() }.putIfAbsent(visitDay, minute)
                 }
                 val habitualTimes = mutableMapOf<String, HabitTimeProfile>()
-                habitSamples.forEach { (key, samples) ->
+                habitSamples.forEach { (key, dailySamples) ->
+                    val samples = dailySamples.values.toList()
                     // Uma única ocorrência não define hábito. A média circular evita
                     // distorções em atendimentos próximos da meia-noite.
                     if (samples.size < 2) return@forEach
