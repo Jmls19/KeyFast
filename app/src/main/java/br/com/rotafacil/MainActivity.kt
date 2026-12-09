@@ -211,6 +211,7 @@ class MainActivity : Activity() {
         PDFBoxResourceLoader.init(applicationContext)
         appendNextLoad = prefs.getBoolean("append_next_load", false)
         importRouteId = prefs.getString("append_target_route_id", null)
+        loadSavedStopCoordinates()
         loadData()
         handleSharedGoogleMapsIntent(intent)
         render()
@@ -341,10 +342,19 @@ class MainActivity : Activity() {
         coordinateKey: String,
         missingMessage: String
     ) {
+        // Recarrega o banco persistido antes de navegar: a Activity pode ter sido recriada.
+        loadSavedStopCoordinates()
         val sharedKey = sharedCoordinateKey(address, number, cep)
-        val savedPoint = (stopCoordinates[coordinateKey] ?: stopCoordinates[sharedKey])?.takeIf { (lat, lon) ->
-            lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0
-        }
+        val oldAddressKey = deliveryAddressKey(address, number, "")
+        val savedPoint = (
+            stopCoordinates[coordinateKey]
+                ?: stopCoordinates[sharedKey]
+                ?: stopCoordinates[oldAddressKey]
+                ?: stopCoordinates["shared:" + oldAddressKey]
+                ?: stopCoordinates[legacySharedCoordinateKey(address, number, cep)]
+            )?.takeIf { (lat, lon) ->
+                lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0
+            }
         if (savedPoint == null && address.isBlank()) {
             Toast.makeText(this, missingMessage, Toast.LENGTH_LONG).show()
             return
@@ -2895,6 +2905,45 @@ class MainActivity : Activity() {
         // A confirmação usa exatamente a mesma chave canônica do otimizador.
         // Os campos do endereço também permitem migrar registros antigos com chave legada.
         val key = deliveryAddressKey(item.address, item.number, item.cep)
+        val sharedKey = sharedCoordinateKey(item.address, item.number, item.cep)
+        val legacyKey = legacySharedCoordinateKey(item.address, item.number, item.cep)
+        loadSavedStopCoordinates()
+        val oldAddressKey = deliveryAddressKey(item.address, item.number, "")
+        val alreadyKnownPoint = stopCoordinates[key]
+            ?: stopCoordinates[sharedKey]
+            ?: stopCoordinates[oldAddressKey]
+            ?: stopCoordinates["shared:" + oldAddressKey]
+            ?: stopCoordinates[legacyKey]
+        // Só aprende uma coordenada nova quando há um GPS recente e preciso.
+        // Um ponto já marcado/aprendido nunca é substituído pela posição de outra visita.
+        val confirmationFix = if (alreadyKnownPoint == null) {
+            val now = System.currentTimeMillis()
+            val deviceFix = currentDeviceLocation()?.takeIf { fix ->
+                val age = now - fix.time
+                age in 0..120000L && fix.accuracy in 0f..50f &&
+                    fix.latitude.isFinite() && fix.longitude.isFinite() &&
+                    fix.latitude in -90.0..90.0 && fix.longitude in -180.0..180.0
+            }
+            val observations = JSONArray(prefs.getString("gps_observations", "[]"))
+            val observedFix = (0 until observations.length()).mapNotNull { i -> observations.optJSONObject(i) }
+                .filter { it.optString("routeId") == route.id }
+                .mapNotNull { sample ->
+                    val age = now - sample.optLong("time", 0L)
+                    val lat = sample.optDouble("lat", Double.NaN)
+                    val lon = sample.optDouble("lon", Double.NaN)
+                    val accuracy = sample.optDouble("accuracy", Double.POSITIVE_INFINITY)
+                    if (age !in 0..120000L || accuracy !in 0.0..50.0 ||
+                        !lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) null
+                    else Triple(lat to lon, accuracy, sample.optLong("time"))
+                }.maxByOrNull { it.third }
+            deviceFix?.let { it.latitude to it.longitude } ?: observedFix?.first
+        } else null
+        val learnedPoint = alreadyKnownPoint ?: confirmationFix
+        if (learnedPoint != null) {
+            stopCoordinates[key] = learnedPoint
+            stopCoordinates[sharedKey] = learnedPoint
+            persistStopCoordinates()
+        }
         val today = java.text.SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(java.util.Date())
         val todayStops = (0 until confirmations.length()).mapNotNull { i -> confirmations.optJSONObject(i) }
             .filter { it.optString("routeId") == route.id && it.optString("dayKey") == today }
@@ -2904,7 +2953,7 @@ class MainActivity : Activity() {
                 else record.optString("stopKey")
             }.filter { it.isNotBlank() }.distinct()
         val learnedSequence = todayStops.size
-        confirmations.put(JSONObject()
+        val confirmationRecord = JSONObject()
             .put("deliveryId", item.id)
             .put("routeId", route.id)
             .put("routeName", route.name)
@@ -2917,7 +2966,25 @@ class MainActivity : Activity() {
             .put("cep", item.cep)
             .put("confirmedAt", System.currentTimeMillis())
             .put("referenceStart", route.startStreet + ", " + route.startNumber + ", " + route.startCep)
-            .put("referenceEnd", route.endStreet + ", " + route.endNumber + ", " + route.endCep))
+            .put("referenceEnd", route.endStreet + ", " + route.endNumber + ", " + route.endCep)
+        // Só grava amostra GPS na confirmação que realmente aprendeu um ponto novo.
+        if (alreadyKnownPoint == null && confirmationFix != null) {
+            val nowFix = currentDeviceLocation()?.takeIf { fix ->
+                val age = System.currentTimeMillis() - fix.time
+                age in 0..120000L && fix.accuracy in 0f..50f
+            }
+            val observations = JSONArray(prefs.getString("gps_observations", "[]"))
+            val observed = (0 until observations.length()).mapNotNull { i -> observations.optJSONObject(i) }
+                .filter { it.optString("routeId") == route.id }
+                .maxByOrNull { it.optLong("time", 0L) }
+            val accuracy = nowFix?.accuracy?.toDouble()
+                ?: observed?.optDouble("accuracy", 50.0)?.takeIf { it in 0.0..50.0 }
+                ?: 50.0
+            confirmationRecord.put("latitude", confirmationFix.first)
+                .put("longitude", confirmationFix.second)
+                .put("accuracy", accuracy)
+        }
+        confirmations.put(confirmationRecord)
         finishStopService(route, key)
         val index = deliveries.indexOfFirst { it.id == item.id }
         if (index >= 0) deliveries[index] = deliveries[index].copy(completed = true)
@@ -2926,7 +2993,13 @@ class MainActivity : Activity() {
         activeRoute = route
         selectedRouteId = route.id
         render()
-        Toast.makeText(this, "Ponto atendido. A coordenada salva foi preservada.", Toast.LENGTH_LONG).show()
+        Toast.makeText(
+            this,
+            if (alreadyKnownPoint != null) "Ponto atendido. A coordenada já cadastrada foi preservada."
+            else if (confirmationFix != null) "Ponto atendido. Coordenada GPS aprendida e salva."
+            else "Ponto atendido. GPS sem precisão recente para aprender a coordenada; o endereço foi mantido.",
+            Toast.LENGTH_LONG
+        ).show()
     }
 
     private fun openGoogleRoute(route: RoutePlan, loc: android.location.Location) {
