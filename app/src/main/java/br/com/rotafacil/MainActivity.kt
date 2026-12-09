@@ -833,11 +833,10 @@ class MainActivity : Activity() {
             val daily = allByDay.entries.sortedByDescending { it.key }.take(14).joinToString("\n") { entry ->
                 val times = entry.value.map { it.optLong("confirmedAt") }
                 val elapsed = if (times.size >= 2) (times.max() - times.min()) / 60000L else 0L
-                val ok = entry.value.count { it.optString("outcome", "delivered") != "not_delivered" }
-                val no = entry.value.count { it.optString("outcome") == "not_delivered" }
-                val visits = deliveries.count { dayKey(it.optLong("confirmedAt")) == entry.key }.let { count ->
-                    deliveries.filter { dayKey(it.optLong("confirmedAt")) == entry.key }.map { it.optString("stopKey") }.distinct().size + fixed.count { dayKey(it.optLong("confirmedAt")) == entry.key }
-                }
+                val dayDeliveries = deliveries.filter { dayKey(it.optLong("confirmedAt")) == entry.key }
+                val ok = dayDeliveries.count { it.optString("outcome", "delivered") != "not_delivered" }
+                val no = dayDeliveries.count { it.optString("outcome") == "not_delivered" }
+                val visits = dayDeliveries.map { it.optString("stopKey") }.distinct().size + fixed.count { dayKey(it.optLong("confirmedAt")) == entry.key }
                 val km = (distanceByDay[entry.key] ?: 0.0) / 1000.0
                 dateLabel(entry.key) + " • " + ok + " entregues • " + no + " sem entrega • " + visits + " visitas • " + duration(elapsed) +
                     " • " + String.format(Locale("pt", "BR"), "%.1f km", km) + " GPS"
