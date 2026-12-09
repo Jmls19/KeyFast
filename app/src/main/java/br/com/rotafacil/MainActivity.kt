@@ -1461,52 +1461,9 @@ class MainActivity : Activity() {
                     }
                 }
 
-                // Cada ponto diário também ancora uma micro-região operacional.
-                // Uma entrega pertence ao ponto diário mais próximo quando o trajeto
-                // viário entre eles respeita simultaneamente 1 km e 8 minutos.
-                // A matriz é dirigida; testa os dois sentidos para não excluir ruas
-                // de mão única que dão acesso pelo lado oposto.
-                val dailyAnchorForDelivery = IntArray(nodes.size) { -1 }
-                nodes.indices.filter { nodes[it].fixed != null }.forEach { anchorIndex ->
-                    val anchorMatrixIndex = anchorIndex + 1
-                    nodes.indices.filter { nodes[it].fixed == null }.forEach { deliveryIndex ->
-                        val forwardRow = durations.optJSONArray(deliveryIndex + 1)
-                        val forwardDistanceRow = distances.optJSONArray(deliveryIndex + 1)
-                        val reverseRow = durations.optJSONArray(anchorMatrixIndex)
-                        val reverseDistanceRow = distances.optJSONArray(anchorMatrixIndex)
-                        val options = listOf(
-                            (forwardRow?.optDouble(anchorMatrixIndex, Double.NaN) ?: Double.NaN) to
-                                (forwardDistanceRow?.optDouble(anchorMatrixIndex, Double.NaN) ?: Double.NaN),
-                            (reverseRow?.optDouble(deliveryIndex + 1, Double.NaN) ?: Double.NaN) to
-                                (reverseDistanceRow?.optDouble(deliveryIndex + 1, Double.NaN) ?: Double.NaN)
-                        )
-                        val qualifying = options.filter { (seconds, meters) ->
-                            seconds.isFinite() && meters.isFinite() &&
-                                seconds <= 8.0 * 60.0 && meters <= 1000.0
-                        }.minByOrNull { it.first }
-                        if (qualifying != null) {
-                            val previousAnchor = dailyAnchorForDelivery[deliveryIndex]
-                            val previousSeconds = if (previousAnchor >= 0) {
-                                val row = durations.optJSONArray(deliveryIndex + 1)
-                                minOf(
-                                    row?.optDouble(previousAnchor + 1, Double.POSITIVE_INFINITY) ?: Double.POSITIVE_INFINITY,
-                                    durations.optJSONArray(previousAnchor + 1)?.optDouble(deliveryIndex + 1, Double.POSITIVE_INFINITY)
-                                        ?: Double.POSITIVE_INFINITY
-                                )
-                            } else Double.POSITIVE_INFINITY
-                            if (qualifying.first < previousSeconds) {
-                                dailyAnchorForDelivery[deliveryIndex] = anchorIndex
-                            }
-                        }
-                    }
-                }
-                dailyAnchorForDelivery.forEachIndexed { deliveryIndex, anchorIndex ->
-                    if (anchorIndex >= 0) {
-                        val deliveryRoot = regionRoot(deliveryIndex)
-                        val anchorRoot = regionRoot(anchorIndex)
-                        if (deliveryRoot != anchorRoot) regionParent[deliveryRoot] = anchorRoot
-                    }
-                }
+                // Pontos diários não criam mais micro-regiões nem puxam entregas
+                // próximas para uma janela fixa. São paradas normais do percurso,
+                // com a única restrição de atendimento a partir das 12h.
                 val regionOf = IntArray(nodes.size) { regionRoot(it) }
                 val initialRegion = nodes.indices.minByOrNull { directMeters(originPoint, nodes[it].point) }
                     ?.let { regionOf[it] }
@@ -1534,16 +1491,11 @@ class MainActivity : Activity() {
                         clock += minutes
                         val fixed = nodes[nodeIndex].fixed
                         if (fixed != null) {
-                            val windowStart = parseClock(fixed.startTime, 0).toDouble()
-                            val windowEnd = parseClock(fixed.endTime, 1439).toDouble()
-                            val windowResult = evaluateArrivalWindow(clock, windowStart, windowEnd)
-                            waiting += windowResult.waitingMinutes
-                            elapsed += windowResult.waitingMinutes
-                            clock = windowResult.effectiveArrivalMinute
-                            if (windowResult.latenessMinutes > 0.0) {
-                                lateStops++
-                                late += windowResult.latenessMinutes
-                            }
+                            // Ponto diário pode ser encaixado livremente, mas nunca antes das 12h.
+                            val waitUntilNoon = (12 * 60.0 - clock).coerceAtLeast(0.0)
+                            waiting += waitUntilNoon
+                            elapsed += waitUntilNoon
+                            clock += waitUntilNoon
                             val serviceMinutes = learnedServiceMinutes(route.id, nodes[nodeIndex].key, 10.0)
                             elapsed += serviceMinutes
                             clock += serviceMinutes
@@ -1695,18 +1647,9 @@ class MainActivity : Activity() {
                         }
                         legSegments.add(segmentsForLeg)
                     }
-                    var premature = 0
-                    candidateOrder.forEachIndexed { position, nodeIndex ->
-                        if (nodes[nodeIndex].fixed != null) {
-                            val anchorSegments = legSegments.getOrNull(position)?.toSet() ?: emptySet()
-                            if (anchorSegments.isNotEmpty()) {
-                                for (previousLeg in 0 until position) {
-                                    premature += legSegments.getOrNull(previousLeg)?.count { it in anchorSegments } ?: 0
-                                }
-                            }
-                        }
-                    }
-                    return RoadPattern(repeated, premature)
+                    // Não há mais "passagem antecipada" por ponto diário:
+                    // ele não possui janela marcada, apenas o limite mínimo de 12h.
+                    return RoadPattern(repeated, 0)
                 }
 
                 // Começa pelo deslocamento viário mais vantajoso, mas penaliza chegar
@@ -1727,39 +1670,9 @@ class MainActivity : Activity() {
                         val fixed = nodes[idx].fixed
                         var score = travelMinutes
                         if (fixed != null) {
-                            val start = parseClock(fixed.startTime, 0).toDouble()
-                            val end = parseClock(fixed.endTime, 1439).toDouble()
-                            score += (start - (clockEstimate + travelMinutes)).coerceAtLeast(0.0) * 0.75
-                            score += (clockEstimate + travelMinutes - end).coerceAtLeast(0.0) * 100000.0
-
-                            // Se ainda há entregas da micro-região deste compromisso,
-                            // atende-as antes do ponto diário quando isso não fizer
-                            // ultrapassar o fim da janela de horário.
-                            val nearbyDeliveries = remaining.filter { dailyAnchorForDelivery[it] == idx }
-                            if (nearbyDeliveries.isNotEmpty()) {
-                                val localPlan = estimateRegion(currentIndex, nearbyDeliveries)
-                                val afterLocalRow = durations.optJSONArray(localPlan.third)
-                                val afterLocalSeconds = afterLocalRow?.optDouble(idx + 1, Double.NaN) ?: Double.NaN
-                                val estimatedAnchorArrival = clockEstimate + localPlan.first +
-                                    if (afterLocalSeconds.isFinite()) afterLocalSeconds / 60.0 else Double.POSITIVE_INFINITY
-                                if (estimatedAnchorArrival <= end) score += 5000.0
-                            }
-                        } else {
-                            // Aproxima as entregas do corredor ao horário do ponto diário.
-                            // A prioridade só atua quando a chegada estimada ao compromisso
-                            // fica na faixa de uma hora antes até o fim da janela.
-                            val anchorIndex = dailyAnchorForDelivery[idx]
-                            if (anchorIndex >= 0) {
-                                val toAnchorRow = durations.optJSONArray(idx + 1)
-                                val toAnchorSeconds = toAnchorRow?.optDouble(anchorIndex + 1, Double.NaN) ?: Double.NaN
-                                val anchor = nodes[anchorIndex].fixed
-                                if (anchor != null && toAnchorSeconds.isFinite()) {
-                                    val estimatedAnchorArrival = clockEstimate + travelMinutes + toAnchorSeconds / 60.0
-                                    val windowStart = parseClock(anchor.startTime, 0).toDouble()
-                                    val windowEnd = parseClock(anchor.endTime, 1439).toDouble()
-                                    if (estimatedAnchorArrival in (windowStart - 60.0)..windowEnd) score -= 20.0
-                                }
-                            }
+                            // Favorece encaixar o ponto diário após o meio-dia, sem
+                            // impor horário final ou janela antiga cadastrada.
+                            score += (12 * 60.0 - (clockEstimate + travelMinutes)).coerceAtLeast(0.0) * 0.75
                         }
 
                         // Termina a zona atual se o custo adicional estimado ficar dentro
@@ -1779,9 +1692,7 @@ class MainActivity : Activity() {
                             val leaveDistance = directMeters + afterCandidate.second
                             val extraMinutes = finishMinutes - leaveMinutes
                             val extraMeters = finishDistance - leaveDistance
-                            val anchorWouldBeLate = fixed != null &&
-                                clockEstimate + finishMinutes > parseClock(fixed.endTime, 1439).toDouble()
-                            if (!anchorWouldBeLate && finishSeconds.isFinite() && finishMeters.isFinite() &&
+                            if (finishSeconds.isFinite() && finishMeters.isFinite() &&
                                 directMeters.isFinite() && extraMinutes <= 20.0 && extraMeters <= 3000.0) {
                                 score += 30.0
                             }
