@@ -2295,7 +2295,7 @@ class MainActivity : Activity() {
             val sortedEntries = orderedEntries.sortedWith(compareBy<Pair<Int, Any>> { it.first }
                 .thenBy { entry -> if (entry.second is FixedStop) 0 else 1 }
                 .thenBy { entry -> when (val item = entry.second) {
-                    is FixedStop -> item.startTime
+                    is FixedStop -> item.name.lowercase(Locale.ROOT)
                     is List<*> -> (item.firstOrNull() as? Delivery)?.address.orEmpty()
                     else -> ""
                 } })
@@ -2312,7 +2312,7 @@ class MainActivity : Activity() {
                             background = rounded(if (darkTheme) cardColor else Color.rgb(255, 249, 232), 12)
                         }
                         card.addView(label("${index + 1}. PARADA DIÁRIA • ${stop.name}", 12f, navy, true))
-                        card.addView(label("${stop.startTime}–${stop.endTime} • ${stop.address}, ${stop.number}", 10f, ink))
+                        card.addView(label("A partir das 12h • ${stop.address}, ${stop.number}", 10f, ink))
                         card.addView(label(arrivalForecastText("fixed:" + stop.id), 10f, blue, true))
                         if (stop.cep.isNotBlank()) card.addView(label("CEP ${stop.cep}", 9f, muted))
                         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
