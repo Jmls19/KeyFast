@@ -1417,6 +1417,51 @@ class MainActivity : Activity() {
                 startOfDay.set(java.util.Calendar.MILLISECOND, 0)
                 val startOfDayMillis = startOfDay.timeInMillis
 
+                // Aprende o horário habitual por endereço e por roteiro. Coordenadas
+                // são globais, mas este perfil nunca mistura roteiros diferentes.
+                data class HabitTimeProfile(val preferredMinute: Double, val samples: Int)
+                val habitSamples = mutableMapOf<String, MutableList<Double>>()
+                for (historyIndex in 0 until confirmations.length()) {
+                    val record = confirmations.optJSONObject(historyIndex) ?: continue
+                    if (record.optString("routeId") != route.id) continue
+                    val address = record.optString("address")
+                    if (address.isBlank()) continue
+                    val timestamp = record.optLong("confirmedAt", 0L)
+                    if (timestamp <= 0L) continue
+                    val calendar = java.util.Calendar.getInstance().apply { timeInMillis = timestamp }
+                    val minute = calendar.get(java.util.Calendar.HOUR_OF_DAY) * 60.0 +
+                        calendar.get(java.util.Calendar.MINUTE) + calendar.get(java.util.Calendar.SECOND) / 60.0
+                    val historyKey = deliveryAddressKey(address, record.optString("number"), record.optString("cep"))
+                    habitSamples.getOrPut(historyKey) { mutableListOf() }.add(minute)
+                }
+                val habitualTimes = mutableMapOf<String, HabitTimeProfile>()
+                habitSamples.forEach { (key, samples) ->
+                    // Uma única ocorrência não define hábito. A média circular evita
+                    // distorções em atendimentos próximos da meia-noite.
+                    if (samples.size < 2) return@forEach
+                    val radians = samples.map { it * 2.0 * Math.PI / 1440.0 }
+                    val sinMean = radians.sumOf { kotlin.math.sin(it) } / radians.size
+                    val cosMean = radians.sumOf { kotlin.math.cos(it) } / radians.size
+                    val concentration = kotlin.math.sqrt(sinMean * sinMean + cosMean * cosMean)
+                    if (concentration < 0.50) return@forEach
+                    var mean = kotlin.math.atan2(sinMean, cosMean) * 1440.0 / (2.0 * Math.PI)
+                    if (mean < 0.0) mean += 1440.0
+                    habitualTimes[key] = HabitTimeProfile(mean, samples.size)
+                }
+
+                fun habitualTimePenalty(nodeIndex: Int, arrivalMinute: Double): Double {
+                    val node = nodes[nodeIndex]
+                    if (node.fixed != null) return 0.0
+                    val profile = habitualTimes[node.key] ?: return 0.0
+                    val rawDifference = kotlin.math.abs(arrivalMinute - profile.preferredMinute)
+                    val circularDifference = minOf(rawDifference, 1440.0 - rawDifference)
+                    // Tolerância de 45 min; preferência suave e limitada para que
+                    // a eficiência viária continue prevalecendo sobre o hábito.
+                    val outsideTolerance = (circularDifference - 45.0).coerceAtLeast(0.0)
+                    val confidence = (profile.samples / 4.0).coerceIn(0.5, 1.0)
+                    return (outsideTolerance * 0.20 * confidence).coerceAtMost(18.0)
+                }
+
                 val DAILY_STOP_EARLIEST_MINUTE = 12 * 60
 
                 // Zonas locais: agrupamento geográfico inicial de 200 m.
@@ -1468,6 +1513,7 @@ class MainActivity : Activity() {
                     var waiting = 0.0
                     var late = 0.0
                     var lateStops = 0
+                    var habitualPenalty = 0.0
                     var current = 0
                     order.forEach { nodeIndex ->
                         val target = nodeIndex + 1
@@ -1479,6 +1525,9 @@ class MainActivity : Activity() {
                         elapsed += minutes
                         clock += minutes
                         val fixed = nodes[nodeIndex].fixed
+                        if (fixed == null) {
+                            habitualPenalty += habitualTimePenalty(nodeIndex, clock)
+                        }
                         if (fixed != null) {
                             // Ponto diário pode ser encaixado livremente, mas nunca antes das 12h.
                             val waitUntilNoon = (12 * 60.0 - clock).coerceAtLeast(0.0)
@@ -1505,7 +1554,7 @@ class MainActivity : Activity() {
             // início e fim é pontual. Penaliza fortemente apenas ultrapassar o limite;
             // o atendimento continua somado ao tempo total da rota.
                     // Maximiza primeiro compromissos dentro da janela; depois reduz atraso.
-                    val cost = routeObjectiveCost(lateStops, late, elapsed)
+                    val cost = routeObjectiveCost(lateStops, late, elapsed) + habitualPenalty
                     return RouteScore(cost, elapsed, travel, waiting, late, lateStops)
                 }
 
@@ -1657,7 +1706,7 @@ class MainActivity : Activity() {
                         if (!seconds.isFinite()) return@mapNotNull null
                         val travelMinutes = seconds / 60.0
                         val fixed = nodes[idx].fixed
-                        var score = travelMinutes
+                        var score = travelMinutes + habitualTimePenalty(idx, clockEstimate + travelMinutes)
                         if (fixed != null) {
                             // Favorece encaixar o ponto diário após o meio-dia, sem
                             // impor horário final ou janela antiga cadastrada.
@@ -2843,11 +2892,17 @@ class MainActivity : Activity() {
         // Confirmar atendimento não é uma nova coleta de coordenadas.
         // A referência geográfica aprendida/manual permanece inalterada.
         val confirmations = JSONArray(prefs.getString("delivery_confirmations", "[]"))
-        val key = listOf(item.address.trim().lowercase(Locale.ROOT), item.number.trim().lowercase(Locale.ROOT), item.cep.trim()).joinToString("|")
+        // A confirmação usa exatamente a mesma chave canônica do otimizador.
+        // Os campos do endereço também permitem migrar registros antigos com chave legada.
+        val key = deliveryAddressKey(item.address, item.number, item.cep)
         val today = java.text.SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(java.util.Date())
         val todayStops = (0 until confirmations.length()).mapNotNull { i -> confirmations.optJSONObject(i) }
             .filter { it.optString("routeId") == route.id && it.optString("dayKey") == today }
-            .map { it.optString("stopKey") }.filter { it.isNotBlank() }.distinct()
+            .map { record ->
+                val address = record.optString("address")
+                if (address.isNotBlank()) deliveryAddressKey(address, record.optString("number"), record.optString("cep"))
+                else record.optString("stopKey")
+            }.filter { it.isNotBlank() }.distinct()
         val learnedSequence = todayStops.size
         confirmations.put(JSONObject()
             .put("deliveryId", item.id)
