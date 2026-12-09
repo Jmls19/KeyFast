@@ -2460,7 +2460,19 @@ class MainActivity : Activity() {
                                 confirmStop(group, selectedRoute)
                                 showAllStopsDialog(selectedRoute)
                             }
-                        }, true), LinearLayout.LayoutParams(0, -2, 1f))
+                        }, true).apply { background = rounded(Color.rgb(16, 164, 55), 12) },
+                            LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+                        actions.addView(modernButton("✕ Não entregue", {
+                            val selectedRoute = route
+                            if (selectedRoute == null) {
+                                Toast.makeText(this, "Selecione um distrito para registrar a visita.", Toast.LENGTH_SHORT).show()
+                            } else {
+                                dialog.dismiss()
+                                confirmStop(group, selectedRoute, delivered = false)
+                                showAllStopsDialog(selectedRoute)
+                            }
+                        }, false).apply { background = rounded(Color.rgb(176, 75, 55), 12) },
+                            LinearLayout.LayoutParams(0, -2, 1f))
                         card.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
                         body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
                     }
