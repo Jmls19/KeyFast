@@ -946,7 +946,7 @@ class MainActivity : Activity() {
     }
 
     private fun manageFixedStops(routeId: String? = selectedRouteId) {
-        showStyledMenu("Pontos Diários", listOf("Adicionar", "Editar", "Excluir")) { action ->
+        showStyledMenu("Pontos de coleta", listOf("Adicionar", "Editar", "Excluir")) { action ->
             if (action == 0) {
                 editFixedStop(null, routeId)
             } else {
@@ -957,7 +957,7 @@ class MainActivity : Activity() {
                 }
                 val entries = current.map { "${it.name} • a partir das 12h" }.toTypedArray()
                 AlertDialog.Builder(dialogContext())
-                    .setTitle(if (action == 1) "Editar ponto diário" else "Excluir ponto diário")
+                    .setTitle(if (action == 1) "Editar ponto de coleta" else "Excluir ponto de coleta")
                     .setItems(entries) { _, which ->
                         val item = current[which]
                         if (action == 1) {
@@ -1020,6 +1020,27 @@ class MainActivity : Activity() {
     }
 
     private fun confirmFixedStop(stop: FixedStop, route: RoutePlan) {
+        val quantityInput = EditText(this).apply {
+            hint = "Quantidade de objetos coletados"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setText("0")
+        }
+        val prompt = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(label("Informe quantos objetos foram coletados neste ponto.", 13f, secondaryTextColor))
+            addView(quantityInput)
+        }
+        AlertDialog.Builder(dialogContext()).setTitle("Confirmar ponto de coleta")
+            .setView(prompt).setNegativeButton("Cancelar", null)
+            .setPositiveButton("Confirmar visita") { _, _ ->
+                val quantity = quantityInput.text.toString().toIntOrNull()
+                if (quantity == null || quantity < 0) Toast.makeText(this, "Informe uma quantidade válida.", Toast.LENGTH_LONG).show()
+                else confirmFixedStopWithQuantity(stop, route, quantity)
+            }.show()
+    }
+
+    private fun confirmFixedStopWithQuantity(stop: FixedStop, route: RoutePlan, collectedObjects: Int) {
         val manager = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
         val location = runCatching {
             manager.getProviders(true).mapNotNull { provider ->
@@ -1049,6 +1070,7 @@ class MainActivity : Activity() {
             .put("latitude", location.latitude)
             .put("longitude", location.longitude)
             .put("accuracy", location.accuracy)
+            .put("collectedObjects", collectedObjects)
             .put("confirmedAt", System.currentTimeMillis()))
         val key = "fixed:" + stop.id
         finishStopService(route, key)
@@ -1063,7 +1085,7 @@ class MainActivity : Activity() {
         activeRoute = route
         saveGpsSample(route.id, location)
         showDistribution(route, location)
-        Toast.makeText(this, "Ponto diário confirmado. GPS atualizado; a ordem da lista foi mantida. Ele volta amanhã.", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "Ponto de coleta confirmado: " + collectedObjects + " objeto(s). GPS atualizado; ele volta amanhã.", Toast.LENGTH_LONG).show()
     }
 
     private var pendingNewDailyPointId: String = ""
@@ -1075,9 +1097,9 @@ class MainActivity : Activity() {
         val address = EditText(this).apply { hint = "Logradouro"; setText(existing?.address ?: "") }
         val number = EditText(this).apply { hint = "Número"; setText(existing?.number ?: "") }
         val cep = EditText(this).apply { hint = "CEP"; setText(existing?.cep ?: ""); inputType = 2 }
-        val mapButton = modernButton("⌖  Escolher no Google Maps", { launchGoogleMapsPicker("Ponto diário", existing?.let { stopCoordinates["fixed:" + it.id] }, "fixed:" + (existing?.id ?: pendingNewDailyPointId)) }, true)
+        val mapButton = modernButton("⌖  Escolher no Google Maps", { launchGoogleMapsPicker("Ponto de coleta", existing?.let { stopCoordinates["fixed:" + it.id] }, "fixed:" + (existing?.id ?: pendingNewDailyPointId)) }, true)
         val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(6), dp(18), 0); addView(name); addView(address); addView(number); addView(cep); addView(mapButton); addView(label("DISPONÍVEL PARA ATENDIMENTO A PARTIR DAS 12H", 11f, blue, true)) }
-        AlertDialog.Builder(dialogContext()).setTitle(if (existing == null) "Novo ponto diário" else "Editar ponto diário").setView(form)
+        AlertDialog.Builder(dialogContext()).setTitle(if (existing == null) "Novo ponto de coleta" else "Editar ponto diário").setView(form)
             .setNegativeButton("Cancelar", null).setPositiveButton("Salvar") { _, _ ->
                 if (routeId.isNullOrBlank()) { Toast.makeText(this, "Selecione uma rota para cadastrar o ponto diário.", Toast.LENGTH_LONG).show(); return@setPositiveButton }
                 if (name.text.isBlank() || address.text.isBlank() || number.text.isBlank()) {
@@ -3480,6 +3502,7 @@ class MainActivity : Activity() {
         val lines = normalizedRaw.lines()
             .map { it.replace(Regex("\\s+"), " ").trim() }
             .filter { it.isNotBlank() }
+            .filterNot { Regex("(?i)^Remessa\\s+Local\\s*:.*\\bTOTAL\\s*:").containsMatchIn(it) }
 
         val codePattern = Regex("(?i)\\b[A-Z]{2}\\s*\\d{9}\\s*[A-Z]{2}\\b")
         val cepPattern = Regex("\\b\\d{5}[-.]?\\d{3}\\b")
