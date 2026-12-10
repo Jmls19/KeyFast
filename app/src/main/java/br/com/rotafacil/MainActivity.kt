@@ -62,7 +62,7 @@ private class ConsistentActionIconDrawable(private val kind: String) : android.g
     private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
         color = android.graphics.Color.WHITE
         style = android.graphics.Paint.Style.STROKE
-        strokeWidth = 2.1f
+        strokeWidth = 2.5f
         strokeCap = android.graphics.Paint.Cap.ROUND
         strokeJoin = android.graphics.Paint.Join.ROUND
     }
@@ -72,6 +72,7 @@ private class ConsistentActionIconDrawable(private val kind: String) : android.g
         val save = canvas.save()
         canvas.translate(b.left.toFloat(), b.top.toFloat())
         canvas.scale(b.width() / 24f, b.height() / 24f)
+        canvas.scale(1.22f, 1.22f, 12f, 12f)
         val p = android.graphics.Path()
         when (kind) {
             "navigate" -> {
@@ -288,13 +289,9 @@ class MainActivity : Activity() {
             setPadding(0, dp(4), 0, dp(4))
         }
 
-    private fun actionIconButton(kind: String, backgroundColor: Int, action: () -> Unit): TextView =
-        TextView(this).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 0)
-            minHeight = dp(34)
+    private fun actionIconButton(kind: String, backgroundColor: Int, action: () -> Unit): FrameLayout =
+        FrameLayout(this).apply {
             background = rounded(backgroundColor, 10)
-            setCompoundDrawablesWithIntrinsicBounds(null, ConsistentActionIconDrawable(kind), null, null)
             contentDescription = when (kind) {
                 "navigate" -> "Navegar"
                 "delete" -> "Excluir"
@@ -304,6 +301,11 @@ class MainActivity : Activity() {
             }
             isClickable = true
             isFocusable = true
+            addView(ImageView(this@MainActivity).apply {
+                setImageDrawable(ConsistentActionIconDrawable(kind))
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, FrameLayout.LayoutParams(dp(27), dp(27), Gravity.CENTER))
             setOnClickListener { action() }
         }
 
@@ -2503,7 +2505,7 @@ class MainActivity : Activity() {
                         card.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
                         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
                         actions.addView(actionIconButton("navigate", navy) { navigateToFixedStop(stop) },
-                            LinearLayout.LayoutParams(dp(38), dp(38)).apply { leftMargin = dp(2); rightMargin = dp(2) })
+                            LinearLayout.LayoutParams(dp(40), dp(40)).apply { leftMargin = dp(2); rightMargin = dp(2) })
                         actions.addView(actionIconButton("confirm", Color.rgb(16, 164, 55)) {
                             val route = selected
                             if (route == null) Toast.makeText(this, "Selecione um roteiro.", Toast.LENGTH_SHORT).show()
@@ -2586,23 +2588,25 @@ class MainActivity : Activity() {
                                 orientation = LinearLayout.HORIZONTAL
                                 gravity = Gravity.CENTER
                             }
-                            actions.addView(modernButton("➤", { navigateToStop(items) }, true),
-                                LinearLayout.LayoutParams(dp(52), dp(34)).apply { rightMargin = dp(3) })
-                            val confirm = modernButton("✓", {
+                            actions.addView(actionIconButton("navigate", navy) { navigateToStop(items) },
+                                LinearLayout.LayoutParams(dp(40), dp(40)).apply { leftMargin = dp(2); rightMargin = dp(2) })
+                            actions.addView(actionIconButton("delete", Color.rgb(190, 45, 45)) {
+                                AlertDialog.Builder(dialogContext()).setMessage("Excluir esta parada e seus objetos somente da lista atual? O histórico GPS será preservado.")
+                                    .setNegativeButton("Cancelar", null).setPositiveButton("Excluir") { _, _ ->
+                                        val ids = items.map { it.id }.toSet(); deliveries.removeAll { it.id in ids }
+                                        saveData(); render()
+                                    }.show()
+                            }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { leftMargin = dp(2); rightMargin = dp(2) })
+                            actions.addView(actionIconButton("confirm", Color.rgb(16, 164, 55)) {
                                 val route = selected
                                 if (route == null) Toast.makeText(this, "Selecione uma rota.", Toast.LENGTH_SHORT).show()
                                 else confirmStop(items, route)
-                            }, true)
-                            confirm.background = rounded(Color.rgb(16, 164, 55), 14)
-                            actions.addView(confirm, LinearLayout.LayoutParams(dp(52), dp(34)).apply { rightMargin = dp(3) })
-                            val notDeliveredButton = modernButton("✕", {
+                            }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { leftMargin = dp(2); rightMargin = dp(2) })
+                            actions.addView(actionIconButton("not_delivered", Color.rgb(224, 137, 32)) {
                                 val route = selected
                                 if (route == null) Toast.makeText(this, "Selecione uma rota.", Toast.LENGTH_SHORT).show()
                                 else confirmStop(items, route, delivered = false)
-                            }, false)
-                            notDeliveredButton.textSize = 10f
-                            notDeliveredButton.background = rounded(Color.rgb(176, 75, 55), 14)
-                            actions.addView(notDeliveredButton, LinearLayout.LayoutParams(dp(66), dp(34)))
+                            }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { leftMargin = dp(2); rightMargin = dp(2) })
 
                             val infoAndActions = LinearLayout(this).apply {
                                 orientation = LinearLayout.HORIZONTAL
@@ -2791,7 +2795,7 @@ class MainActivity : Activity() {
                         if (stop.cep.isNotBlank()) card.addView(label("CEP ${stop.cep}", 9f, muted))
                         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
                         actions.addView(actionIconButton("navigate", navy) { navigateToFixedStop(stop) },
-                            LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
+                            LinearLayout.LayoutParams(0, dp(40), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
                         actions.addView(actionIconButton("confirm", Color.rgb(16, 164, 55)) {
                             val selectedRoute = route
                             if (selectedRoute == null) Toast.makeText(this, "Selecione um roteiro.", Toast.LENGTH_SHORT).show()
