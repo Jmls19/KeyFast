@@ -89,6 +89,11 @@ private class ConsistentActionIconDrawable(private val kind: String) : android.g
             "confirm" -> {
                 p.moveTo(4f, 12.5f); p.lineTo(9.5f, 18f); p.lineTo(20f, 6f)
             }
+            "edit" -> {
+                p.moveTo(4f, 17.5f); p.lineTo(4f, 20f); p.lineTo(6.5f, 20f); p.lineTo(19f, 7.5f)
+                p.lineTo(16.5f, 5f); p.close()
+                p.moveTo(14.5f, 7f); p.lineTo(17f, 9.5f)
+            }
             else -> {
                 p.addCircle(12f, 12f, 8f, android.graphics.Path.Direction.CW)
                 p.moveTo(6.5f, 17.5f); p.lineTo(17.5f, 6.5f)
@@ -294,6 +299,7 @@ class MainActivity : Activity() {
                 "navigate" -> "Navegar"
                 "delete" -> "Excluir"
                 "confirm" -> "Confirmar entrega"
+                "edit" -> "Editar ponto de coleta"
                 else -> "Não entregue"
             }
             isClickable = true
@@ -2496,14 +2502,13 @@ class MainActivity : Activity() {
                         details.addView(label("A partir das 12h  •  " + fixedDistanceText, 10f, secondaryTextColor).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
                         card.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
                         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-                        actions.addView(modernButton("➤", { navigateToFixedStop(stop) }, true), LinearLayout.LayoutParams(dp(50), dp(50)).apply { rightMargin = dp(3) })
-                        val confirmFixed = modernButton("✓", {
+                        actions.addView(actionIconButton("navigate", navy) { navigateToFixedStop(stop) },
+                            LinearLayout.LayoutParams(dp(38), dp(38)).apply { leftMargin = dp(2); rightMargin = dp(2) })
+                        actions.addView(actionIconButton("confirm", Color.rgb(16, 164, 55)) {
                             val route = selected
                             if (route == null) Toast.makeText(this, "Selecione um roteiro.", Toast.LENGTH_SHORT).show()
                             else confirmFixedStop(stop, route)
-                        }, true)
-                        confirmFixed.background = rounded(Color.rgb(16, 164, 55), 12)
-                        actions.addView(confirmFixed, LinearLayout.LayoutParams(dp(50), dp(50)))
+                        }, LinearLayout.LayoutParams(dp(38), dp(38)).apply { leftMargin = dp(2); rightMargin = dp(2) })
                         card.addView(actions)
                         card.minimumHeight = dp(82)
                         content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
@@ -2785,9 +2790,9 @@ class MainActivity : Activity() {
                         card.addView(label(arrivalForecastText("fixed:" + stop.id), 10f, blue, true))
                         if (stop.cep.isNotBlank()) card.addView(label("CEP ${stop.cep}", 9f, muted))
                         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-                        actions.addView(modernButton("➤ Navegar", { navigateToFixedStop(stop) }, true),
-                            LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
-                        actions.addView(modernButton("✓ Confirmar", {
+                        actions.addView(actionIconButton("navigate", navy) { navigateToFixedStop(stop) },
+                            LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
+                        actions.addView(actionIconButton("confirm", Color.rgb(16, 164, 55)) {
                             val selectedRoute = route
                             if (selectedRoute == null) Toast.makeText(this, "Selecione um roteiro.", Toast.LENGTH_SHORT).show()
                             else {
@@ -2795,10 +2800,10 @@ class MainActivity : Activity() {
                                 confirmFixedStop(stop, selectedRoute)
                                 showAllStopsDialog(selectedRoute)
                             }
-                        }, true).apply { background = rounded(Color.rgb(16, 164, 55), 12) },
-                            LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
-                        actions.addView(modernButton("Editar", { dialog.dismiss(); editFixedStop(stop) }),
-                            LinearLayout.LayoutParams(0, -2, 1f))
+                        }, LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
+                        actions.addView(actionIconButton("edit", Color.rgb(90, 105, 125)) {
+                            dialog.dismiss(); editFixedStop(stop)
+                        }, LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
                         card.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
                         body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
                     }
