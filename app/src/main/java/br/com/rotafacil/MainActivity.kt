@@ -3520,8 +3520,8 @@ class MainActivity : Activity() {
         // Só grava amostra GPS na confirmação que realmente aprendeu um ponto novo.
         if (alreadyKnownPoint == null && confirmationFix != null) {
             val accuracy = latestFreshRouteLocation(route.id, 15000L)?.accuracy?.toDouble() ?: 50.0
-            confirmationRecord.put("latitude", confirmationFix.latitude)
-                .put("longitude", confirmationFix.longitude)
+            confirmationRecord.put("latitude", confirmationFix.first)
+                .put("longitude", confirmationFix.second)
                 .put("accuracy", accuracy)
         }
         confirmations.put(confirmationRecord)
