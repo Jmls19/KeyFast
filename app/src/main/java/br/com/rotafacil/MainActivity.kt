@@ -902,7 +902,6 @@ class MainActivity : Activity() {
             val delivered = deliveries.count { it.optString("outcome", "delivered") != "not_delivered" }
             val notDelivered = deliveries.size - delivered
             val collectedObjects = fixed.sumOf { it.optInt("collectedObjects", 0).coerceAtLeast(0) }
-            val totalObjects = deliveries.size + collectedObjects
             val efficiency = if (deliveries.isNotEmpty()) delivered * 100.0 / deliveries.size else 0.0
 
             val byDay = (deliveries + fixed).groupBy { dayKey(it.optLong("confirmedAt")) }
@@ -912,8 +911,10 @@ class MainActivity : Activity() {
             }.filter { it in 1L..960L }
             val averageRoute = if (routeDurations.isNotEmpty()) routeDurations.average().toLong() else 0L
 
-            metric("Total de objetos", totalObjects.toString(),
-                deliveries.size.toString() + " objetos de entrega • " + collectedObjects + " objetos coletados")
+            metric("Objetos entregues", delivered.toString(),
+                if (notDelivered > 0) notDelivered.toString() + " objetos não entregues" else "Entregas confirmadas no período")
+            metric("Objetos coletados", collectedObjects.toString(),
+                fixed.size.toString() + " visitas a pontos de coleta")
             metric("Eficiência", String.format(Locale("pt", "BR"), "%.1f%%", efficiency),
                 delivered.toString() + " entregues de " + deliveries.size + " confirmados • " + notDelivered + " não entregues")
             metric("Tempo médio de rota", duration(averageRoute),
