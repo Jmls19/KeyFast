@@ -834,12 +834,15 @@ class MainActivity : Activity() {
         val deliveryHistory = JSONArray(prefs.getString("delivery_confirmations", "[]"))
         val fixedHistory = JSONArray(prefs.getString("fixed_stop_confirmations", "[]"))
         val casualHistory = JSONArray(prefs.getString("casual_collection_confirmations", "[]"))
+        val closingHistory = JSONArray(prefs.getString("daily_closings", "[]"))
         val deliveriesForRoute = (0 until deliveryHistory.length()).mapNotNull { deliveryHistory.optJSONObject(it) }
             .filter { it.optString("routeId") == routeId && it.optLong("confirmedAt") > 0L }
         val fixedForRoute = (0 until fixedHistory.length()).mapNotNull { fixedHistory.optJSONObject(it) }
             .filter { it.optString("routeId") == routeId && it.optLong("confirmedAt") > 0L }
         val casualForRoute = (0 until casualHistory.length()).mapNotNull { casualHistory.optJSONObject(it) }
             .filter { it.optString("routeId") == routeId && it.optLong("confirmedAt") > 0L }
+        val closingsForRoute = (0 until closingHistory.length()).mapNotNull { closingHistory.optJSONObject(it) }
+            .filter { it.optString("routeId") == routeId && it.optLong("closedAt") > 0L }
 
         fun dayKey(time: Long) = java.text.SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(Date(time))
         fun duration(minutes: Long): String {
@@ -903,6 +906,8 @@ class MainActivity : Activity() {
             val deliveries = deliveriesForRoute.filter { it.optLong("confirmedAt") >= cutoff }
             val fixed = fixedForRoute.filter { it.optLong("confirmedAt") >= cutoff }
             val casual = casualForRoute.filter { it.optLong("confirmedAt") >= cutoff }
+            val closings = closingsForRoute.filter { it.optLong("closedAt") >= cutoff }
+            fun closingTotal(key: String) = closings.sumOf { it.optInt(key, 0).coerceAtLeast(0) }
             val delivered = deliveries.count { it.optString("outcome", "delivered") != "not_delivered" }
             val notDelivered = deliveries.size - delivered
             val collectedObjects = fixed.sumOf { it.optInt("collectedObjects", 0).coerceAtLeast(0) }
@@ -926,6 +931,11 @@ class MainActivity : Activity() {
                 delivered.toString() + " entregues de " + deliveries.size + " confirmados • " + notDelivered + " não entregues")
             metric("Tempo médio de rota", duration(averageRoute),
                 if (routeDurations.isNotEmpty()) routeDurations.size.toString() + " dia(s) com pelo menos duas confirmações" else "Sem confirmações suficientes para calcular")
+            metric("Malotes entregues", closingTotal("mailbagsDelivered").toString(), "Registrados no fechamento do dia")
+            metric("Malotes coletados", closingTotal("mailbagsCollected").toString(), "Registrados no fechamento do dia")
+            metric("Pontos de Malotes", closingTotal("mailbagPoints").toString(), "Registrados no fechamento do dia")
+            metric("Coletas avulsas no fechamento", closingTotal("casualCollections").toString(), "Registradas no fechamento do dia")
+            metric("Pontos de coletas avulsas", closingTotal("casualCollectionPoints").toString(), "Registrados no fechamento do dia")
         }
 
         filter.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
