@@ -370,6 +370,7 @@ class MainActivity : Activity() {
             checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
     }
 
+    // Build trigger: GPS em tempo real sem reordenar automaticamente a lista.
     // Última posição realmente recente: prioriza a amostra do serviço ativo e
     // nunca trata uma localização antiga do cache do Android como posição atual.
     private fun latestFreshRouteLocation(routeId: String, maxAgeMs: Long = 15000L): android.location.Location? {
