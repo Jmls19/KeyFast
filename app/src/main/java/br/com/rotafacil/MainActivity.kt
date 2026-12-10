@@ -752,7 +752,6 @@ class MainActivity : Activity() {
                         .putLong("stats_counter_start_" + routeId, System.currentTimeMillis()).apply()
                     Toast.makeText(this, "Contagem reiniciada. Histórico preservado.", Toast.LENGTH_LONG).show()
                     filter.setSelection(4)
-                    renderReport(4)
                 }.show()
         }), LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(3) })
         outer.addView(dataActions)
