@@ -150,6 +150,14 @@ class MainActivity : Activity() {
     private val stopOrder = mutableMapOf<String, Int>()
     // Horário previsto de chegada por parada, calculado com a sequência e os tempos OSRM.
     private val stopArrivalTimes = mutableMapOf<String, Long>()
+    @Volatile private var liveCardUpdateRunning = false
+    @Volatile private var lastLiveCardUpdateAt = 0L
+    private var gpsCardReceiverRegistered = false
+    private val gpsCardReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: Intent?) {
+            if (intent?.action == "br.com.rotafacil.GPS_LOCATION_UPDATED") refreshLiveCardMetrics()
+        }
+    }
     @Volatile private var distanceLookupRunning = false
     private fun saveRoutePlanCache(routeId: String, etaMinutes: Double) {
         val orderJson = JSONObject()
@@ -197,6 +205,95 @@ class MainActivity : Activity() {
             .putLong("route_eta_finish_at_" + routeId, if (hasCurrentEtaFormula) cache.optLong("etaFinishAt", savedAt + cache.optDouble("etaMinutes", 0.0).toLong() * 60000L) else 0L)
             .apply()
         return stopOrder.isNotEmpty()
+    }
+
+    // Atualiza somente os dados visuais dos cartões. A sequência stopOrder nunca é alterada.
+    private fun refreshLiveCardMetrics() {
+        val route = routes.firstOrNull { it.id == selectedRouteId } ?: return
+        if (page != "INÍCIO" || !prefs.getBoolean("location_enabled", true)) return
+        val now = System.currentTimeMillis()
+        if (liveCardUpdateRunning || now - lastLiveCardUpdateAt < 25000L) return
+        val origin = latestFreshRouteLocation(route.id, 15000L) ?: return
+        if (stopOrder.isEmpty()) return
+        val grouped = deliveries.filter { !it.completed }.groupBy {
+            deliveryAddressKey(it.address, it.number, it.cep)
+        }
+        data class LiveNode(val key: String, val point: Pair<Double, Double>, val fixed: FixedStop?)
+        val nodes = mutableListOf<LiveNode>()
+        grouped.forEach { (key, items) ->
+            val first = items.first()
+            val shared = sharedCoordinateKey(first.address, first.number, first.cep)
+            val point = stopCoordinates[key] ?: stopCoordinates[shared]
+                ?: stopCoordinates[deliveryAddressKey(first.address, first.number, "")]
+            if (point != null) nodes.add(LiveNode(key, point, null))
+        }
+        fixedStops.filter { it.routeId == route.id && !isFixedStopConfirmed(it) }.forEach { stop ->
+            stopCoordinates["fixed:" + stop.id]?.let { nodes.add(LiveNode("fixed:" + stop.id, it, stop)) }
+        }
+        val ordered = nodes.sortedWith(compareBy<LiveNode> { stopOrder[it.key] ?: Int.MAX_VALUE })
+        if (ordered.isEmpty()) return
+        liveCardUpdateRunning = true
+        lastLiveCardUpdateAt = now
+        Thread {
+            try {
+                val points = mutableListOf<Pair<Double, Double>>()
+                points.add(origin.latitude to origin.longitude)
+                ordered.forEach { points.add(it.point) }
+                val path = points.joinToString(";") { (lat, lon) -> lon.toString() + "," + lat.toString() }
+                val url = URL("https://router.project-osrm.org/table/v1/driving/" + path + "?annotations=duration,distance")
+                val connection = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 10000
+                    readTimeout = 15000
+                    setRequestProperty("User-Agent", "RotaFacil-Android/1.0")
+                }
+                val response = try {
+                    if (connection.responseCode !in 200..299) throw IllegalStateException("OSRM indisponível")
+                    connection.inputStream.bufferedReader().use { it.readText() }
+                } finally { connection.disconnect() }
+                val matrix = JSONObject(response)
+                if (matrix.optString("code") != "Ok") throw IllegalStateException("Matriz GPS inválida")
+                val durations = matrix.optJSONArray("durations") ?: return@Thread
+                val distances = matrix.optJSONArray("distances") ?: return@Thread
+                val nextDistances = mutableMapOf<String, Float>()
+                val nextArrivals = mutableMapOf<String, Long>()
+                var clock = System.currentTimeMillis().toDouble()
+                var previousIndex = 0
+                ordered.forEachIndexed { index, node ->
+                    val target = index + 1
+                    val seconds = durations.optJSONArray(previousIndex)?.optDouble(target, Double.NaN) ?: Double.NaN
+                    val meters = distances.optJSONArray(0)?.optDouble(target, Double.NaN) ?: Double.NaN
+                    if (meters.isFinite() && meters >= 0.0) nextDistances[node.key] = meters.toFloat()
+                    if (seconds.isFinite() && seconds >= 0.0) {
+                        clock += seconds * 1000.0
+                        if (node.fixed != null) {
+                            val earliest = java.util.Calendar.getInstance().apply {
+                                timeInMillis = clock.toLong()
+                                set(java.util.Calendar.HOUR_OF_DAY, 12)
+                                set(java.util.Calendar.MINUTE, 0)
+                                set(java.util.Calendar.SECOND, 0)
+                                set(java.util.Calendar.MILLISECOND, 0)
+                            }.timeInMillis
+                            clock = maxOf(clock, earliest.toDouble())
+                        }
+                        nextArrivals[node.key] = clock.toLong()
+                        clock += learnedServiceMinutes(route.id, node.key, if (node.fixed != null) 10.0 else 4.0) * 60000.0
+                    }
+                    previousIndex = target
+                }
+                runOnUiThread {
+                    if (selectedRouteId == route.id && page == "INÍCIO") {
+                        userStopDistances.putAll(nextDistances)
+                        stopArrivalTimes.putAll(nextArrivals)
+                        render()
+                    }
+                }
+            } catch (_: Exception) {
+                // Falha temporária preserva os últimos valores válidos e não altera a sequência.
+            } finally {
+                liveCardUpdateRunning = false
+            }
+        }.start()
     }
 
     private fun arrivalForecastText(stopKey: String): String {
@@ -296,6 +393,14 @@ class MainActivity : Activity() {
         loadSavedStopCoordinates()
         loadData()
         handleSharedGoogleMapsIntent(intent)
+        val gpsFilter = android.content.IntentFilter("br.com.rotafacil.GPS_LOCATION_UPDATED")
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(gpsCardReceiver, gpsFilter, android.content.Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(gpsCardReceiver, gpsFilter)
+        }
+        gpsCardReceiverRegistered = true
         render()
     }
 
@@ -303,6 +408,14 @@ class MainActivity : Activity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleSharedGoogleMapsIntent(intent)
+    }
+
+    override fun onDestroy() {
+        if (gpsCardReceiverRegistered) {
+            runCatching { unregisterReceiver(gpsCardReceiver) }
+            gpsCardReceiverRegistered = false
+        }
+        super.onDestroy()
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density + 0.5f).toInt()
