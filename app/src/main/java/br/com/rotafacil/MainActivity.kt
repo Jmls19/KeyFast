@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
+import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
@@ -86,6 +87,7 @@ class MainActivity : Activity() {
     private var importRouteTargetId: String? = null
     private var coordinateImportRouteId: String? = null
     private var appendNextLoad: Boolean = false
+    private var pendingStatsExportText: String = ""
     private var startRouteId: String? = null
     private var activeRoute: RoutePlan? = null
     private val prefs by lazy { getSharedPreferences("rota_facil_data", MODE_PRIVATE) }
@@ -729,9 +731,30 @@ class MainActivity : Activity() {
         outer.addView(label("Período de análise", 12f, secondaryTextColor, true))
         val filter = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
-                listOf("Últimos 7 dias", "Últimos 30 dias", "Últimos 90 dias", "Todo o histórico"))
+                listOf("Últimos 7 dias", "Últimos 30 dias", "Últimos 90 dias", "Todo o histórico", "Desde último fechamento"))
         }
         outer.addView(filter, LinearLayout.LayoutParams(-1, dp(44)))
+        val dataActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        dataActions.addView(modernButton("Exportar PDF", { exportStatistics(routeId, filter.selectedItemPosition, true) }, true),
+            LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(3) })
+        dataActions.addView(modernButton("Exportar CSV", { exportStatistics(routeId, filter.selectedItemPosition, false) }),
+            LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(3); rightMargin = dp(3) })
+        dataActions.addView(modernButton("Zerar contagem", {
+            AlertDialog.Builder(dialogContext()).setTitle("Encerrar contagem atual")
+                .setMessage("O período atual será fechado e uma nova contagem começará do zero. Todo o histórico anterior será preservado para consulta e exportação.")
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Zerar") { _, _ ->
+                    val periods = JSONArray(prefs.getString("stats_periods", "[]"))
+                    periods.put(JSONObject().put("routeId", routeId).put("routeName", routeName)
+                        .put("closedAt", System.currentTimeMillis())
+                        .put("startedAt", prefs.getLong("stats_counter_start_" + routeId, 0L)))
+                    prefs.edit().putString("stats_periods", periods.toString())
+                        .putLong("stats_counter_start_" + routeId, System.currentTimeMillis()).apply()
+                    Toast.makeText(this, "Contagem reiniciada. Histórico preservado.", Toast.LENGTH_LONG).show()
+                    renderReport(4)
+                }.show()
+        }), LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(3) })
+        outer.addView(dataActions)
         val report = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         outer.addView(ScrollView(this).apply { isFillViewport = true; addView(report) }, LinearLayout.LayoutParams(-1, 0, 1f))
         outer.addView(modernButton("Fechar", { dialog.dismiss() }), LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(8) })
@@ -752,7 +775,8 @@ class MainActivity : Activity() {
         fun renderReport(period: Int) {
             report.removeAllViews()
             val spanDays = when (period) { 0 -> 7; 1 -> 30; 2 -> 90; else -> Int.MAX_VALUE }
-            val cutoff = if (spanDays == Int.MAX_VALUE) 0L else System.currentTimeMillis() - spanDays.toLong() * 86400000L
+            val cutoff = if (period == 4) prefs.getLong("stats_counter_start_" + routeId, 0L)
+                else if (spanDays == Int.MAX_VALUE) 0L else System.currentTimeMillis() - spanDays.toLong() * 86400000L
             val deliveries = deliveriesForRoute.filter { it.optLong("confirmedAt") >= cutoff }
             val fixed = fixedForRoute.filter { it.optLong("confirmedAt") >= cutoff }
             val gps = gpsForRoute.filter { it.optLong("time") >= cutoff }
@@ -790,7 +814,9 @@ class MainActivity : Activity() {
 
             metric("Objetos entregues", delivered.toString(), failed.toString() + " objetos em visitas sem entrega • histórico do período")
             metric("Aproveitamento das entregas", String.format(Locale("pt", "BR"), "%.1f%%", rate), "Entregues ÷ objetos com desfecho registrado; pendentes ficam fora")
-            metric("Visitas registradas", visitCount.toString(), deliveryVisits.toString() + " endereços de entrega • " + fixed.size + " pontos diários")
+            val collectedObjects = fixed.sumOf { it.optInt("collectedObjects", 0).coerceAtLeast(0) }
+            metric("Objetos coletados", collectedObjects.toString(), fixed.size.toString() + " visitas a pontos de coleta")
+            metric("Visitas registradas", visitCount.toString(), deliveryVisits.toString() + " endereços de entrega • " + fixed.size + " pontos de coleta")
             metric("Tempo médio de trabalho", duration(avgWork), workSpans.size.toString() + " dia(s) com primeira e última parada registradas")
             metric("Distância GPS registrada", if (gpsMeters >= 1000.0) String.format(Locale("pt", "BR"), "%.1f km", gpsMeters / 1000.0) else gpsMeters.toInt().toString() + " m",
                 if (gpsDays > 0) "Média de " + String.format(Locale("pt", "BR"), "%.1f km", averageKm) + " por dia com trilha válida" else "Sem trilha GPS suficiente neste período")
@@ -800,6 +826,7 @@ class MainActivity : Activity() {
             val currentFailed = this@MainActivity.deliveries.count { it.completed && it.notDelivered }
             val currentPending = this@MainActivity.deliveries.count { !it.completed }
             section("Carga atual", "Entregues: " + currentDone + " • Não entregues: " + currentFailed + " • Pendentes: " + currentPending + " • Total: " + this@MainActivity.deliveries.size)
+            section("Coletas", "Objetos coletados: " + collectedObjects + " • Visitas a pontos de coleta: " + fixed.size)
             section("Eficiência das visitas", "Taxa de sucesso por objeto: " + String.format(Locale("pt", "BR"), "%.1f%%", if (delivered + failed > 0) delivered * 100.0 / (delivered + failed) else 0.0) +
                 "\nTempo acumulado entre primeira e última parada: " + duration(workSpans.sum()) +
                 "\nPontos diários confirmados: " + fixed.size)
@@ -853,6 +880,116 @@ class MainActivity : Activity() {
         dialog.show()
         dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
         dialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.92f).toInt(), (resources.displayMetrics.heightPixels * 0.88f).toInt())
+    }
+
+    private fun exportStatistics(routeId: String, period: Int, asPdf: Boolean) {
+        val now = System.currentTimeMillis()
+        val spanDays = when (period) { 0 -> 7; 1 -> 30; 2 -> 90; else -> Int.MAX_VALUE }
+        val cutoff = if (period == 4) prefs.getLong("stats_counter_start_" + routeId, 0L)
+            else if (spanDays == Int.MAX_VALUE) 0L else now - spanDays.toLong() * 86400000L
+        val deliveryHistory = JSONArray(prefs.getString("delivery_confirmations", "[]"))
+        val fixedHistory = JSONArray(prefs.getString("fixed_stop_confirmations", "[]"))
+        val gpsHistory = JSONArray(prefs.getString("gps_observations", "[]"))
+        val d = (0 until deliveryHistory.length()).mapNotNull { deliveryHistory.optJSONObject(it) }
+            .filter { it.optString("routeId") == routeId && it.optLong("confirmedAt") >= cutoff }
+        val f = (0 until fixedHistory.length()).mapNotNull { fixedHistory.optJSONObject(it) }
+            .filter { it.optString("routeId") == routeId && it.optLong("confirmedAt") >= cutoff }
+        val g = (0 until gpsHistory.length()).mapNotNull { gpsHistory.optJSONObject(it) }
+            .filter { it.optString("routeId") == routeId && it.optLong("time") >= cutoff }
+        val delivered = d.count { it.optString("outcome", "delivered") != "not_delivered" }
+        val notDelivered = d.size - delivered
+        val collected = f.sumOf { it.optInt("collectedObjects", 0).coerceAtLeast(0) }
+        val routeName = routes.firstOrNull { it.id == routeId }?.name ?: "Rota"
+        val periodNames = listOf("Últimos 7 dias", "Últimos 30 dias", "Últimos 90 dias", "Todo o histórico", "Desde último fechamento")
+        val periodName = periodNames.getOrElse(period) { "Período" }
+        val date = java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", Locale("pt", "BR"))
+        pendingStatsExportText = if (asPdf) {
+            val detail = d.joinToString("\n") { row ->
+                "Entrega • " + row.optString("address") + ", " + row.optString("number") + " • " +
+                    row.optString("code") + " • " + row.optString("outcome", "delivered") + " • " +
+                    date.format(Date(row.optLong("confirmedAt")))
+            } + "\n" + f.joinToString("\n") { row ->
+                "Coleta • " + row.optString("name") + " • " + row.optInt("collectedObjects", 0) +
+                    " objeto(s) • " + date.format(Date(row.optLong("confirmedAt")))
+            }
+            "ROTA FÁCIL - RELATÓRIO DE ESTATÍSTICAS\nRota: " + routeName + "\nPeríodo: " + periodName +
+                "\n\nObjetos entregues: " + delivered + "\nObjetos não entregues: " + notDelivered +
+                "\nObjetos coletados: " + collected + "\nVisitas de entrega: " +
+                d.map { it.optString("stopKey") + "|" + it.optLong("confirmedAt") }.distinct().size +
+                "\nVisitas a pontos de coleta: " + f.size + "\nAmostras GPS: " + g.size +
+                "\n\nDETALHAMENTO\n" + detail
+        } else {
+            buildString {
+                appendLine("Indicador;Valor")
+                appendLine("Rota;" + routeName.replace(";", ","))
+                appendLine("Período;" + periodName)
+                appendLine("Objetos entregues;" + delivered)
+                appendLine("Objetos não entregues;" + notDelivered)
+                appendLine("Objetos coletados;" + collected)
+                appendLine("Visitas de entrega;" + d.map { it.optString("stopKey") + "|" + it.optLong("confirmedAt") }.distinct().size)
+                appendLine("Visitas a pontos de coleta;" + f.size)
+                appendLine("Amostras GPS;" + g.size)
+                appendLine()
+                appendLine("Data e hora;Tipo;Local;Código/quantidade;Resultado")
+                d.forEach { row ->
+                    val address = (row.optString("address") + ", " + row.optString("number")).replace(";", ",")
+                    appendLine(date.format(Date(row.optLong("confirmedAt"))) + ";Entrega;" + address + ";" +
+                        row.optString("code") + ";" + row.optString("outcome", "delivered"))
+                }
+                f.forEach { row ->
+                    val address = (row.optString("name") + " - " + row.optString("address") + ", " + row.optString("number")).replace(";", ",")
+                    appendLine(date.format(Date(row.optLong("confirmedAt"))) + ";Coleta;" + address + ";" +
+                        row.optInt("collectedObjects", 0) + ";visitado")
+                }
+            }
+        }
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = if (asPdf) "application/pdf" else "text/csv"
+            putExtra(Intent.EXTRA_TITLE, "RotaFacil-" + routeName + "-relatorio." + if (asPdf) "pdf" else "csv")
+        }
+        startActivityForResult(intent, if (asPdf) 744 else 743)
+    }
+
+    private fun writeStatisticsExport(uri: Uri, asPdf: Boolean) {
+        runCatching {
+            contentResolver.openOutputStream(uri)?.use { output ->
+                if (!asPdf) {
+                    output.write(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()))
+                    output.write(pendingStatsExportText.toByteArray(Charsets.UTF_8))
+                } else {
+                    val document = PdfDocument()
+                    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.BLACK
+                        textSize = 11f
+                    }
+                    val lines = pendingStatsExportText.lines().flatMap { line ->
+                        if (line.length <= 92) listOf(line) else line.chunked(92)
+                    }
+                    val width = 595
+                    val height = 842
+                    var pageNumber = 1
+                    var page = document.startPage(PdfDocument.PageInfo.Builder(width, height, pageNumber).create())
+                    var y = 42f
+                    lines.forEach { line ->
+                        if (y > height - 42) {
+                            document.finishPage(page)
+                            pageNumber++
+                            page = document.startPage(PdfDocument.PageInfo.Builder(width, height, pageNumber).create())
+                            y = 42f
+                        }
+                        page.canvas.drawText(line.take(105), 36f, y, paint)
+                        y += 17f
+                    }
+                    document.finishPage(page)
+                    document.writeTo(output)
+                    document.close()
+                }
+            } ?: throw IllegalStateException("Não foi possível gravar o arquivo.")
+            Toast.makeText(this, "Relatório exportado com sucesso.", Toast.LENGTH_LONG).show()
+        }.onFailure {
+            Toast.makeText(this, "Falha ao exportar: " + (it.message ?: "erro desconhecido"), Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun showStyledMenu(title: String, options: List<String>, footer: String? = null, onFooter: (() -> Unit)? = null, onSelect: (Int) -> Unit) {
@@ -3360,6 +3497,8 @@ class MainActivity : Activity() {
             handleCoordinateImport(data?.data)
         } else if (requestCode == 742 && resultCode == RESULT_OK) {
             handleRouteFileImport(data?.data)
+        } else if ((requestCode == 743 || requestCode == 744) && resultCode == RESULT_OK) {
+            data?.data?.let { writeStatisticsExport(it, requestCode == 744) }
         }
     }
 
