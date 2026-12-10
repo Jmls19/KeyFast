@@ -58,6 +58,52 @@ data class RouteSegment(
 data class RoutePlan(val id: String, val name: String, val startStreet: String, val startCep: String, val startNumber: String, val endStreet: String, val endCep: String, val endNumber: String)
 data class FixedStop(val id: String, val routeId: String, val name: String, val address: String, val number: String, val cep: String, val startTime: String, val endTime: String)
 
+private class ConsistentActionIconDrawable(private val kind: String) : android.graphics.drawable.Drawable() {
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        style = android.graphics.Paint.Style.STROKE
+        strokeWidth = 2.1f
+        strokeCap = android.graphics.Paint.Cap.ROUND
+        strokeJoin = android.graphics.Paint.Join.ROUND
+    }
+    override fun draw(canvas: android.graphics.Canvas) {
+        val b = bounds
+        if (b.width() <= 0 || b.height() <= 0) return
+        val save = canvas.save()
+        canvas.translate(b.left.toFloat(), b.top.toFloat())
+        canvas.scale(b.width() / 24f, b.height() / 24f)
+        val p = android.graphics.Path()
+        when (kind) {
+            "navigate" -> {
+                p.moveTo(4f, 20f); p.lineTo(20f, 4f); p.lineTo(14f, 5.5f)
+                p.moveTo(20f, 4f); p.lineTo(18.5f, 10f)
+                p.moveTo(4f, 20f); p.lineTo(9f, 17f); p.lineTo(7f, 13f); p.close()
+            }
+            "delete" -> {
+                p.moveTo(4f, 7f); p.lineTo(20f, 7f)
+                p.moveTo(9f, 7f); p.lineTo(9f, 4f); p.lineTo(15f, 4f); p.lineTo(15f, 7f)
+                p.moveTo(6.5f, 7f); p.lineTo(7.5f, 20f); p.lineTo(16.5f, 20f); p.lineTo(17.5f, 7f)
+                p.moveTo(10f, 10f); p.lineTo(10f, 17f)
+                p.moveTo(14f, 10f); p.lineTo(14f, 17f)
+            }
+            "confirm" -> {
+                p.moveTo(4f, 12.5f); p.lineTo(9.5f, 18f); p.lineTo(20f, 6f)
+            }
+            else -> {
+                p.addCircle(12f, 12f, 8f, android.graphics.Path.Direction.CW)
+                p.moveTo(6.5f, 17.5f); p.lineTo(17.5f, 6.5f)
+            }
+        }
+        canvas.drawPath(p, paint)
+        canvas.restoreToCount(save)
+    }
+    override fun setAlpha(alpha: Int) { paint.alpha = alpha }
+    override fun setColorFilter(filter: android.graphics.ColorFilter?) { paint.colorFilter = filter }
+    override fun getOpacity(): Int = android.graphics.PixelFormat.TRANSLUCENT
+    override fun getIntrinsicWidth(): Int = 24
+    override fun getIntrinsicHeight(): Int = 24
+}
+
 class MainActivity : Activity() {
     private val navy: Int get() = if (darkTheme) Color.rgb(35, 61, 96) else Color.rgb(8, 43, 75)
     private val blue = Color.rgb(0, 103, 190)
@@ -235,6 +281,24 @@ class MainActivity : Activity() {
             setTextColor(color)
             if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
             setPadding(0, dp(4), 0, dp(4))
+        }
+
+    private fun actionIconButton(kind: String, backgroundColor: Int, action: () -> Unit): TextView =
+        TextView(this).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 0)
+            minHeight = dp(34)
+            background = rounded(backgroundColor, 10)
+            setCompoundDrawablesWithIntrinsicBounds(null, ConsistentActionIconDrawable(kind), null, null)
+            contentDescription = when (kind) {
+                "navigate" -> "Navegar"
+                "delete" -> "Excluir"
+                "confirm" -> "Confirmar entrega"
+                else -> "Não entregue"
+            }
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { action() }
         }
 
     private fun button(value: String, action: () -> Unit, primary: Boolean = false): Button =
@@ -2752,23 +2816,16 @@ class MainActivity : Activity() {
                         card.addView(label(arrivalForecastText(stopKey(group)), 10f, blue, true))
                         card.addView(label(group.joinToString("  ·  ") { it.code }, 10f, muted))
                         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-                        actions.addView(modernButton("➤", { navigateToStop(group) }, true).apply {
-                            textSize = 16f
-                            setPadding(0, dp(4), 0, dp(4))
-                        }, LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
-                        actions.addView(modernButton("❌", {
+                        actions.addView(actionIconButton("navigate", navy) { navigateToStop(group) },
+                            LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
+                        actions.addView(actionIconButton("delete", Color.rgb(190, 45, 45)) {
                             AlertDialog.Builder(dialogContext()).setMessage("Excluir esta parada e seus objetos somente da lista atual? O histórico GPS será preservado.")
                                 .setNegativeButton("Cancelar", null).setPositiveButton("Excluir") { _, _ ->
                                     val ids = group.map { it.id }.toSet(); deliveries.removeAll { it.id in ids }
                                     saveData(); dialog.dismiss(); render()
                                 }.show()
-                        }, false).apply {
-                            textSize = 15f
-                            setPadding(0, dp(4), 0, dp(4))
-                            background = rounded(Color.rgb(190, 45, 45), 12)
-                            setTextColor(Color.WHITE)
                         }, LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
-                        actions.addView(modernButton("✓", {
+                        actions.addView(actionIconButton("confirm", Color.rgb(16, 164, 55)) {
                             val selectedRoute = route
                             if (selectedRoute == null) {
                                 Toast.makeText(this, "Selecione um distrito para registrar a confirmação.", Toast.LENGTH_SHORT).show()
@@ -2777,12 +2834,8 @@ class MainActivity : Activity() {
                                 confirmStop(group, selectedRoute)
                                 showAllStopsDialog(selectedRoute)
                             }
-                        }, true).apply {
-                            textSize = 16f
-                            setPadding(0, dp(4), 0, dp(4))
-                            background = rounded(Color.rgb(16, 164, 55), 12)
                         }, LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
-                        actions.addView(modernButton("⭕", {
+                        actions.addView(actionIconButton("not_delivered", Color.rgb(224, 137, 32)) {
                             val selectedRoute = route
                             if (selectedRoute == null) {
                                 Toast.makeText(this, "Selecione um distrito para registrar a visita.", Toast.LENGTH_SHORT).show()
@@ -2791,11 +2844,6 @@ class MainActivity : Activity() {
                                 confirmStop(group, selectedRoute, delivered = false)
                                 showAllStopsDialog(selectedRoute)
                             }
-                        }, false).apply {
-                            textSize = 15f
-                            setPadding(0, dp(4), 0, dp(4))
-                            background = rounded(Color.rgb(224, 137, 32), 12)
-                            setTextColor(Color.WHITE)
                         }, LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
                         card.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
                         body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
