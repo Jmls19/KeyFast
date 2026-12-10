@@ -833,34 +833,21 @@ class MainActivity : Activity() {
         val routeName = routes.firstOrNull { it.id == routeId }?.name ?: "Rota"
         val deliveryHistory = JSONArray(prefs.getString("delivery_confirmations", "[]"))
         val fixedHistory = JSONArray(prefs.getString("fixed_stop_confirmations", "[]"))
-        val gpsHistory = JSONArray(prefs.getString("gps_observations", "[]"))
-        val serviceStats = runCatching { JSONObject(prefs.getString("stop_service_stats", "{}") ?: "{}") }.getOrDefault(JSONObject())
         val deliveriesForRoute = (0 until deliveryHistory.length()).mapNotNull { deliveryHistory.optJSONObject(it) }
             .filter { it.optString("routeId") == routeId && it.optLong("confirmedAt") > 0L }
         val fixedForRoute = (0 until fixedHistory.length()).mapNotNull { fixedHistory.optJSONObject(it) }
             .filter { it.optString("routeId") == routeId && it.optLong("confirmedAt") > 0L }
-        val gpsForRoute = (0 until gpsHistory.length()).mapNotNull { gpsHistory.optJSONObject(it) }
-            .filter { it.optString("routeId") == routeId && it.optLong("time") > 0L }
 
         fun dayKey(time: Long) = java.text.SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(Date(time))
-        fun dateLabel(key: String) = if (key.length == 8) key.substring(6, 8) + "/" + key.substring(4, 6) + "/" + key.substring(0, 4) else key
         fun duration(minutes: Long): String {
             if (minutes <= 0L) return "—"
             return if (minutes >= 60L) (minutes / 60L).toString() + "h " + (minutes % 60L) + "min" else minutes.toString() + "min"
         }
-        fun distance(a: JSONObject, b: JSONObject): Double {
-            val lat1 = a.optDouble("lat", Double.NaN); val lon1 = a.optDouble("lon", Double.NaN)
-            val lat2 = b.optDouble("lat", Double.NaN); val lon2 = b.optDouble("lon", Double.NaN)
-            if (!lat1.isFinite() || !lon1.isFinite() || !lat2.isFinite() || !lon2.isFinite()) return 0.0
-            val result = FloatArray(1)
-            android.location.Location.distanceBetween(lat1, lon1, lat2, lon2, result)
-            return result[0].toDouble()
-        }
 
         val dialog = android.app.Dialog(dialogContext())
         val outer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(12), dp(14), dp(12)); background = rounded(screenColor, 18) }
-        outer.addView(label("Desempenho • Rota " + routeName, 19f, primaryTextColor, true))
-        outer.addView(label("Produtividade, tempo, deslocamento e perfil dos pontos atendidos.", 12f, secondaryTextColor))
+        outer.addView(label("Estatísticas • Rota " + routeName, 19f, primaryTextColor, true))
+        outer.addView(label("Resumo da operação", 12f, secondaryTextColor))
         outer.addView(label("Período de análise", 12f, secondaryTextColor, true))
         val filter = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
@@ -888,23 +875,23 @@ class MainActivity : Activity() {
                 }.show()
         }), LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(3) })
         outer.addView(dataActions)
+
         val report = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         outer.addView(ScrollView(this).apply { isFillViewport = true; addView(report) }, LinearLayout.LayoutParams(-1, 0, 1f))
         outer.addView(modernButton("Fechar", { dialog.dismiss() }), LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(8) })
 
-        fun section(title: String, body: String) {
-            report.addView(label(title, 15f, primaryTextColor, true).apply { setPadding(dp(2), dp(12), 0, dp(3)) })
-            report.addView(label(body, 12f, secondaryTextColor).apply { setPadding(dp(2), dp(2), dp(2), dp(7)) })
-        }
         fun metric(title: String, value: String, note: String) {
             val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(8), dp(10), dp(8)); background = rounded(cardColor, 12)
-                addView(label(title, 10f, secondaryTextColor, true))
-                addView(label(value, 20f, primaryTextColor, true))
-                addView(label(note, 10f, secondaryTextColor))
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                background = rounded(cardColor, 12)
+                addView(label(title, 12f, secondaryTextColor, true))
+                addView(label(value, 25f, primaryTextColor, true))
+                addView(label(note, 11f, secondaryTextColor))
             }
-            report.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+            report.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(9) })
         }
+
         fun renderReport(period: Int) {
             report.removeAllViews()
             val spanDays = when (period) { 0 -> 7; 1 -> 30; 2 -> 90; else -> Int.MAX_VALUE }
@@ -912,111 +899,27 @@ class MainActivity : Activity() {
                 else if (spanDays == Int.MAX_VALUE) 0L else System.currentTimeMillis() - spanDays.toLong() * 86400000L
             val deliveries = deliveriesForRoute.filter { it.optLong("confirmedAt") >= cutoff }
             val fixed = fixedForRoute.filter { it.optLong("confirmedAt") >= cutoff }
-            val gps = gpsForRoute.filter { it.optLong("time") >= cutoff }
             val delivered = deliveries.count { it.optString("outcome", "delivered") != "not_delivered" }
-            val failed = deliveries.size - delivered
-            val deliveryVisits = deliveries.map { dayKey(it.optLong("confirmedAt")) + "|" + it.optString("stopKey") }.distinct().size
-            val visitCount = deliveryVisits + fixed.size
-            val rate = if (deliveries.isNotEmpty()) delivered * 100.0 / deliveries.size else 0.0
-            val allByDay = (deliveries + fixed).groupBy { dayKey(it.optLong("confirmedAt")) }
-            val workSpans = allByDay.values.mapNotNull { records ->
+            val notDelivered = deliveries.size - delivered
+            val collectedObjects = fixed.sumOf { it.optInt("collectedObjects", 0).coerceAtLeast(0) }
+            val totalObjects = deliveries.size + collectedObjects
+            val efficiency = if (deliveries.isNotEmpty()) delivered * 100.0 / deliveries.size else 0.0
+
+            val byDay = (deliveries + fixed).groupBy { dayKey(it.optLong("confirmedAt")) }
+            val routeDurations = byDay.values.mapNotNull { records ->
                 val times = records.map { it.optLong("confirmedAt") }.filter { it > 0L }
                 if (times.size >= 2) (times.max() - times.min()) / 60000L else null
             }.filter { it in 1L..960L }
-            val avgWork = if (workSpans.isNotEmpty()) workSpans.average().toLong() else 0L
+            val averageRoute = if (routeDurations.isNotEmpty()) routeDurations.average().toLong() else 0L
 
-            val gpsByDay = gps.groupBy { dayKey(it.optLong("time")) }
-            val distanceByDay = gpsByDay.mapValues { entry ->
-                val samples = entry.value.sortedBy { it.optLong("time") }
-                var meters = 0.0
-                for (i in 1 until samples.size) {
-                    val a = samples[i - 1]; val b = samples[i]
-                    val elapsed = b.optLong("time") - a.optLong("time")
-                    val accuracy = maxOf(a.optDouble("accuracy", 999.0), b.optDouble("accuracy", 999.0))
-                    if (elapsed in 1000L..600000L && accuracy <= 50.0) {
-                        val segment = distance(a, b)
-                        if (segment in 5.0..5000.0) meters += segment
-                    }
-                }
-                meters
-            }
-            val gpsMeters = distanceByDay.values.sum()
-            val gpsDays = distanceByDay.values.count { it > 0.0 }
-            val averageKm = if (gpsDays > 0) gpsMeters / 1000.0 / gpsDays else 0.0
-            val averageObjects = if (deliveryVisits > 0) deliveries.size.toDouble() / deliveryVisits else 0.0
-
-            metric("Objetos entregues", delivered.toString(), failed.toString() + " objetos em visitas sem entrega • histórico do período")
-            metric("Aproveitamento das entregas", String.format(Locale("pt", "BR"), "%.1f%%", rate), "Entregues ÷ objetos com desfecho registrado; pendentes ficam fora")
-            val collectedObjects = fixed.sumOf { it.optInt("collectedObjects", 0).coerceAtLeast(0) }
-            metric("Objetos coletados", collectedObjects.toString(), fixed.size.toString() + " visitas a pontos de coleta")
-            metric("Visitas registradas", visitCount.toString(), deliveryVisits.toString() + " endereços de entrega • " + fixed.size + " pontos de coleta")
-            metric("Tempo médio de trabalho", duration(avgWork), workSpans.size.toString() + " dia(s) com primeira e última parada registradas")
-            metric("Distância GPS registrada", if (gpsMeters >= 1000.0) String.format(Locale("pt", "BR"), "%.1f km", gpsMeters / 1000.0) else gpsMeters.toInt().toString() + " m",
-                if (gpsDays > 0) "Média de " + String.format(Locale("pt", "BR"), "%.1f km", averageKm) + " por dia com trilha válida" else "Sem trilha GPS suficiente neste período")
-            metric("Objetos por visita", String.format(Locale("pt", "BR"), "%.1f", averageObjects), "Média de objetos por endereço de entrega visitado")
-
-            val currentDone = this@MainActivity.deliveries.count { it.completed && !it.notDelivered }
-            val currentFailed = this@MainActivity.deliveries.count { it.completed && it.notDelivered }
-            val currentPending = this@MainActivity.deliveries.count { !it.completed }
-            section("Carga atual", "Entregues: " + currentDone + " • Não entregues: " + currentFailed + " • Pendentes: " + currentPending + " • Total: " + this@MainActivity.deliveries.size)
-            section("Coletas", "Objetos coletados: " + collectedObjects + " • Visitas a pontos de coleta: " + fixed.size)
-            section("Eficiência das visitas", "Taxa de sucesso por objeto: " + String.format(Locale("pt", "BR"), "%.1f%%", if (delivered + failed > 0) delivered * 100.0 / (delivered + failed) else 0.0) +
-                "\nTempo acumulado entre primeira e última parada: " + duration(workSpans.sum()) +
-                "\nPontos diários confirmados: " + fixed.size)
-
-            val pointGroups = deliveries.groupBy { (it.optString("address").trim() + ", " + it.optString("number").trim()).trim(',', ' ') }.filterKeys { it.isNotBlank() }
-            val pointText = pointGroups.map { entry ->
-                val ok = entry.value.count { it.optString("outcome", "delivered") != "not_delivered" }
-                val no = entry.value.size - ok
-                entry.key + ": " + entry.value.size + " objeto(s) • " + ok + " entregues / " + no + " sem entrega"
-            }.sortedByDescending { it.substringAfter(": ").substringBefore(" objeto").toIntOrNull() ?: 0 }.take(10).joinToString("\n")
-            val fixedText = fixed.groupBy { it.optString("name").ifBlank { it.optString("address") } }
-                .mapValues { it.value.size }.entries.sortedByDescending { it.value }.take(5)
-                .joinToString("\n") { "• " + it.key + ": " + it.value + " visita(s)" }
-            section("Estudo dos pontos de interesse", pointText.ifBlank { "Ainda não há histórico de endereços suficiente." } +
-                if (fixedText.isNotBlank()) "\n\nPontos de coleta mais visitados:\n" + fixedText else "")
-
-            val serviceKeys = serviceStats.keys()
-            val serviceLines = mutableListOf<Pair<String, Double>>()
-            while (serviceKeys.hasNext()) {
-                val key = serviceKeys.next()
-                if (key.startsWith(routeId + "::")) {
-                    val value = serviceStats.optJSONObject(key) ?: continue
-                    val avg = value.optDouble("averageMinutes", 0.0)
-                    if (avg > 0.0 && value.optInt("samples", 0) > 0) serviceLines.add(key.removePrefix(routeId + "::").replace('|', ' ') to avg)
-                }
-            }
-            section("Tempo médio de atendimento por ponto", serviceLines.sortedByDescending { it.second }.take(8)
-                .joinToString("\n") { "• " + it.first + ": " + String.format(Locale("pt", "BR"), "%.1f min", it.second) }
-                .ifBlank { "Sem cronometragem suficiente. Inicie o atendimento e confirme a parada ao terminar para alimentar esta análise." })
-
-            val daily = allByDay.entries.sortedByDescending { it.key }.take(14).joinToString("\n") { entry ->
-                val times = entry.value.map { it.optLong("confirmedAt") }
-                val elapsed = if (times.size >= 2) (times.max() - times.min()) / 60000L else 0L
-                val dayDeliveries = deliveries.filter { dayKey(it.optLong("confirmedAt")) == entry.key }
-                val ok = dayDeliveries.count { it.optString("outcome", "delivered") != "not_delivered" }
-                val no = dayDeliveries.count { it.optString("outcome") == "not_delivered" }
-                val visits = dayDeliveries.map { it.optString("stopKey") }.distinct().size + fixed.count { dayKey(it.optLong("confirmedAt")) == entry.key }
-                val km = (distanceByDay[entry.key] ?: 0.0) / 1000.0
-                dateLabel(entry.key) + " • " + ok + " entregues • " + no + " sem entrega • " + visits + " visitas • " + duration(elapsed) +
-                    " • " + String.format(Locale("pt", "BR"), "%.1f km", km) + " GPS"
-            }
-            section("Evolução diária", daily.ifBlank { "Sem histórico no período selecionado." })
-            section("Critérios das medições", "A distância é a soma das variações entre amostras GPS válidas (precisão até 50 m e intervalo máximo de 10 min); se o GPS ficar desligado, o total pode ser menor que o trajeto real. O tempo de trabalho mede da primeira à última parada confirmada, sem incluir pausas anteriores ou posteriores. Aproveitamento exclui pendências. Quanto mais confirmações e trilhas GPS, mais representativo fica o estudo.")
-            val closedPeriods = JSONArray(prefs.getString("stats_periods", "[]"))
-            val closedLabels = (0 until closedPeriods.length()).mapNotNull { closedPeriods.optJSONObject(it) }
-                .filter { it.optString("routeId") == routeId }
-                .sortedByDescending { it.optLong("closedAt") }
-                .map { period ->
-                    val start = period.optLong("startedAt", 0L)
-                    val end = period.optLong("closedAt", 0L)
-                    val startLabel = if (start > 0L) dateLabel(dayKey(start)) else "início do histórico"
-                    startLabel + " até " + dateLabel(dayKey(end))
-                }
-            section("Períodos encerrados (histórico preservado)",
-                closedLabels.mapIndexed { index, value -> (index + 1).toString() + ". " + value }
-                    .joinToString("\\n").ifBlank { "Nenhum período foi encerrado ainda." })
+            metric("Total de objetos", totalObjects.toString(),
+                deliveries.size.toString() + " objetos de entrega • " + collectedObjects + " objetos coletados")
+            metric("Eficiência", String.format(Locale("pt", "BR"), "%.1f%%", efficiency),
+                delivered.toString() + " entregues de " + deliveries.size + " confirmados • " + notDelivered + " não entregues")
+            metric("Tempo médio de rota", duration(averageRoute),
+                if (routeDurations.isNotEmpty()) routeDurations.size.toString() + " dia(s) com pelo menos duas confirmações" else "Sem confirmações suficientes para calcular")
         }
+
         filter.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
             override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) { renderReport(position) }
