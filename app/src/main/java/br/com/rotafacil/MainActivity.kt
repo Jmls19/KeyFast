@@ -2231,7 +2231,7 @@ class MainActivity : Activity() {
                         roadPattern.repeated == 0 && roadPattern.prematureAnchorPassages == 0 ->
                             "Circuito atualizado: zonas agrupadas e compromissos encaixados."
                         roadPattern.prematureAnchorPassages > 0 ->
-                            "Circuito atualizado. Há ${roadPattern.prematureAnchorPassages} passagem(ns) antecipada(s) por corredor de ponto diário."
+                            "Circuito atualizado. Há ${roadPattern.prematureAnchorPassages} passagem(ns) antecipada(s) por corredor de ponto de coleta."
                         else ->
                             "Circuito atualizado. Ainda há ${roadPattern.repeated} trecho(s) de rua repetido(s) sem alternativa melhor."
                     }
