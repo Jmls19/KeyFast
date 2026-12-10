@@ -944,10 +944,17 @@ class MainActivity : Activity() {
     private fun showReportsDialog() {
         val routeId = selectedRouteId.orEmpty()
         val routeName = routes.firstOrNull { it.id == routeId }?.name ?: "Rota"
-        val deliveryHistory = JSONArray(prefs.getString("delivery_confirmations", "[]"))
-        val fixedHistory = JSONArray(prefs.getString("fixed_stop_confirmations", "[]"))
-        val casualHistory = JSONArray(prefs.getString("casual_collection_confirmations", "[]"))
-        val closingHistory = JSONArray(prefs.getString("daily_closings", "[]"))
+        // Dados históricos antigos ou interrompidos durante uma gravação não podem derrubar a tela.
+        fun readHistory(key: String): JSONArray = runCatching {
+            JSONArray(prefs.getString(key, "[]") ?: "[]")
+        }.getOrElse {
+            android.util.Log.e("RotaFacil", "Histórico inválido em $key", it)
+            JSONArray()
+        }
+        val deliveryHistory = readHistory("delivery_confirmations")
+        val fixedHistory = readHistory("fixed_stop_confirmations")
+        val casualHistory = readHistory("casual_collection_confirmations")
+        val closingHistory = readHistory("daily_closings")
         val deliveriesForRoute = (0 until deliveryHistory.length()).mapNotNull { deliveryHistory.optJSONObject(it) }
             .filter { it.optString("routeId") == routeId && it.optLong("confirmedAt") > 0L }
         val fixedForRoute = (0 until fixedHistory.length()).mapNotNull { fixedHistory.optJSONObject(it) }
@@ -983,7 +990,7 @@ class MainActivity : Activity() {
                 .setMessage("O período atual será fechado e uma nova contagem começará do zero. Todo o histórico anterior será preservado para consulta e exportação.")
                 .setNegativeButton("Cancelar", null)
                 .setPositiveButton("Zerar") { _, _ ->
-                    val periods = JSONArray(prefs.getString("stats_periods", "[]"))
+                    val periods = readHistory("stats_periods")
                     periods.put(JSONObject().put("routeId", routeId).put("routeName", routeName)
                         .put("closedAt", System.currentTimeMillis())
                         .put("startedAt", prefs.getLong("stats_counter_start_" + routeId, 0L)))
@@ -1013,7 +1020,9 @@ class MainActivity : Activity() {
 
         fun renderReport(period: Int) {
             report.removeAllViews()
-            val spanDays = when (period) { 0 -> 7; 1 -> 30; 2 -> 90; else -> Int.MAX_VALUE }
+            try {
+            val safePeriod = period.coerceIn(0, 4)
+            val spanDays = when (safePeriod) { 0 -> 7; 1 -> 30; 2 -> 90; else -> Int.MAX_VALUE }
             val cutoff = if (period == 4) prefs.getLong("stats_counter_start_" + routeId, 0L)
                 else if (spanDays == Int.MAX_VALUE) 0L else System.currentTimeMillis() - spanDays.toLong() * 86400000L
             val deliveries = deliveriesForRoute.filter { it.optLong("confirmedAt") >= cutoff }
@@ -1049,6 +1058,11 @@ class MainActivity : Activity() {
             metric("Pontos de Malotes", closingTotal("mailbagPoints").toString(), "Registrados no fechamento do dia")
             metric("Coletas avulsas no fechamento", closingTotal("casualCollections").toString(), "Registradas no fechamento do dia")
             metric("Pontos de coletas avulsas", closingTotal("casualCollectionPoints").toString(), "Registrados no fechamento do dia")
+            } catch (error: Exception) {
+                android.util.Log.e("RotaFacil", "Falha ao montar estatísticas", error)
+                report.removeAllViews()
+                report.addView(label("Não foi possível montar o relatório com esses dados. O histórico foi preservado.", 13f, secondaryTextColor))
+            }
         }
 
         filter.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
