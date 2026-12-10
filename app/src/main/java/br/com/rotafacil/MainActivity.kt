@@ -2277,13 +2277,17 @@ class MainActivity : Activity() {
                         if (items.isNotEmpty()) {
                             val first = items.first()
                             val card = LinearLayout(this).apply {
-                                orientation = LinearLayout.HORIZONTAL
-                                gravity = Gravity.CENTER_VERTICAL
-                                setPadding(dp(6), dp(4), dp(5), dp(4))
+                                orientation = LinearLayout.VERTICAL
+                                setPadding(dp(8), dp(6), dp(7), dp(6))
                                 background = rounded(cardColor, 17)
                                 elevation = dp(1).toFloat()
                             }
-                            card.addView(TextView(this).apply {
+                            // Primeira linha exclusiva para o endereço: os botões não ocupam essa largura.
+                            val addressRow = LinearLayout(this).apply {
+                                orientation = LinearLayout.HORIZONTAL
+                                gravity = Gravity.CENTER_VERTICAL
+                            }
+                            addressRow.addView(TextView(this).apply {
                                 text = (index + 1).toString()
                                 textSize = 13f
                                 gravity = Gravity.CENTER
@@ -2291,20 +2295,17 @@ class MainActivity : Activity() {
                                 setTextColor(Color.WHITE)
                                 background = rounded(navy, 50)
                             }, LinearLayout.LayoutParams(dp(27), dp(27)))
-                            val details = LinearLayout(this).apply {
-                                orientation = LinearLayout.VERTICAL
-                                setPadding(dp(9), 0, dp(5), 0)
-                            }
                             val deliveryAddressLine = LinearLayout(this).apply {
                                 orientation = LinearLayout.HORIZONTAL
                                 gravity = Gravity.CENTER_VERTICAL
+                                setPadding(dp(9), 0, 0, 0)
                             }
                             deliveryAddressLine.addView(label(
                                 abbreviateStreet(first.address.ifBlank { "Endereço para revisar" }),
                                 15f, primaryTextColor, true
                             ).apply {
                                 setPadding(0, 0, 0, 0)
-                                maxLines = 1
+                                maxLines = 2
                                 ellipsize = android.text.TextUtils.TruncateAt.END
                             }, LinearLayout.LayoutParams(0, -2, 1f))
                             if (first.number.isNotBlank()) {
@@ -2313,52 +2314,66 @@ class MainActivity : Activity() {
                                     background = rounded(if (darkTheme) Color.rgb(31,43,64) else Color.rgb(231, 238, 255), 8)
                                 }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(4) })
                             }
-                            details.addView(deliveryAddressLine)
+                            addressRow.addView(deliveryAddressLine, LinearLayout.LayoutParams(0, -2, 1f))
+                            card.addView(addressRow)
+
                             val deliveryKey = stopKey(items)
                             val locationStatus = when {
                                 stopCoordinates[deliveryKey] == null -> "Sem localização"
-                                userStopDistances[deliveryKey] != null -> "📍  Distância: " + distanceLabel(userStopDistances[deliveryKey])
+                                userStopDistances[deliveryKey] != null -> "📍  " + distanceLabel(userStopDistances[deliveryKey])
                                 else -> "📍  Distância indisponível"
                             }
-                            details.addView(label(locationStatus, 12f, if (stopCoordinates[deliveryKey] == null) muted else blue, true).apply { setPadding(0, 0, 0, 0) })
-                            details.addView(label(arrivalForecastText(deliveryKey), 11f, blue, true).apply { setPadding(0, 0, 0, 0) })
-                            details.addView(label("▥  " + first.cep + "  •  " + objectCountLabel(items), 11f, ink).apply {
+                            val details = LinearLayout(this).apply {
+                                orientation = LinearLayout.VERTICAL
+                                setPadding(dp(36), dp(2), dp(4), 0)
+                            }
+                            details.addView(label(locationStatus, 11f, if (stopCoordinates[deliveryKey] == null) muted else blue, true).apply { setPadding(0, 0, 0, 0) })
+                            details.addView(label(arrivalForecastText(deliveryKey), 10f, blue, true).apply { setPadding(0, 0, 0, 0); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+                            details.addView(label("▥  " + first.cep + "  •  " + objectCountLabel(items), 10f, ink).apply {
                                 setPadding(0, 0, 0, 0)
                                 maxLines = 1
                                 ellipsize = android.text.TextUtils.TruncateAt.END
                             })
                             val examples = items.firstOrNull()?.code.orEmpty()
-                            details.addView(label("▣  $examples", 10f, muted).apply {
+                            details.addView(label("▣  $examples", 9f, muted).apply {
                                 setPadding(0, 0, 0, 0)
                                 maxLines = 1
                                 ellipsize = android.text.TextUtils.TruncateAt.END
                             })
-                            card.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
+
                             val actions = LinearLayout(this).apply {
                                 orientation = LinearLayout.HORIZONTAL
-                                gravity = Gravity.CENTER
+                                gravity = Gravity.CENTER_VERTICAL
                             }
-                            actions.addView(modernButton("➤\nNavegar", { navigateToStop(items) }, true),
-                                LinearLayout.LayoutParams(dp(52), dp(50)).apply { rightMargin = dp(3) })
-                            val confirm = modernButton("✓\nConfirmar", {
+                            actions.addView(modernButton("➤", { navigateToStop(items) }, true),
+                                LinearLayout.LayoutParams(dp(40), dp(38)).apply { rightMargin = dp(3) })
+                            val confirm = modernButton("✓", {
                                 val route = selected
                                 if (route == null) Toast.makeText(this, "Selecione uma rota.", Toast.LENGTH_SHORT).show()
                                 else confirmStop(items, route)
                             }, true)
-                            confirm.background = rounded(Color.rgb(16, 164, 55), 14)
-                            actions.addView(confirm, LinearLayout.LayoutParams(dp(52), dp(50)).apply { rightMargin = dp(3) })
-                            val notDeliveredButton = modernButton("✕\nNão entregue", {
+                            confirm.background = rounded(Color.rgb(16, 164, 55), 12)
+                            actions.addView(confirm, LinearLayout.LayoutParams(dp(40), dp(38)).apply { rightMargin = dp(3) })
+                            val notDeliveredButton = modernButton("✕", {
                                 val route = selected
                                 if (route == null) Toast.makeText(this, "Selecione uma rota.", Toast.LENGTH_SHORT).show()
                                 else confirmStop(items, route, delivered = false)
                             }, false)
-                            notDeliveredButton.textSize = 10f
-                            notDeliveredButton.background = rounded(Color.rgb(176, 75, 55), 14)
-                            actions.addView(notDeliveredButton, LinearLayout.LayoutParams(dp(66), dp(50)))
-                            card.addView(View(this).apply { setBackgroundColor(if (darkTheme) Color.rgb(65, 78, 98) else Color.rgb(220, 226, 235)) },
-                                LinearLayout.LayoutParams(dp(1), dp(42)).apply { rightMargin = dp(3) })
-                            card.addView(actions)
-                            card.minimumHeight = dp(96)
+                            notDeliveredButton.textSize = 13f
+                            notDeliveredButton.background = rounded(Color.rgb(176, 75, 55), 12)
+                            actions.addView(notDeliveredButton, LinearLayout.LayoutParams(dp(40), dp(38)))
+
+                            val infoAndActions = LinearLayout(this).apply {
+                                orientation = LinearLayout.HORIZONTAL
+                                gravity = Gravity.CENTER_VERTICAL
+                            }
+                            infoAndActions.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
+                            infoAndActions.addView(View(this).apply {
+                                setBackgroundColor(if (darkTheme) Color.rgb(65, 78, 98) else Color.rgb(220, 226, 235))
+                            }, LinearLayout.LayoutParams(dp(1), dp(32)).apply { rightMargin = dp(5) })
+                            infoAndActions.addView(actions)
+                            card.addView(infoAndActions)
+                            card.minimumHeight = dp(88)
                             content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
                         }
                     }
