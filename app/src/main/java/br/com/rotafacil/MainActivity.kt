@@ -2345,16 +2345,16 @@ class MainActivity : Activity() {
                                 orientation = LinearLayout.HORIZONTAL
                                 gravity = Gravity.CENTER
                             }
-                            actions.addView(modernButton("➤\nNavegar", { navigateToStop(items) }, true),
+                            actions.addView(modernButton("➤", { navigateToStop(items) }, true),
                                 LinearLayout.LayoutParams(dp(52), dp(34)).apply { rightMargin = dp(3) })
-                            val confirm = modernButton("✓\nConfirmar", {
+                            val confirm = modernButton("✓", {
                                 val route = selected
                                 if (route == null) Toast.makeText(this, "Selecione uma rota.", Toast.LENGTH_SHORT).show()
                                 else confirmStop(items, route)
                             }, true)
                             confirm.background = rounded(Color.rgb(16, 164, 55), 14)
                             actions.addView(confirm, LinearLayout.LayoutParams(dp(52), dp(34)).apply { rightMargin = dp(3) })
-                            val notDeliveredButton = modernButton("✕\nNão entregue", {
+                            val notDeliveredButton = modernButton("✕", {
                                 val route = selected
                                 if (route == null) Toast.makeText(this, "Selecione uma rota.", Toast.LENGTH_SHORT).show()
                                 else confirmStop(items, route, delivered = false)
