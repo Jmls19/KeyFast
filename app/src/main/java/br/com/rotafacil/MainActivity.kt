@@ -261,11 +261,38 @@ class MainActivity : Activity() {
         return ageText + accuracyText + if (ageMinutes >= 10) " • sinal antigo" else ""
     }
 
+    // Reinicia uma única vez a base geográfica durante a fase de testes.
+    // Mantém históricos de visitas/estatísticas, mas remove deles as posições antigas.
+    private fun resetLearnedCoordinatesForFreshGpsLearning() {
+        if (prefs.getBoolean("gps_coordinate_learning_reset_v1", false)) return
+        stopCoordinates.clear()
+        val editor = prefs.edit()
+            .putString("stop_coordinates", "{}")
+            .putBoolean("gps_coordinate_learning_reset_v1", true)
+
+        fun removeHistoricalCoordinates(prefKey: String) {
+            val history = runCatching { JSONArray(prefs.getString(prefKey, "[]")) }
+                .getOrDefault(JSONArray())
+            for (i in 0 until history.length()) {
+                val record = history.optJSONObject(i) ?: continue
+                record.remove("latitude")
+                record.remove("longitude")
+                record.remove("accuracy")
+            }
+            editor.putString(prefKey, history.toString())
+        }
+
+        removeHistoricalCoordinates("delivery_confirmations")
+        removeHistoricalCoordinates("fixed_stop_confirmations")
+        editor.apply()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         PDFBoxResourceLoader.init(applicationContext)
         appendNextLoad = prefs.getBoolean("append_next_load", false)
         importRouteId = prefs.getString("append_target_route_id", null)
+        resetLearnedCoordinatesForFreshGpsLearning()
         loadSavedStopCoordinates()
         loadData()
         handleSharedGoogleMapsIntent(intent)
