@@ -3382,7 +3382,7 @@ class MainActivity : Activity() {
             latestFreshRouteLocation(route.id, 15000L)?.takeIf { fix ->
                 fix.accuracy in 0f..50f && fix.latitude.isFinite() && fix.longitude.isFinite() &&
                     fix.latitude in -90.0..90.0 && fix.longitude in -180.0..180.0
-            }
+            }?.let { it.latitude to it.longitude }
         } else null
         val learnedPoint = alreadyKnownPoint ?: confirmationFix
         if (learnedPoint != null) {
