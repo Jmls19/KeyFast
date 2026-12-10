@@ -842,7 +842,7 @@ class MainActivity : Activity() {
                 .mapValues { it.value.size }.entries.sortedByDescending { it.value }.take(5)
                 .joinToString("\n") { "• " + it.key + ": " + it.value + " visita(s)" }
             section("Estudo dos pontos de interesse", pointText.ifBlank { "Ainda não há histórico de endereços suficiente." } +
-                if (fixedText.isNotBlank()) "\n\nPontos diários mais visitados:\n" + fixedText else "")
+                if (fixedText.isNotBlank()) "\n\nPontos de coleta mais visitados:\n" + fixedText else "")
 
             val serviceKeys = serviceStats.keys()
             val serviceLines = mutableListOf<Pair<String, Double>>()
@@ -1090,7 +1090,7 @@ class MainActivity : Activity() {
             } else {
                 val current = fixedStops.filter { it.routeId == routeId }.sortedBy { it.name.lowercase(Locale.ROOT) }
                 if (current.isEmpty()) {
-                    Toast.makeText(this, "Não há pontos diários cadastrados.", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Não há pontos de coleta cadastrados.", Toast.LENGTH_SHORT).show()
                     return@showStyledMenu
                 }
                 val entries = current.map { "${it.name} • a partir das 12h" }.toTypedArray()
@@ -1102,7 +1102,7 @@ class MainActivity : Activity() {
                             editFixedStop(item)
                         } else {
                             AlertDialog.Builder(dialogContext())
-                                .setMessage("Excluir o ponto diário \"${item.name}\"?")
+                                .setMessage("Excluir o ponto de coleta \"${item.name}\"?")
                                 .setNegativeButton("Cancelar", null)
                                 .setPositiveButton("Excluir") { _, _ ->
                                     fixedStops.removeAll { it.id == item.id }
@@ -1192,7 +1192,7 @@ class MainActivity : Activity() {
         val history = JSONArray(prefs.getString("fixed_stop_confirmations", "[]"))
         val loadId = currentDailyLoadId()
         if (isFixedStopConfirmed(stop)) {
-            Toast.makeText(this, "Este ponto diário já foi confirmado hoje.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Este ponto de coleta já foi confirmado hoje.", Toast.LENGTH_SHORT).show()
             return
         }
         history.put(JSONObject()
@@ -1237,9 +1237,9 @@ class MainActivity : Activity() {
         val cep = EditText(this).apply { hint = "CEP"; setText(existing?.cep ?: ""); inputType = 2 }
         val mapButton = modernButton("⌖  Escolher no Google Maps", { launchGoogleMapsPicker("Ponto de coleta", existing?.let { stopCoordinates["fixed:" + it.id] }, "fixed:" + (existing?.id ?: pendingNewDailyPointId)) }, true)
         val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(6), dp(18), 0); addView(name); addView(address); addView(number); addView(cep); addView(mapButton); addView(label("DISPONÍVEL PARA ATENDIMENTO A PARTIR DAS 12H", 11f, blue, true)) }
-        AlertDialog.Builder(dialogContext()).setTitle(if (existing == null) "Novo ponto de coleta" else "Editar ponto diário").setView(form)
+        AlertDialog.Builder(dialogContext()).setTitle(if (existing == null) "Novo ponto de coleta" else "Editar ponto de coleta").setView(form)
             .setNegativeButton("Cancelar", null).setPositiveButton("Salvar") { _, _ ->
-                if (routeId.isNullOrBlank()) { Toast.makeText(this, "Selecione uma rota para cadastrar o ponto diário.", Toast.LENGTH_LONG).show(); return@setPositiveButton }
+                if (routeId.isNullOrBlank()) { Toast.makeText(this, "Selecione uma rota para cadastrar o ponto de coleta.", Toast.LENGTH_LONG).show(); return@setPositiveButton }
                 if (name.text.isBlank() || address.text.isBlank() || number.text.isBlank()) {
                     Toast.makeText(this, "Informe nome, endereço e número.", Toast.LENGTH_LONG).show(); return@setPositiveButton
                 }
@@ -2368,7 +2368,7 @@ class MainActivity : Activity() {
             val empty = surface()
             empty.gravity = Gravity.CENTER
             empty.addView(label(if (deliveries.isEmpty()) "Sua rota começa aqui" else "Tudo entregue por hoje!", 16f, navy, true))
-            empty.addView(label(if (deliveries.isEmpty()) "Adicione uma rota e carregue sua lista de entregas." else "Nenhuma entrega ou ponto diário pendente.", 12f, muted))
+            empty.addView(label(if (deliveries.isEmpty()) "Adicione uma rota e carregue sua lista de entregas." else "Nenhuma entrega ou ponto de coleta pendente.", 12f, muted))
             content.addView(empty, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         } else {
             visibleRouteEntries.forEachIndexed { index, entry ->
@@ -2791,7 +2791,7 @@ class MainActivity : Activity() {
                 }
             }
             if (sortedEntries.isEmpty()) {
-                val message = if (deliveries.isNotEmpty() && deliveries.all { it.completed }) "Todas as entregas foram confirmadas. Lista concluída!" else "Nenhuma entrega ou ponto diário pendente nesta lista."
+                val message = if (deliveries.isNotEmpty() && deliveries.all { it.completed }) "Todas as entregas foram confirmadas. Lista concluída!" else "Nenhuma entrega ou ponto de coleta pendente nesta lista."
                 body.addView(label(message, 13f, muted))
             }
             dialog.setView(ScrollView(this).apply {
@@ -3145,7 +3145,7 @@ class MainActivity : Activity() {
     }
 
     private fun selectedRoutePage(route: RoutePlan) {
-        showStyledMenu("Rota "+route.name,listOf("Pontos Diários","Editar","Excluir","Compartilhar","Importar dados","Receber coordenadas")) { which ->
+        showStyledMenu("Rota "+route.name,listOf("Pontos de coleta","Editar","Excluir","Compartilhar","Importar dados","Receber coordenadas")) { which ->
             when(which) {
                 0 -> manageFixedStops(route.id)
                 1 -> addRoute(route)
