@@ -1140,58 +1140,45 @@ class MainActivity : Activity() {
     }
 
     private fun finishCurrentRoute() {
-        val quantityInput = EditText(this).apply {
-            hint = "Quantidade de coletas avulsas"
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER
-            setText("0")
-            selectAll()
-        }
-        val prompt = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(8), dp(22), 0)
-            addView(label("Informe quantos objetos foram coletados de forma avulsa neste dia.", 13f, secondaryTextColor))
-            addView(quantityInput, LinearLayout.LayoutParams(-1, dp(54)))
-        }
-        val dialog = AlertDialog.Builder(dialogContext())
-            .setTitle("Coletas avulsas")
-            .setView(prompt)
-            .setNegativeButton("Cancelar", null)
-            .setPositiveButton("Salvar e finalizar o dia", null)
-            .create()
+        val fields = listOf("Malotes entregues", "Malotes coletados", "Pontos de Malotes", "Coletas avulsas", "Pontos de coletas avulsas")
+        val keys = listOf("mailbagsDelivered", "mailbagsCollected", "mailbagPoints", "casualCollections", "casualCollectionPoints")
+        val inputs = fields.map { title -> EditText(this).apply { hint = title; inputType = android.text.InputType.TYPE_CLASS_NUMBER; setText("0") } }
+        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
+        fields.forEachIndexed { index, title -> form.addView(label(title, 13f, secondaryTextColor, true)); form.addView(inputs[index], LinearLayout.LayoutParams(-1, dp(48))) }
+        val dialog = AlertDialog.Builder(dialogContext()).setTitle("Fechamento do dia")
+            .setView(ScrollView(this).apply { addView(form) }).setNegativeButton("Cancelar", null)
+            .setPositiveButton("Salvar e finalizar o dia", null).create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val quantity = quantityInput.text.toString().trim().toIntOrNull()
-                if (quantity == null || quantity < 0) {
-                    quantityInput.error = "Informe uma quantidade válida."
-                    return@setOnClickListener
-                }
+                val values = inputs.map { it.text.toString().trim().toIntOrNull() }
+                val invalid = values.indexOfFirst { it == null || it < 0 }
+                if (invalid >= 0) { inputs[invalid].error = "Informe uma quantidade válida."; return@setOnClickListener }
                 val routeId = selectedRouteId.orEmpty()
                 val routeName = routes.firstOrNull { it.id == routeId }?.name ?: "Rota"
-                val history = JSONArray(prefs.getString("casual_collection_confirmations", "[]"))
-                history.put(JSONObject()
-                    .put("routeId", routeId)
-                    .put("routeName", routeName)
-                    .put("collectedObjects", quantity)
-                    .put("confirmedAt", System.currentTimeMillis())
-                    .put("dayKey", fixedStopDayKey()))
-                prefs.edit().putString("casual_collection_confirmations", history.toString()).apply()
-
-                deliveries.clear()
-                stopDistances.clear()
-                userStopDistances.clear()
-                stopOrder.clear()
-                stopArrivalTimes.clear()
-                startNewDailyLoad()
-                prefs.edit().remove("loaded_route_id").apply()
-                saveData()
-                dialog.dismiss()
-                render()
-                Toast.makeText(this, "Dia finalizado. " + quantity + " coleta(s) avulsa(s) registrada(s).", Toast.LENGTH_LONG).show()
+                val history = JSONArray(prefs.getString("daily_closings", "[]"))
+                val row = JSONObject().put("routeId", routeId).put("routeName", routeName)
+                    .put("dayKey", fixedStopDayKey()).put("loadId", currentDailyLoadId()).put("closedAt", System.currentTimeMillis())
+                keys.forEachIndexed { index, key -> row.put(key, values[index] ?: 0) }
+                history.put(row)
+                prefs.edit().putString("daily_closings", history.toString()).apply()
+                deliveries.clear(); stopDistances.clear(); userStopDistances.clear(); stopOrder.clear(); stopArrivalTimes.clear()
+                startNewDailyLoad(); prefs.edit().remove("loaded_route_id").apply(); saveData()
+                dialog.dismiss(); render(); Toast.makeText(this, "Dia finalizado e fechamento registrado.", Toast.LENGTH_LONG).show()
             }
         }
         dialog.show()
     }
 
+    private fun maybePromptDailyClosing(route: RoutePlan) {
+        if (route.id != selectedRouteId || deliveries.isEmpty() || deliveries.any { !it.completed }) return
+        val stops = fixedStops.filter { it.routeId == route.id }
+        if (stops.any { !isFixedStopConfirmed(it) }) return
+        val loadId = currentDailyLoadId()
+        val key = "daily_closing_prompted_" + route.id + "_" + loadId
+        if (prefs.getBoolean(key, false)) return
+        prefs.edit().putBoolean(key, true).apply()
+        content.post { finishCurrentRoute() }
+    }
     private fun manageFixedStops(routeId: String? = selectedRouteId) {
         showStyledMenu("Pontos de coleta", listOf("Adicionar", "Editar", "Excluir")) { action ->
             if (action == 0) {
@@ -1333,6 +1320,7 @@ class MainActivity : Activity() {
         saveGpsSample(route.id, location)
         showDistribution(route, location)
         Toast.makeText(this, "Ponto de coleta confirmado: " + collectedObjects + " objeto(s). GPS atualizado; ele volta amanhã.", Toast.LENGTH_LONG).show()
+        maybePromptDailyClosing(route)
     }
 
     private var pendingNewDailyPointId: String = ""
@@ -3430,6 +3418,7 @@ class MainActivity : Activity() {
                 else "GPS sem precisão recente para aprender a coordenada; o endereço foi mantido."),
             Toast.LENGTH_LONG
         ).show()
+        maybePromptDailyClosing(route)
     }
 
     private fun openGoogleRoute(route: RoutePlan, loc: android.location.Location) {
