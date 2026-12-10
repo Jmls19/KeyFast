@@ -370,6 +370,39 @@ class MainActivity : Activity() {
             checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
     }
 
+    // Última posição realmente recente: prioriza a amostra do serviço ativo e
+    // nunca trata uma localização antiga do cache do Android como posição atual.
+    private fun latestFreshRouteLocation(routeId: String, maxAgeMs: Long = 15000L): android.location.Location? {
+        val now = System.currentTimeMillis()
+        val candidates = mutableListOf<android.location.Location>()
+        currentDeviceLocation()?.takeIf { fix ->
+            val age = now - fix.time
+            age in 0..maxAgeMs && fix.accuracy in 0f..100f &&
+                fix.latitude.isFinite() && fix.longitude.isFinite() &&
+                fix.latitude in -90.0..90.0 && fix.longitude in -180.0..180.0
+        }?.let { candidates.add(it) }
+        val observations = runCatching { JSONArray(prefs.getString("gps_observations", "[]")) }.getOrDefault(JSONArray())
+        for (i in 0 until observations.length()) {
+            val sample = observations.optJSONObject(i) ?: continue
+            if (sample.optString("routeId") != routeId) continue
+            val time = sample.optLong("time", 0L)
+            val age = now - time
+            val lat = sample.optDouble("lat", Double.NaN)
+            val lon = sample.optDouble("lon", Double.NaN)
+            val accuracy = sample.optDouble("accuracy", Double.POSITIVE_INFINITY)
+            if (age !in 0..maxAgeMs || accuracy !in 0.0..100.0 ||
+                !lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) continue
+            val location = android.location.Location("rota-facil-live").apply {
+                latitude = lat
+                longitude = lon
+                this.accuracy = accuracy.toFloat()
+                this.time = time
+            }
+            candidates.add(location)
+        }
+        return candidates.maxByOrNull { it.time }
+    }
+
     private fun requestMapLocationPermission() {
         if (!hasLocationPermission()) {
             requestPermissions(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION), 732)
@@ -1553,9 +1586,8 @@ class MainActivity : Activity() {
         // Captura a posição atual antes do cálculo. Posição antiga não deve gerar
         // uma distância enganosa; nesse caso os cartões mostrarão "indisponível".
         val userOrigin = if (prefs.getBoolean("location_enabled", true) && hasLocationPermission()) {
-            currentDeviceLocation()?.takeIf { location ->
-                val age = System.currentTimeMillis() - location.time
-                age in 0..(5L * 60L * 1000L) && location.latitude.isFinite() &&
+            latestFreshRouteLocation(route.id)?.takeIf { location ->
+                location.accuracy in 0f..100f && location.latitude.isFinite() &&
                     location.longitude.isFinite() && location.latitude in -90.0..90.0 &&
                     location.longitude in -180.0..180.0
             }?.let { it.latitude to it.longitude }
@@ -3313,7 +3345,7 @@ class MainActivity : Activity() {
         if (loc.accuracy > 100f) return
         val samples = JSONArray(prefs.getString("gps_observations", "[]"))
         val last = if (samples.length() > 0) samples.optJSONObject(samples.length() - 1) else null
-        if (last != null && last.optString("routeId") == routeId && System.currentTimeMillis() - last.optLong("time") < 30000L) return
+        if (last != null && last.optString("routeId") == routeId && System.currentTimeMillis() - last.optLong("time") < 3000L) return
         samples.put(JSONObject().put("routeId", routeId).put("lat", loc.latitude).put("lon", loc.longitude).put("accuracy", loc.accuracy).put("time", loc.time))
         while (samples.length() > 5000) samples.remove(0)
         prefs.edit().putString("gps_observations", samples.toString()).apply()
@@ -3347,26 +3379,10 @@ class MainActivity : Activity() {
         // Só aprende uma coordenada nova quando há um GPS recente e preciso.
         // Um ponto já marcado/aprendido nunca é substituído pela posição de outra visita.
         val confirmationFix = if (alreadyKnownPoint == null) {
-            val now = System.currentTimeMillis()
-            val deviceFix = currentDeviceLocation()?.takeIf { fix ->
-                val age = now - fix.time
-                age in 0..120000L && fix.accuracy in 0f..50f &&
-                    fix.latitude.isFinite() && fix.longitude.isFinite() &&
+            latestFreshRouteLocation(route.id, 15000L)?.takeIf { fix ->
+                fix.accuracy in 0f..50f && fix.latitude.isFinite() && fix.longitude.isFinite() &&
                     fix.latitude in -90.0..90.0 && fix.longitude in -180.0..180.0
             }
-            val observations = JSONArray(prefs.getString("gps_observations", "[]"))
-            val observedFix = (0 until observations.length()).mapNotNull { i -> observations.optJSONObject(i) }
-                .filter { it.optString("routeId") == route.id }
-                .mapNotNull { sample ->
-                    val age = now - sample.optLong("time", 0L)
-                    val lat = sample.optDouble("lat", Double.NaN)
-                    val lon = sample.optDouble("lon", Double.NaN)
-                    val accuracy = sample.optDouble("accuracy", Double.POSITIVE_INFINITY)
-                    if (age !in 0..120000L || accuracy !in 0.0..50.0 ||
-                        !lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) null
-                    else Triple(lat to lon, accuracy, sample.optLong("time"))
-                }.maxByOrNull { it.third }
-            deviceFix?.let { it.latitude to it.longitude } ?: observedFix?.first
         } else null
         val learnedPoint = alreadyKnownPoint ?: confirmationFix
         if (learnedPoint != null) {
@@ -3400,19 +3416,9 @@ class MainActivity : Activity() {
             .put("referenceEnd", route.endStreet + ", " + route.endNumber + ", " + route.endCep)
         // Só grava amostra GPS na confirmação que realmente aprendeu um ponto novo.
         if (alreadyKnownPoint == null && confirmationFix != null) {
-            val nowFix = currentDeviceLocation()?.takeIf { fix ->
-                val age = System.currentTimeMillis() - fix.time
-                age in 0..120000L && fix.accuracy in 0f..50f
-            }
-            val observations = JSONArray(prefs.getString("gps_observations", "[]"))
-            val observed = (0 until observations.length()).mapNotNull { i -> observations.optJSONObject(i) }
-                .filter { it.optString("routeId") == route.id }
-                .maxByOrNull { it.optLong("time", 0L) }
-            val accuracy = nowFix?.accuracy?.toDouble()
-                ?: observed?.optDouble("accuracy", 50.0)?.takeIf { it in 0.0..50.0 }
-                ?: 50.0
-            confirmationRecord.put("latitude", confirmationFix.first)
-                .put("longitude", confirmationFix.second)
+            val accuracy = latestFreshRouteLocation(route.id, 15000L)?.accuracy?.toDouble() ?: 50.0
+            confirmationRecord.put("latitude", confirmationFix.latitude)
+                .put("longitude", confirmationFix.longitude)
                 .put("accuracy", accuracy)
         }
         confirmations.put(confirmationRecord)
