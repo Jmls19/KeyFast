@@ -871,6 +871,19 @@ class MainActivity : Activity() {
             }
             section("Evolução diária", daily.ifBlank { "Sem histórico no período selecionado." })
             section("Critérios das medições", "A distância é a soma das variações entre amostras GPS válidas (precisão até 50 m e intervalo máximo de 10 min); se o GPS ficar desligado, o total pode ser menor que o trajeto real. O tempo de trabalho mede da primeira à última parada confirmada, sem incluir pausas anteriores ou posteriores. Aproveitamento exclui pendências. Quanto mais confirmações e trilhas GPS, mais representativo fica o estudo.")
+            val closedPeriods = JSONArray(prefs.getString("stats_periods", "[]"))
+            val closedLabels = (0 until closedPeriods.length()).mapNotNull { closedPeriods.optJSONObject(it) }
+                .filter { it.optString("routeId") == routeId }
+                .sortedByDescending { it.optLong("closedAt") }
+                .map { period ->
+                    val start = period.optLong("startedAt", 0L)
+                    val end = period.optLong("closedAt", 0L)
+                    val startLabel = if (start > 0L) dateLabel(dayKey(start)) else "início do histórico"
+                    startLabel + " até " + dateLabel(dayKey(end))
+                }
+            section("Períodos encerrados (histórico preservado)",
+                closedLabels.mapIndexed { index, value -> (index + 1).toString() + ". " + value }
+                    .joinToString("\\n").ifBlank { "Nenhum período foi encerrado ainda." })
         }
         filter.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
