@@ -751,6 +751,7 @@ class MainActivity : Activity() {
                     prefs.edit().putString("stats_periods", periods.toString())
                         .putLong("stats_counter_start_" + routeId, System.currentTimeMillis()).apply()
                     Toast.makeText(this, "Contagem reiniciada. Histórico preservado.", Toast.LENGTH_LONG).show()
+                    filter.setSelection(4)
                     renderReport(4)
                 }.show()
         }), LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(3) })
@@ -2742,7 +2743,7 @@ class MainActivity : Activity() {
                         actions.addView(modernButton("➤", { navigateToStop(group) }, true).apply {
                             textSize = 16f
                             setPadding(0, dp(4), 0, dp(4))
-                        }, LinearLayout.LayoutParams(0, dp(34), 1f).apply { rightMargin = dp(4) })
+                        }, LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
                         actions.addView(modernButton("❌", {
                             AlertDialog.Builder(dialogContext()).setMessage("Excluir esta parada e seus objetos somente da lista atual? O histórico GPS será preservado.")
                                 .setNegativeButton("Cancelar", null).setPositiveButton("Excluir") { _, _ ->
@@ -2754,7 +2755,7 @@ class MainActivity : Activity() {
                             setPadding(0, dp(4), 0, dp(4))
                             background = rounded(Color.rgb(190, 45, 45), 12)
                             setTextColor(Color.WHITE)
-                        }, LinearLayout.LayoutParams(0, dp(34), 1f).apply { rightMargin = dp(4) })
+                        }, LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
                         actions.addView(modernButton("✓", {
                             val selectedRoute = route
                             if (selectedRoute == null) {
@@ -2768,7 +2769,7 @@ class MainActivity : Activity() {
                             textSize = 16f
                             setPadding(0, dp(4), 0, dp(4))
                             background = rounded(Color.rgb(16, 164, 55), 12)
-                        }, LinearLayout.LayoutParams(0, dp(34), 1f).apply { rightMargin = dp(4) })
+                        }, LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
                         actions.addView(modernButton("⭕", {
                             val selectedRoute = route
                             if (selectedRoute == null) {
@@ -2783,7 +2784,7 @@ class MainActivity : Activity() {
                             setPadding(0, dp(4), 0, dp(4))
                             background = rounded(Color.rgb(224, 137, 32), 12)
                             setTextColor(Color.WHITE)
-                        }, LinearLayout.LayoutParams(0, dp(34), 1f))
+                        }, LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
                         card.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
                         body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
                     }
