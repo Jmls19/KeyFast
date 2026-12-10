@@ -2580,15 +2580,23 @@ class MainActivity : Activity() {
                         card.addView(label(arrivalForecastText(stopKey(group)), 10f, blue, true))
                         card.addView(label(group.joinToString("  ·  ") { it.code }, 10f, muted))
                         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-                        actions.addView(modernButton("▶ Navegar", { navigateToStop(group) }), LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
-                        actions.addView(modernButton("✕ Excluir", {
+                        actions.addView(modernButton("➤", { navigateToStop(group) }, true).apply {
+                            textSize = 16f
+                            setPadding(0, dp(4), 0, dp(4))
+                        }, LinearLayout.LayoutParams(0, dp(34), 1f).apply { rightMargin = dp(4) })
+                        actions.addView(modernButton("❌", {
                             AlertDialog.Builder(dialogContext()).setMessage("Excluir esta parada e seus objetos somente da lista atual? O histórico GPS será preservado.")
                                 .setNegativeButton("Cancelar", null).setPositiveButton("Excluir") { _, _ ->
                                     val ids = group.map { it.id }.toSet(); deliveries.removeAll { it.id in ids }
                                     saveData(); dialog.dismiss(); render()
                                 }.show()
-                        }), LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
-                        actions.addView(modernButton("✓ Confirmar", {
+                        }, false).apply {
+                            textSize = 15f
+                            setPadding(0, dp(4), 0, dp(4))
+                            background = rounded(Color.rgb(190, 45, 45), 12)
+                            setTextColor(Color.WHITE)
+                        }, LinearLayout.LayoutParams(0, dp(34), 1f).apply { rightMargin = dp(4) })
+                        actions.addView(modernButton("✓", {
                             val selectedRoute = route
                             if (selectedRoute == null) {
                                 Toast.makeText(this, "Selecione um distrito para registrar a confirmação.", Toast.LENGTH_SHORT).show()
@@ -2597,9 +2605,12 @@ class MainActivity : Activity() {
                                 confirmStop(group, selectedRoute)
                                 showAllStopsDialog(selectedRoute)
                             }
-                        }, true).apply { background = rounded(Color.rgb(16, 164, 55), 12) },
-                            LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
-                        actions.addView(modernButton("✕ Não entregue", {
+                        }, true).apply {
+                            textSize = 16f
+                            setPadding(0, dp(4), 0, dp(4))
+                            background = rounded(Color.rgb(16, 164, 55), 12)
+                        }, LinearLayout.LayoutParams(0, dp(34), 1f).apply { rightMargin = dp(4) })
+                        actions.addView(modernButton("⭕", {
                             val selectedRoute = route
                             if (selectedRoute == null) {
                                 Toast.makeText(this, "Selecione um distrito para registrar a visita.", Toast.LENGTH_SHORT).show()
@@ -2608,8 +2619,12 @@ class MainActivity : Activity() {
                                 confirmStop(group, selectedRoute, delivered = false)
                                 showAllStopsDialog(selectedRoute)
                             }
-                        }, false).apply { background = rounded(Color.rgb(176, 75, 55), 12) },
-                            LinearLayout.LayoutParams(0, -2, 1f))
+                        }, false).apply {
+                            textSize = 15f
+                            setPadding(0, dp(4), 0, dp(4))
+                            background = rounded(Color.rgb(224, 137, 32), 12)
+                            setTextColor(Color.WHITE)
+                        }, LinearLayout.LayoutParams(0, dp(34), 1f))
                         card.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
                         body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
                     }
