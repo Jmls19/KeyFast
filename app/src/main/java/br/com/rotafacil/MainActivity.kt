@@ -3574,7 +3574,7 @@ class MainActivity : Activity() {
             freshLocation.latitude.isFinite() && freshLocation.longitude.isFinite() &&
             freshLocation.latitude in -90.0..90.0 && freshLocation.longitude in -180.0..180.0
         ) freshLocation.latitude to freshLocation.longitude else null
-        val learnedPoint = alreadyKnownPoint ?: confirmationFix
+        val learnedPoint = if (freshLocation != null) alreadyKnownPoint ?: confirmationFix else null
         if (learnedPoint != null) {
             stopCoordinates[key] = learnedPoint
             stopCoordinates[sharedKey] = learnedPoint
