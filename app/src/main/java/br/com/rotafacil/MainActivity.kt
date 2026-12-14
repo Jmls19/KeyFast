@@ -3412,7 +3412,7 @@ class MainActivity : Activity() {
                 .put("accuracy", accuracy)
         }
         confirmations.put(confirmationRecord)
-        saveGpsSample(route.id, freshLocation ?: return)
+        freshLocation?.let { saveGpsSample(route.id, it) }
         val index = deliveries.indexOfFirst { it.id == item.id }
         if (index >= 0) deliveries[index] = deliveries[index].copy(completed = true, notDelivered = !delivered)
         prefs.edit().putString("delivery_confirmations", confirmations.toString()).apply()
