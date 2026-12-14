@@ -2517,14 +2517,7 @@ class MainActivity : Activity() {
                         }
                         details.addView(fixedAddressLine)
                         details.addView(label((if (stop.cep.isNotBlank()) stop.cep + " / " else "") + stop.name, 12f, navy, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
-                        val fixedKey = "fixed:" + stop.id
-                        val fixedDistanceText = when {
-                            stopCoordinates[fixedKey] == null -> "Sem localização"
-                            userStopDistances[fixedKey] != null -> "Distância: " + distanceLabel(userStopDistances[fixedKey])
-                            else -> "Distância indisponível"
-                        }
-                        details.addView(label(arrivalForecastText(fixedKey), 11f, blue, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
-                        details.addView(label("A partir das 12h  •  " + fixedDistanceText, 10f, secondaryTextColor).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+                        details.addView(label("A partir das 12h", 10f, secondaryTextColor).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
                         card.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
                         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
                         actions.addView(actionIconButton("navigate", navy) { navigateToFixedStop(stop) },
@@ -2807,7 +2800,6 @@ class MainActivity : Activity() {
                         }
                         card.addView(label("${index + 1}. PARADA DIÁRIA • ${stop.name}", 12f, navy, true))
                         card.addView(label("A partir das 12h • ${stop.address}, ${stop.number}", 10f, ink))
-                        card.addView(label(arrivalForecastText("fixed:" + stop.id), 10f, blue, true))
                         if (stop.cep.isNotBlank()) card.addView(label("CEP ${stop.cep}", 9f, muted))
                         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
                         actions.addView(actionIconButton("navigate", navy) { navigateToFixedStop(stop) },
@@ -2838,7 +2830,6 @@ class MainActivity : Activity() {
                         }
                         card.addView(label("${index + 1}. ${listOf(first.address.ifBlank { "Endereço não identificado" }, first.number).filter { it.isNotBlank() }.joinToString(", ")}", 13f, navy, true))
                         card.addView(label("${objectCountLabel(group)}  ·  CEP ${first.cep}  ·  PENDENTE", 11f, muted, true))
-                        card.addView(label(arrivalForecastText(stopKey(group)), 10f, blue, true))
                         card.addView(label(group.joinToString("  ·  ") { it.code }, 10f, muted))
                         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
                         actions.addView(actionIconButton("navigate", navy) { navigateToStop(group) },
