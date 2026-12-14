@@ -289,9 +289,9 @@ class MainActivity : Activity() {
             contentDescription = when (kind) {
                 "navigate" -> "Navegar"
                 "delete" -> "Excluir"
-                "confirm" -> "Confirmar entrega"
+                "confirm" -> "Confirmar visita"
                 "edit" -> "Editar ponto de coleta"
-                else -> "Não entregue"
+                else -> "Ação"
             }
             isClickable = true
             isFocusable = true
@@ -754,7 +754,7 @@ class MainActivity : Activity() {
             setBackgroundColor(navy)
             setPadding(dp(5), dp(5), dp(5), dp(4))
         }
-        val items = listOf("⊕" to "Mapa", "⌘" to "Rotas", "▤" to "Histórico", "▥" to "Relatórios", "⚙" to "Configurações")
+        val items = listOf("⊕" to "Mapa", "⌘" to "Rotas", "▤" to "Histórico", "⚙" to "Configurações")
         items.forEachIndexed { index, pair ->
             val active = index == 0
             val cell = LinearLayout(this).apply {
@@ -766,8 +766,7 @@ class MainActivity : Activity() {
                         0 -> { selectedRouteId = selectedRouteId; render() }
                         1 -> routesPageDialog()
                         2 -> showAllStopsDialog(routes.firstOrNull { it.id == selectedRouteId })
-                        3 -> showReportsDialog()
-                        4 -> showSettingsDialog()
+                        3 -> showSettingsDialog()
                     }
                 }
             }
@@ -1316,26 +1315,9 @@ class MainActivity : Activity() {
     }
 
     private fun confirmFixedStop(stop: FixedStop, route: RoutePlan) {
-        val quantityInput = EditText(this).apply {
-            hint = "Quantidade de objetos coletados"
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER
-            setText("0")
+        requestFreshGpsForConfirmation(route) { freshLocation ->
+            confirmFixedStopWithQuantity(stop, route, 0, freshLocation)
         }
-        val prompt = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(8), dp(20), 0)
-            addView(label("Informe quantos objetos foram coletados neste ponto.", 13f, secondaryTextColor))
-            addView(quantityInput)
-        }
-        AlertDialog.Builder(dialogContext()).setTitle("Confirmar ponto de coleta")
-            .setView(prompt).setNegativeButton("Cancelar", null)
-            .setPositiveButton("Confirmar visita") { _, _ ->
-                val quantity = quantityInput.text.toString().toIntOrNull()
-                if (quantity == null || quantity < 0) Toast.makeText(this, "Informe uma quantidade válida.", Toast.LENGTH_LONG).show()
-                else requestFreshGpsForConfirmation(route) { freshLocation ->
-                    confirmFixedStopWithQuantity(stop, route, quantity, freshLocation)
-                }
-            }.show()
     }
 
     // Solicita uma amostra nova no instante da confirmação. Não usa lastKnownLocation
@@ -1424,7 +1406,6 @@ class MainActivity : Activity() {
             .put("address", stop.address)
             .put("number", stop.number)
             .put("cep", stop.cep)
-            .put("collectedObjects", collectedObjects)
             .put("confirmedAt", System.currentTimeMillis())
         val key = "fixed:" + stop.id
         if (location != null && location.accuracy in 0f..50f &&
@@ -1435,7 +1416,6 @@ class MainActivity : Activity() {
                 .put("accuracy", location.accuracy)
             stopCoordinates[key] = location.latitude to location.longitude
         }
-        finishStopService(route, key)
         history.put(record)
         val coordinates = JSONObject()
         stopCoordinates.forEach { (k, point) -> coordinates.put(k, JSONObject().put("lat", point.first).put("lon", point.second)) }
@@ -1447,10 +1427,9 @@ class MainActivity : Activity() {
         selectedRouteId = route.id
         if (location != null) showDistribution(route, location) else render()
         Toast.makeText(this,
-            "Ponto de coleta confirmado: " + collectedObjects + " objeto(s)." +
+            "Visita ao ponto de coleta confirmada." +
                 if (location != null) " Coordenadas atualizadas." else " Coordenadas mantidas sem alteração por falta de GPS novo.",
             Toast.LENGTH_LONG).show()
-        maybePromptDailyClosing(route)
     }
 
     private var pendingNewDailyPointId: String = ""
@@ -2665,11 +2644,6 @@ class MainActivity : Activity() {
                                 if (route == null) Toast.makeText(this, "Selecione uma rota.", Toast.LENGTH_SHORT).show()
                                 else confirmStop(items, route)
                             }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { leftMargin = dp(2); rightMargin = dp(2) })
-                            actions.addView(actionIconButton("not_delivered", Color.rgb(224, 137, 32)) {
-                                val route = selected
-                                if (route == null) Toast.makeText(this, "Selecione uma rota.", Toast.LENGTH_SHORT).show()
-                                else confirmStop(items, route, delivered = false)
-                            }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { leftMargin = dp(2); rightMargin = dp(2) })
 
                             val infoAndActions = LinearLayout(this).apply {
                                 orientation = LinearLayout.HORIZONTAL
@@ -2716,17 +2690,13 @@ class MainActivity : Activity() {
         shortcut("⌖", "Rotas", navy) {
             routesPageDialog()
         }
-        shortcut("▥", "Estatísticas", navy) {
-            showReportsDialog()
-        }
         shortcut("▣", "Carga", navy) {
-            val options = arrayOf("Carregar PDF", "Colar lista", "+ Carga", "Finalizar rota")
+            val options = arrayOf("Carregar PDF", "Colar lista", "+ Carga")
             showStyledMenu("Carga", options.toList()) { which ->
                 when (which) {
                     0 -> if (selectedRouteId == null) addRoute() else choosePdf(selectedRouteId)
                     1 -> if (selectedRouteId == null) addRoute() else pasteDeliveriesDialog()
                     2 -> chooseNewLoad()
-                    3 -> finishCurrentRoute()
                 }
             }
         }
@@ -2759,7 +2729,7 @@ class MainActivity : Activity() {
     }
 
     private fun showLoadMenu() {
-        showStyledMenu("Carga",listOf("Carregar PDF","Colar Lista","+ Carga","Finalizar Rota")) { which ->
+        showStyledMenu("Carga",listOf("Carregar PDF","Colar Lista","+ Carga")) { which ->
             when(which) {
                 0 -> { appendNextLoad = false; prefs.edit().remove("append_next_load").remove("append_target_route_id").apply(); choosePdf(selectedRouteId) }
                 1 -> { appendNextLoad = false; prefs.edit().remove("append_next_load").remove("append_target_route_id").apply(); pasteDeliveriesDialog() }
@@ -2769,7 +2739,6 @@ class MainActivity : Activity() {
                     selectedRouteId?.let { prefs.edit().putBoolean("append_next_load", true).putString("append_target_route_id", it).apply() }
                     choosePdf(selectedRouteId)
                 }
-                3 -> finishCurrentRoute()
             }
         }
     }
@@ -2905,16 +2874,6 @@ class MainActivity : Activity() {
                                 showAllStopsDialog(selectedRoute)
                             }
                         }, LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
-                        actions.addView(actionIconButton("not_delivered", Color.rgb(224, 137, 32)) {
-                            val selectedRoute = route
-                            if (selectedRoute == null) {
-                                Toast.makeText(this, "Selecione um distrito para registrar a visita.", Toast.LENGTH_SHORT).show()
-                            } else {
-                                dialog.dismiss()
-                                confirmStop(group, selectedRoute, delivered = false)
-                                showAllStopsDialog(selectedRoute)
-                            }
-                        }, LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
                         card.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
                         body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
                     }
@@ -2933,10 +2892,10 @@ class MainActivity : Activity() {
         dialog.show()
     }
 
-    private fun confirmStop(items: List<Delivery>, route: RoutePlan, delivered: Boolean = true) {
+    private fun confirmStop(items: List<Delivery>, route: RoutePlan) {
         if (items.isEmpty()) return
         requestFreshGpsForConfirmation(route) { freshLocation ->
-            items.forEach { item -> confirmDelivery(item, route, delivered, freshLocation) }
+            items.forEach { item -> confirmDelivery(item, route, true, freshLocation) }
             render()
         }
     }
@@ -3447,14 +3406,13 @@ class MainActivity : Activity() {
             .put("referenceEnd", route.endStreet + ", " + route.endNumber + ", " + route.endCep)
         // Só grava amostra GPS na confirmação que realmente aprendeu um ponto novo.
         if (alreadyKnownPoint == null && confirmationFix != null) {
-            val accuracy = freshLocation.accuracy.toDouble()
+            val accuracy = freshLocation?.accuracy?.toDouble() ?: 0.0
             confirmationRecord.put("latitude", confirmationFix.first)
                 .put("longitude", confirmationFix.second)
                 .put("accuracy", accuracy)
         }
         confirmations.put(confirmationRecord)
-        finishStopService(route, key)
-        saveGpsSample(route.id, freshLocation)
+        saveGpsSample(route.id, freshLocation ?: return)
         val index = deliveries.indexOfFirst { it.id == item.id }
         if (index >= 0) deliveries[index] = deliveries[index].copy(completed = true, notDelivered = !delivered)
         prefs.edit().putString("delivery_confirmations", confirmations.toString()).apply()
@@ -3464,13 +3422,12 @@ class MainActivity : Activity() {
         render()
         Toast.makeText(
             this,
-            (if (delivered) "Entrega confirmada. " else "Visita registrada sem entrega. ") +
+            "Entrega confirmada. " +
                 (if (alreadyKnownPoint != null) "A coordenada já cadastrada foi preservada."
                 else if (confirmationFix != null) "Coordenada GPS aprendida e salva."
                 else "GPS sem precisão recente para aprender a coordenada; o endereço foi mantido."),
             Toast.LENGTH_LONG
         ).show()
-        maybePromptDailyClosing(route)
     }
 
     private fun openGoogleRoute(route: RoutePlan, loc: android.location.Location) {
