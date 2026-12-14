@@ -1418,10 +1418,13 @@ class MainActivity : Activity() {
 
     // Solicita uma amostra nova no instante da confirmação. Não usa lastKnownLocation
     // como substituto: sem uma leitura recente e precisa, a visita não é gravada.
-    private fun requestFreshGpsForConfirmation(route: RoutePlan, onReady: (android.location.Location) -> Unit) {
+    private fun requestFreshGpsForConfirmation(route: RoutePlan, onReady: (android.location.Location?) -> Unit) {
+        // A visita sempre pode ser confirmada. O GPS serve apenas para aprender
+        // coordenadas novas; sem uma leitura nova, não vinculamos posição antiga.
         if (!hasLocationPermission()) {
-            Toast.makeText(this, "Ative a permissão de localização para confirmar a visita.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Visita será confirmada sem atualizar as coordenadas: permissão GPS ausente.", Toast.LENGTH_LONG).show()
             requestMapLocationPermission()
+            onReady(null)
             return
         }
         val manager = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
@@ -1432,7 +1435,8 @@ class MainActivity : Activity() {
             }
         }.getOrDefault(emptyList())
         if (providers.isEmpty()) {
-            Toast.makeText(this, "Ative a localização do aparelho e tente confirmar novamente.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Visita será confirmada sem atualizar as coordenadas: localização desativada.", Toast.LENGTH_LONG).show()
+            onReady(null)
             return
         }
         val requestedAt = System.currentTimeMillis()
@@ -1445,12 +1449,12 @@ class MainActivity : Activity() {
             handler.removeCallbacksAndMessages(null)
             runCatching { manager.removeUpdates(listener) }
             if (location == null) {
-                Toast.makeText(this, "Não foi possível atualizar sua posição GPS. A visita não foi confirmada; tente novamente em um local com sinal.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "GPS não forneceu uma posição nova e válida. A visita será confirmada sem alterar as coordenadas.", Toast.LENGTH_LONG).show()
             } else {
                 activeRoute = route
                 saveGpsSample(route.id, location)
-                onReady(location)
             }
+            onReady(location)
         }
         listener = object : android.location.LocationListener {
             override fun onLocationChanged(location: android.location.Location) {
@@ -1481,14 +1485,14 @@ class MainActivity : Activity() {
         handler.postDelayed({ finish(null) }, 15000L)
     }
 
-    private fun confirmFixedStopWithQuantity(stop: FixedStop, route: RoutePlan, collectedObjects: Int, location: android.location.Location) {
+    private fun confirmFixedStopWithQuantity(stop: FixedStop, route: RoutePlan, collectedObjects: Int, location: android.location.Location?) {
         val history = JSONArray(prefs.getString("fixed_stop_confirmations", "[]"))
         val loadId = currentDailyLoadId()
         if (isFixedStopConfirmed(stop)) {
             Toast.makeText(this, "Este ponto de coleta já foi confirmado hoje.", Toast.LENGTH_SHORT).show()
             return
         }
-        history.put(JSONObject()
+        val record = JSONObject()
             .put("fixedStopId", stop.id)
             .put("routeId", route.id)
             .put("routeName", route.name)
@@ -1498,25 +1502,32 @@ class MainActivity : Activity() {
             .put("address", stop.address)
             .put("number", stop.number)
             .put("cep", stop.cep)
-            .put("latitude", location.latitude)
-            .put("longitude", location.longitude)
-            .put("accuracy", location.accuracy)
             .put("collectedObjects", collectedObjects)
-            .put("confirmedAt", System.currentTimeMillis()))
+            .put("confirmedAt", System.currentTimeMillis())
         val key = "fixed:" + stop.id
+        if (location != null && location.accuracy in 0f..50f &&
+            location.latitude.isFinite() && location.longitude.isFinite() &&
+            location.latitude in -90.0..90.0 && location.longitude in -180.0..180.0) {
+            record.put("latitude", location.latitude)
+                .put("longitude", location.longitude)
+                .put("accuracy", location.accuracy)
+            stopCoordinates[key] = location.latitude to location.longitude
+        }
         finishStopService(route, key)
-        stopCoordinates[key] = location.latitude to location.longitude
+        history.put(record)
         val coordinates = JSONObject()
         stopCoordinates.forEach { (k, point) -> coordinates.put(k, JSONObject().put("lat", point.first).put("lon", point.second)) }
         prefs.edit()
             .putString("fixed_stop_confirmations", history.toString())
             .putString("stop_coordinates", coordinates.toString())
             .apply()
-        // Toda confirmação atualiza também a posição de referência da rota.
         activeRoute = route
-        saveGpsSample(route.id, location)
-        showDistribution(route, location)
-        Toast.makeText(this, "Ponto de coleta confirmado: " + collectedObjects + " objeto(s). GPS atualizado; ele volta amanhã.", Toast.LENGTH_LONG).show()
+        selectedRouteId = route.id
+        if (location != null) showDistribution(route, location) else render()
+        Toast.makeText(this,
+            "Ponto de coleta confirmado: " + collectedObjects + " objeto(s)." +
+                if (location != null) " Coordenadas atualizadas." else " Coordenadas mantidas sem alteração por falta de GPS novo.",
+            Toast.LENGTH_LONG).show()
         maybePromptDailyClosing(route)
     }
 
@@ -3540,7 +3551,7 @@ class MainActivity : Activity() {
         render()
     }
 
-    private fun confirmDelivery(item: Delivery, route: RoutePlan, delivered: Boolean = true, freshLocation: android.location.Location) {
+    private fun confirmDelivery(item: Delivery, route: RoutePlan, delivered: Boolean = true, freshLocation: android.location.Location?) {
         // A confirmação aprende a posição GPS somente quando ainda não existe
         // coordenada marcada para este endereço; referências conhecidas são imutáveis.
         val confirmations = JSONArray(prefs.getString("delivery_confirmations", "[]"))
@@ -3558,7 +3569,7 @@ class MainActivity : Activity() {
             ?: stopCoordinates[legacyKey]
         // Só aprende uma coordenada nova quando há um GPS recente e preciso.
         // Um ponto já marcado/aprendido nunca é substituído pela posição de outra visita.
-        val confirmationFix = if (alreadyKnownPoint == null &&
+        val confirmationFix = if (alreadyKnownPoint == null && freshLocation != null &&
             freshLocation.accuracy in 0f..50f &&
             freshLocation.latitude.isFinite() && freshLocation.longitude.isFinite() &&
             freshLocation.latitude in -90.0..90.0 && freshLocation.longitude in -180.0..180.0
