@@ -146,32 +146,13 @@ class MainActivity : Activity() {
     private var activeRoute: RoutePlan? = null
     private val prefs by lazy { getSharedPreferences("rota_facil_data", MODE_PRIVATE) }
     private val stopCoordinates = mutableMapOf<String, Pair<Double, Double>>()
-    private val stopDistances = mutableMapOf<String, Float>()
-    // Distância exibida nos cartões: sempre da posição GPS atual até cada parada.
-    private val userStopDistances = mutableMapOf<String, Float>()
     private val stopOrder = mutableMapOf<String, Int>()
-    // Horário previsto de chegada por parada, calculado com a sequência e os tempos OSRM.
-    private val stopArrivalTimes = mutableMapOf<String, Long>()
-    @Volatile private var liveCardUpdateRunning = false
-    @Volatile private var lastLiveCardUpdateAt = 0L
-    private var gpsCardReceiverRegistered = false
-    private val gpsCardReceiver = object : android.content.BroadcastReceiver() {
-        override fun onReceive(context: android.content.Context?, intent: Intent?) {
-            if (intent?.action == "br.com.rotafacil.GPS_LOCATION_UPDATED") refreshLiveCardMetrics()
-        }
-    }
     @Volatile private var distanceLookupRunning = false
-    private fun saveRoutePlanCache(routeId: String, etaMinutes: Double) {
+    private fun saveRoutePlanCache(routeId: String) {
         val orderJson = JSONObject()
         stopOrder.forEach { (key, value) -> orderJson.put(key, value) }
-        val distanceJson = JSONObject()
-        stopDistances.forEach { (key, value) -> distanceJson.put(key, value.toDouble()) }
         val savedAt = System.currentTimeMillis()
-        val cache = JSONObject().put("order", orderJson).put("distances", distanceJson)
-            .put("etaMinutes", etaMinutes).put("savedAt", savedAt)
-            .put("etaFinishAt", savedAt + etaMinutes.coerceAtLeast(0.0).toLong() * 60000L)
-            .put("etaFormulaVersion", 1)
-            .put("distanceMode", 2)
+        val cache = JSONObject().put("order", orderJson).put("savedAt", savedAt)
         prefs.edit().putString("route_plan_cache_" + routeId, cache.toString()).apply()
     }
 
@@ -182,130 +163,13 @@ class MainActivity : Activity() {
         val savedAt = cache.optLong("savedAt", 0L)
         if (savedAt <= 0L || System.currentTimeMillis() - savedAt > 7L * 24L * 60L * 60L * 1000L) return false
         stopOrder.clear()
-        stopDistances.clear()
-        userStopDistances.clear()
-        // Um plano offline antigo preserva a ordem, mas não uma previsão de chegada atual.
-        stopArrivalTimes.clear()
         val order = cache.optJSONObject("order") ?: JSONObject()
         val orderKeys = order.keys()
         while (orderKeys.hasNext()) {
             val key = orderKeys.next()
             stopOrder[key] = order.optInt(key)
         }
-        if (cache.optInt("distanceMode", 0) == 2) {
-            val distances = cache.optJSONObject("distances") ?: JSONObject()
-            val distanceKeys = distances.keys()
-            while (distanceKeys.hasNext()) {
-                val key = distanceKeys.next()
-                stopDistances[key] = distances.optDouble(key).toFloat()
-            }
-        }
-        val hasCurrentEtaFormula = cache.optInt("etaFormulaVersion", 0) == 1
-        prefs.edit()
-            .putInt("route_eta_minutes_" + routeId, if (hasCurrentEtaFormula) cache.optDouble("etaMinutes", 0.0).toInt() else 0)
-            .putLong("route_eta_updated_" + routeId, if (hasCurrentEtaFormula) savedAt else 0L)
-            .putLong("route_eta_finish_at_" + routeId, if (hasCurrentEtaFormula) cache.optLong("etaFinishAt", savedAt + cache.optDouble("etaMinutes", 0.0).toLong() * 60000L) else 0L)
-            .apply()
         return stopOrder.isNotEmpty()
-    }
-
-    // Atualiza somente os dados visuais dos cartões. A sequência stopOrder nunca é alterada.
-    private fun refreshLiveCardMetrics() {
-        val route = routes.firstOrNull { it.id == selectedRouteId } ?: return
-        if (page != "INÍCIO" || !prefs.getBoolean("location_enabled", true)) return
-        val now = System.currentTimeMillis()
-        if (liveCardUpdateRunning || now - lastLiveCardUpdateAt < 25000L) return
-        val origin = latestFreshRouteLocation(route.id, 15000L) ?: return
-        if (stopOrder.isEmpty()) return
-        val grouped = deliveries.filter { !it.completed }.groupBy {
-            deliveryAddressKey(it.address, it.number, it.cep)
-        }
-        data class LiveNode(val key: String, val point: Pair<Double, Double>, val fixed: FixedStop?)
-        val nodes = mutableListOf<LiveNode>()
-        grouped.forEach { (key, items) ->
-            val first = items.first()
-            val shared = sharedCoordinateKey(first.address, first.number, first.cep)
-            val point = stopCoordinates[key] ?: stopCoordinates[shared]
-                ?: stopCoordinates[deliveryAddressKey(first.address, first.number, "")]
-            if (point != null) nodes.add(LiveNode(key, point, null))
-        }
-        fixedStops.filter { it.routeId == route.id && !isFixedStopConfirmed(it) }.forEach { stop ->
-            stopCoordinates["fixed:" + stop.id]?.let { nodes.add(LiveNode("fixed:" + stop.id, it, stop)) }
-        }
-        val ordered = nodes.sortedWith(compareBy<LiveNode> { stopOrder[it.key] ?: Int.MAX_VALUE })
-        if (ordered.isEmpty()) return
-        liveCardUpdateRunning = true
-        lastLiveCardUpdateAt = now
-        Thread {
-            try {
-                val points = mutableListOf<Pair<Double, Double>>()
-                points.add(origin.latitude to origin.longitude)
-                ordered.forEach { points.add(it.point) }
-                val path = points.joinToString(";") { (lat, lon) -> lon.toString() + "," + lat.toString() }
-                val url = URL("https://router.project-osrm.org/table/v1/driving/" + path + "?annotations=duration,distance")
-                val connection = (url.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    connectTimeout = 10000
-                    readTimeout = 15000
-                    setRequestProperty("User-Agent", "RotaFacil-Android/1.0")
-                }
-                val response = try {
-                    if (connection.responseCode !in 200..299) throw IllegalStateException("OSRM indisponível")
-                    connection.inputStream.bufferedReader().use { it.readText() }
-                } finally { connection.disconnect() }
-                val matrix = JSONObject(response)
-                if (matrix.optString("code") != "Ok") throw IllegalStateException("Matriz GPS inválida")
-                val durations = matrix.optJSONArray("durations") ?: return@Thread
-                val distances = matrix.optJSONArray("distances") ?: return@Thread
-                val nextDistances = mutableMapOf<String, Float>()
-                val nextArrivals = mutableMapOf<String, Long>()
-                var clock = System.currentTimeMillis().toDouble()
-                var previousIndex = 0
-                ordered.forEachIndexed { index, node ->
-                    val target = index + 1
-                    val seconds = durations.optJSONArray(previousIndex)?.optDouble(target, Double.NaN) ?: Double.NaN
-                    val meters = distances.optJSONArray(0)?.optDouble(target, Double.NaN) ?: Double.NaN
-                    if (meters.isFinite() && meters >= 0.0) nextDistances[node.key] = meters.toFloat()
-                    if (seconds.isFinite() && seconds >= 0.0) {
-                        clock += seconds * 1000.0
-                        if (node.fixed != null) {
-                            val earliest = java.util.Calendar.getInstance().apply {
-                                timeInMillis = clock.toLong()
-                                set(java.util.Calendar.HOUR_OF_DAY, 12)
-                                set(java.util.Calendar.MINUTE, 0)
-                                set(java.util.Calendar.SECOND, 0)
-                                set(java.util.Calendar.MILLISECOND, 0)
-                            }.timeInMillis
-                            clock = maxOf(clock, earliest.toDouble())
-                        }
-                        nextArrivals[node.key] = clock.toLong()
-                        clock += learnedServiceMinutes(route.id, node.key, if (node.fixed != null) 10.0 else 4.0) * 60000.0
-                    }
-                    previousIndex = target
-                }
-                runOnUiThread {
-                    if (selectedRouteId == route.id && page == "INÍCIO") {
-                        userStopDistances.putAll(nextDistances)
-                        stopArrivalTimes.putAll(nextArrivals)
-                        render()
-                    }
-                }
-            } catch (_: Exception) {
-                // Falha temporária preserva os últimos valores válidos e não altera a sequência.
-            } finally {
-                liveCardUpdateRunning = false
-            }
-        }.start()
-    }
-
-    private fun arrivalForecastText(stopKey: String): String {
-        val arrival = stopArrivalTimes[stopKey]
-            ?: return "Chegada prevista indisponível"
-        val timeFormat = java.text.SimpleDateFormat("HH:mm", Locale("pt", "BR"))
-        val dateFormat = java.text.SimpleDateFormat("yyyyMMdd", Locale.ROOT)
-        val arrivalDate = Date(arrival)
-        val suffix = if (dateFormat.format(arrivalDate) != dateFormat.format(Date())) " (dia seguinte)" else ""
-        return "Chegada prevista: " + timeFormat.format(arrivalDate) + suffix
     }
 
     private fun serviceStatsKey(routeId: String, stopKey: String) = routeId + "::" + stopKey
@@ -395,14 +259,6 @@ class MainActivity : Activity() {
         loadSavedStopCoordinates()
         loadData()
         handleSharedGoogleMapsIntent(intent)
-        val gpsFilter = android.content.IntentFilter("br.com.rotafacil.GPS_LOCATION_UPDATED")
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(gpsCardReceiver, gpsFilter, android.content.Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            @Suppress("DEPRECATION")
-            registerReceiver(gpsCardReceiver, gpsFilter)
-        }
-        gpsCardReceiverRegistered = true
         render()
     }
 
@@ -413,10 +269,6 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        if (gpsCardReceiverRegistered) {
-            runCatching { unregisterReceiver(gpsCardReceiver) }
-            gpsCardReceiverRegistered = false
-        }
         super.onDestroy()
     }
 
@@ -1371,7 +1223,7 @@ class MainActivity : Activity() {
                 keys.forEachIndexed { index, key -> row.put(key, values[index] ?: 0) }
                 history.put(row)
                 prefs.edit().putString("daily_closings", history.toString()).apply()
-                deliveries.clear(); stopDistances.clear(); userStopDistances.clear(); stopOrder.clear(); stopArrivalTimes.clear()
+                deliveries.clear(); stopOrder.clear()
                 startNewDailyLoad(); prefs.edit().remove("loaded_route_id").apply(); saveData()
                 dialog.dismiss(); render(); Toast.makeText(this, "Dia finalizado e fechamento registrado.", Toast.LENGTH_LONG).show()
             }
@@ -1692,12 +1544,6 @@ class MainActivity : Activity() {
         return deliveryAddressKey(first.address,first.number,first.cep)
     }
 
-    private fun distanceLabel(meters: Float?): String {
-        if (meters == null || !meters.isFinite()) return "Distância pendente"
-        return if (meters < 1000f) "${Math.round(meters)} m"
-        else String.format(Locale("pt", "BR"), "%.1f km", meters / 1000f)
-    }
-
     // Abrevia o tipo de logradouro e títulos frequentes; o número do imóvel
     // é exibido em um campo separado para nunca ser cortado pelo texto da rua.
     private fun abbreviateStreet(value: String): String {
@@ -1763,17 +1609,11 @@ class MainActivity : Activity() {
         importRouteId = null
         prefs.edit().remove("append_next_load").remove("append_target_route_id").apply()
         if (calculateFirstPlan) {
-            stopDistances.clear()
-            userStopDistances.clear()
             stopOrder.clear()
-            stopArrivalTimes.clear()
         } else {
             // A lista inteira precisa ser replanejada: novas numerações podem
             // entrar entre paradas já carregadas, sem reiniciar pontos diários.
-            stopDistances.clear()
-            userStopDistances.clear()
             stopOrder.clear()
-            stopArrivalTimes.clear()
         }
         selectedRouteId = routeId
         activeRoute = routes.firstOrNull { it.id == routeId }
@@ -1854,8 +1694,6 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Aguardando uma posição GPS atual para atualizar a rota. Tente novamente quando o sinal estiver disponível.", Toast.LENGTH_LONG).show()
             return
         }
-        userStopDistances.clear()
-        stopArrivalTimes.clear()
         distanceLookupRunning = true
         Toast.makeText(this, if (useGpsAsOrigin) "Atualizando rota a partir do GPS..." else "Calculando a rota a partir da referência inicial...", Toast.LENGTH_SHORT).show()
         Thread {
@@ -2013,46 +1851,6 @@ class MainActivity : Activity() {
                 }
                 if (nodes.size + 2 > 100) throw IllegalStateException("Há pontos demais para uma única matriz de trajetos. Divida a lista.")
 
-                // Distância individual para exibição: GPS atual -> cada parada.
-                // É uma matriz independente da matriz do otimizador (âncora -> pernas).
-                val calculatedUserDistances = mutableMapOf<String, Float>()
-                if (userOrigin != null && nodes.isNotEmpty()) {
-                    runCatching {
-                        val userPoints = mutableListOf<Pair<Double, Double>>()
-                        userPoints.add(userOrigin)
-                        nodes.forEach { userPoints.add(it.point) }
-                        val userPath = userPoints.joinToString(";") { (lat, lon) -> lon.toString() + "," + lat.toString() }
-                        val destinations = (1..nodes.size).joinToString(";")
-                        val userUrl = URL(
-                            "https://router.project-osrm.org/table/v1/driving/" + userPath +
-                                "?sources=0&destinations=" + destinations + "&annotations=distance"
-                        )
-                        val userConnection = (userUrl.openConnection() as HttpURLConnection).apply {
-                            requestMethod = "GET"
-                            connectTimeout = 12000
-                            readTimeout = 20000
-                            setRequestProperty("User-Agent", "RotaFacil-Android/1.0")
-                        }
-                        val userResponse = try {
-                            val status = userConnection.responseCode
-                            if (status !in 200..299) throw IllegalStateException("Falha ao consultar distâncias desde o GPS.")
-                            userConnection.inputStream.bufferedReader().use { it.readText() }
-                        } finally {
-                            userConnection.disconnect()
-                        }
-                        val userMatrix = JSONObject(userResponse)
-                        if (userMatrix.optString("code") != "Ok") throw IllegalStateException("OSRM não calculou as distâncias desde o GPS.")
-                        val userRows = userMatrix.optJSONArray("distances")
-                            ?: throw IllegalStateException("OSRM não retornou distâncias desde o GPS.")
-                        val userRow = userRows.optJSONArray(0)
-                            ?: throw IllegalStateException("OSRM não retornou a origem GPS.")
-                        nodes.forEachIndexed { index, node ->
-                            val meters = userRow.optDouble(index, Double.NaN)
-                            if (meters.isFinite() && meters >= 0.0) calculatedUserDistances[node.key] = meters.toFloat()
-                        }
-                    }
-                }
-
                 val allPoints = mutableListOf<Pair<Double, Double>>()
                 allPoints.add(originPoint)
                 nodes.forEach { allPoints.add(it.point) }
@@ -2080,12 +1878,6 @@ class MainActivity : Activity() {
                 val now = java.util.Calendar.getInstance()
                 val startMinute = now.get(java.util.Calendar.HOUR_OF_DAY) * 60.0 +
                     now.get(java.util.Calendar.MINUTE) + now.get(java.util.Calendar.SECOND) / 60.0
-                val startOfDay = now.clone() as java.util.Calendar
-                startOfDay.set(java.util.Calendar.HOUR_OF_DAY, 0)
-                startOfDay.set(java.util.Calendar.MINUTE, 0)
-                startOfDay.set(java.util.Calendar.SECOND, 0)
-                startOfDay.set(java.util.Calendar.MILLISECOND, 0)
-                val startOfDayMillis = startOfDay.timeInMillis
 
                 // Aprende o horário habitual por endereço e por roteiro. Coordenadas
                 // são globais, mas este perfil nunca mistura roteiros diferentes.
@@ -2518,74 +2310,15 @@ class MainActivity : Activity() {
                 }
                 bestScore = evaluate(order)
 
-                // Calcula a previsão individual; pontos diários são previstos para
-                // o horário efetivo de atendimento, nunca antes das 12h.
-                val predictedArrivals = mutableMapOf<String, Long>()
-                var etaClock = startMinute
-                var etaCurrentMatrix = 0
-                order.forEach { nodeIndex ->
-                    val target = nodeIndex + 1
-                    val row = durations.optJSONArray(etaCurrentMatrix)
-                    val seconds = row?.optDouble(target, Double.NaN) ?: Double.NaN
-                    if (seconds.isFinite()) {
-                        etaClock += seconds / 60.0
-                        val node = nodes[nodeIndex]
-                        val fixed = node.fixed
-                        if (fixed != null) {
-                            etaClock = maxOf(etaClock, DAILY_STOP_EARLIEST_MINUTE.toDouble())
-                            predictedArrivals[node.key] = startOfDayMillis + (etaClock * 60000.0).toLong()
-                            etaClock += learnedServiceMinutes(route.id, node.key, 10.0)
-                        } else {
-                            predictedArrivals[node.key] = startOfDayMillis + (etaClock * 60000.0).toLong()
-                            etaClock += learnedServiceMinutes(route.id, node.key, 5.0)
-                        }
-                        etaCurrentMatrix = target
-                    }
-                }
-                stopDistances.clear()
-                userStopDistances.clear()
-                userStopDistances.putAll(calculatedUserDistances)
-                stopOrder.clear()
-                var matrixCurrent = 0
-                order.forEachIndexed { sequence, nodeIndex ->
-                    val target = nodeIndex + 1
-                    // Distância do próximo trecho: origem para a primeira parada e,
-                    // depois, da parada anterior para a parada atual.
-                    val row = distances.optJSONArray(matrixCurrent)
-                    val meters = row?.optDouble(target, Double.NaN) ?: Double.NaN
-                    val node = nodes[nodeIndex]
-                    stopOrder[node.key] = sequence
-                    if (meters.isFinite()) stopDistances[node.key] = meters.toFloat()
-                    matrixCurrent = target
-                }
-                // Mantém todas as entregas sem posição no fim, na ordem original.
-                // Não calcula distância nem tempo fictício para esses endereços.
-                var nextUnlocatedSequence = order.size
-                unresolvedDeliveries.forEach { (key, _) ->
-                    stopOrder[key] = nextUnlocatedSequence++
-                }
-
                 val cacheJson = JSONObject()
                 stopCoordinates.forEach { (key, point) ->
                     cacheJson.put(key, JSONObject().put("lat", point.first).put("lon", point.second))
                 }
-                // Nova estimativa simplificada: cada parada comum vale 4 min,
-                // cada parada diária vale 8 min (duas comuns), mais o deslocamento OSRM.
-                // O tempo de atendimento aprendido e as esperas das janelas não entram.
-                val estimatedMinutes = kotlin.math.ceil(
-                    pendingGroups.size * 4.0 + pendingFixed.size * 8.0 + bestScore.travel
-                ).toInt()
-                val calculatedAt = System.currentTimeMillis()
                 prefs.edit().putString("stop_coordinates", cacheJson.toString())
-                    .putInt("route_eta_minutes_" + route.id, estimatedMinutes)
-                    .putLong("route_eta_updated_" + route.id, calculatedAt)
-                    .putLong("route_eta_finish_at_" + route.id, calculatedAt + estimatedMinutes.toLong() * 60000L)
                     .remove("route_recalc_pending_" + route.id).apply()
-                saveRoutePlanCache(route.id, estimatedMinutes.toDouble())
+                saveRoutePlanCache(route.id)
 
                 runOnUiThread {
-                    stopArrivalTimes.clear()
-                    stopArrivalTimes.putAll(predictedArrivals)
                     distanceLookupRunning = false
                     render()
                     val routeMessage = when {
@@ -2851,17 +2584,10 @@ class MainActivity : Activity() {
                             card.addView(addressRow)
 
                             val deliveryKey = stopKey(items)
-                            val locationStatus = when {
-                                stopCoordinates[deliveryKey] == null -> "Sem localização"
-                                userStopDistances[deliveryKey] != null -> "📍  Distância: " + distanceLabel(userStopDistances[deliveryKey])
-                                else -> "📍  Distância indisponível"
-                            }
                             val details = LinearLayout(this).apply {
                                 orientation = LinearLayout.VERTICAL
                                 setPadding(dp(36), dp(2), dp(5), 0)
                             }
-                            details.addView(label(locationStatus, 12f, if (stopCoordinates[deliveryKey] == null) muted else blue, true).apply { setPadding(0, 0, 0, 0) })
-                            details.addView(label(arrivalForecastText(deliveryKey), 11f, blue, true).apply { setPadding(0, 0, 0, 0) })
                             details.addView(label("▥  " + first.cep + "  •  " + objectCountLabel(items), 11f, ink).apply {
                                 setPadding(0, 0, 0, 0)
                                 maxLines = 1
@@ -2974,7 +2700,7 @@ class MainActivity : Activity() {
             list.addView(modernButton((if(route.id==selectedRouteId) "✓  " else "")+"Rota "+route.name,{
                 selectedRouteId=route.id;activeRoute=route
                 prefs.edit().putString("selected_route_id",route.id).apply()
-                loadDeliveriesForRoute(route.id);stopDistances.clear();userStopDistances.clear();stopOrder.clear();stopArrivalTimes.clear()
+                loadDeliveriesForRoute(route.id);stopOrder.clear()
                 dialog.dismiss();render()
                 if (deliveries.any { !it.completed }) Toast.makeText(this, "Rota selecionada. Toque em Atualizar lista para calcular a sequência.", Toast.LENGTH_LONG).show()
             },route.id==selectedRouteId),LinearLayout.LayoutParams(-1,dp(48)).apply{bottomMargin=dp(7)})
