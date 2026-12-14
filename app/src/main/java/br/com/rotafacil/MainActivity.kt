@@ -1410,10 +1410,75 @@ class MainActivity : Activity() {
             .setPositiveButton("Confirmar visita") { _, _ ->
                 val quantity = quantityInput.text.toString().toIntOrNull()
                 if (quantity == null || quantity < 0) Toast.makeText(this, "Informe uma quantidade válida.", Toast.LENGTH_LONG).show()
-                else requestFreshGpsForConfirmation { freshLocation ->
+                else requestFreshGpsForConfirmation(route) { freshLocation ->
                     confirmFixedStopWithQuantity(stop, route, quantity, freshLocation)
                 }
             }.show()
+    }
+
+    // Solicita uma amostra nova no instante da confirmação. Não usa lastKnownLocation
+    // como substituto: sem uma leitura recente e precisa, a visita não é gravada.
+    private fun requestFreshGpsForConfirmation(route: RoutePlan, onReady: (android.location.Location) -> Unit) {
+        if (!hasLocationPermission()) {
+            Toast.makeText(this, "Ative a permissão de localização para confirmar a visita.", Toast.LENGTH_LONG).show()
+            requestMapLocationPermission()
+            return
+        }
+        val manager = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
+        val providers = runCatching {
+            manager.getProviders(true).filter { provider ->
+                provider == android.location.LocationManager.GPS_PROVIDER ||
+                    provider == android.location.LocationManager.NETWORK_PROVIDER
+            }
+        }.getOrDefault(emptyList())
+        if (providers.isEmpty()) {
+            Toast.makeText(this, "Ative a localização do aparelho e tente confirmar novamente.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val requestedAt = System.currentTimeMillis()
+        val handler = Handler(Looper.getMainLooper())
+        var finished = false
+        lateinit var listener: android.location.LocationListener
+        fun finish(location: android.location.Location?) {
+            if (finished) return
+            finished = true
+            handler.removeCallbacksAndMessages(null)
+            runCatching { manager.removeUpdates(listener) }
+            if (location == null) {
+                Toast.makeText(this, "Não foi possível atualizar sua posição GPS. A visita não foi confirmada; tente novamente em um local com sinal.", Toast.LENGTH_LONG).show()
+            } else {
+                activeRoute = route
+                saveGpsSample(route.id, location)
+                onReady(location)
+            }
+        }
+        listener = object : android.location.LocationListener {
+            override fun onLocationChanged(location: android.location.Location) {
+                val age = System.currentTimeMillis() - location.time
+                val valid = location.time >= requestedAt - 1000L &&
+                    age in 0..10000L &&
+                    location.accuracy in 0f..50f &&
+                    location.latitude.isFinite() && location.longitude.isFinite() &&
+                    location.latitude in -90.0..90.0 && location.longitude in -180.0..180.0
+                if (valid) finish(location)
+            }
+            @Deprecated("Deprecated in Android")
+            override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
+            override fun onProviderEnabled(provider: String) {}
+            override fun onProviderDisabled(provider: String) {}
+        }
+        var requested = false
+        providers.forEach { provider ->
+            requested = runCatching {
+                manager.requestLocationUpdates(provider, 0L, 0f, listener, Looper.getMainLooper())
+                true
+            }.getOrDefault(requested)
+        }
+        if (!requested) {
+            finish(null)
+            return
+        }
+        handler.postDelayed({ finish(null) }, 15000L)
     }
 
     private fun confirmFixedStopWithQuantity(stop: FixedStop, route: RoutePlan, collectedObjects: Int, location: android.location.Location) {
@@ -3018,7 +3083,7 @@ class MainActivity : Activity() {
 
     private fun confirmStop(items: List<Delivery>, route: RoutePlan, delivered: Boolean = true) {
         if (items.isEmpty()) return
-        requestFreshGpsForConfirmation { freshLocation ->
+        requestFreshGpsForConfirmation(route) { freshLocation ->
             items.forEach { item -> confirmDelivery(item, route, delivered, freshLocation) }
             render()
         }
