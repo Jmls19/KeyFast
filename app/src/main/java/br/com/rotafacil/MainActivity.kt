@@ -1971,6 +1971,17 @@ class MainActivity : Activity() {
                 val initialRegion = nodes.indices.minByOrNull { directMeters(originPoint, nodes[it].point) }
                     ?.let { regionOf[it] }
 
+                // O perfil de tempo de atendimento é consultado repetidamente durante
+                // as avaliações 2-opt/Or-opt. Carrega cada endereço uma única vez
+                // por recálculo, sem alterar a média aprendida nem sua persistência.
+                val serviceMinutesCache = mutableMapOf<String, Double>()
+                fun cachedServiceMinutes(nodeIndex: Int, fallback: Double): Double {
+                    val key = nodes[nodeIndex].key
+                    return serviceMinutesCache.getOrPut(key) {
+                        learnedServiceMinutes(route.id, key, fallback)
+                    }
+                }
+
                 data class RouteScore(
                     val cost: Double, val elapsed: Double, val travel: Double,
                     val waiting: Double, val late: Double, val lateStops: Int
@@ -2003,11 +2014,11 @@ class MainActivity : Activity() {
                             waiting += waitUntilNoon
                             elapsed += waitUntilNoon
                             clock += waitUntilNoon
-                            val serviceMinutes = learnedServiceMinutes(route.id, nodes[nodeIndex].key, 10.0)
+                            val serviceMinutes = cachedServiceMinutes(nodeIndex, 10.0)
                             elapsed += serviceMinutes
                             clock += serviceMinutes
                         } else {
-                            val serviceMinutes = learnedServiceMinutes(route.id, nodes[nodeIndex].key, 5.0)
+                            val serviceMinutes = cachedServiceMinutes(nodeIndex, 5.0)
                             elapsed += serviceMinutes
                             clock += serviceMinutes
                         }
@@ -2042,7 +2053,7 @@ class MainActivity : Activity() {
                         if (!seconds.isFinite() || !distance.isFinite()) break
                         minutes += seconds / 60.0
                         meters += distance
-                        minutes += learnedServiceMinutes(route.id, nodes[next].key, if (nodes[next].fixed != null) 10.0 else 5.0)
+                        minutes += cachedServiceMinutes(next, if (nodes[next].fixed != null) 10.0 else 5.0)
                         current = next + 1
                         left.remove(next)
                     }
@@ -2224,7 +2235,7 @@ class MainActivity : Activity() {
                 var bestScore = evaluateWithRegions(order)
                 var improved = true
                 var passes = 0
-                while (improved && passes < 10 && order.size >= 3) {
+                while (improved && passes < 5 && order.size >= 3) {
                     improved = false
                     passes++
                     var bestOrder: List<Int>? = null
@@ -2253,7 +2264,7 @@ class MainActivity : Activity() {
                 // A matriz é dirigida e cada candidato respeita horários e conclusão regional.
                 var orOptPass = 0
                 var orOptImproved = true
-                while (orOptImproved && orOptPass < 6 && order.size >= 3) {
+                while (orOptImproved && orOptPass < 2 && order.size >= 3) {
                     orOptImproved = false
                     orOptPass++
                     var bestOrOptOrder: List<Int>? = null
@@ -2295,7 +2306,7 @@ class MainActivity : Activity() {
                         candidate.subList(i, j + 1).reverse()
                         alternatives.add(candidate to evaluateWithRegions(candidate).cost)
                     }
-                    for ((candidate, matrixCost) in alternatives.sortedBy { it.second }.take(16)) {
+                    for ((candidate, matrixCost) in alternatives.sortedBy { it.second }.take(5)) {
                         val pattern = runCatching { analyzeRoadPattern(candidate) }
                             .getOrDefault(RoadPattern(Int.MAX_VALUE / 4, Int.MAX_VALUE / 4))
                         val adjustedCost = matrixCost +
