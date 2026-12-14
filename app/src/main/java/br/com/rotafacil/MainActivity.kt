@@ -1005,6 +1005,76 @@ class MainActivity : Activity() {
         }), LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(3) })
         outer.addView(dataActions)
 
+        val clearActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        clearActions.addView(modernButton("Limpar período", {
+            val period = filter.selectedItemPosition.coerceIn(0, 4)
+            val spanDays = when (period) { 0 -> 7; 1 -> 30; 2 -> 90; else -> Int.MAX_VALUE }
+            val cutoff = if (period == 4) prefs.getLong("stats_counter_start_" + routeId, 0L)
+                else if (spanDays == Int.MAX_VALUE) 0L else System.currentTimeMillis() - spanDays.toLong() * 86400000L
+            val periodName = filter.selectedItem?.toString() ?: "período selecionado"
+            AlertDialog.Builder(dialogContext()).setTitle("Limpar registros do período")
+                .setMessage("Serão apagados os registros de entregas, coletas, fechamentos e amostras GPS da Rota " + routeName + " em: " + periodName + ". Os registros anteriores e os dados das outras rotas serão preservados. Esta ação não pode ser desfeita.")
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Limpar período") { _, _ ->
+                    fun filteredHistory(key: String, timeKey: String): String {
+                        val source = readHistory(key)
+                        val kept = JSONArray()
+                        for (index in 0 until source.length()) {
+                            val row = source.optJSONObject(index) ?: continue
+                            val belongs = row.optString("routeId") == routeId
+                            val timestamp = row.optLong(timeKey, 0L)
+                            if (!belongs || timestamp < cutoff) kept.put(row)
+                        }
+                        return kept.toString()
+                    }
+                    prefs.edit()
+                        .putString("delivery_confirmations", filteredHistory("delivery_confirmations", "confirmedAt"))
+                        .putString("fixed_stop_confirmations", filteredHistory("fixed_stop_confirmations", "confirmedAt"))
+                        .putString("casual_collection_confirmations", filteredHistory("casual_collection_confirmations", "confirmedAt"))
+                        .putString("daily_closings", filteredHistory("daily_closings", "closedAt"))
+                        .putString("gps_observations", filteredHistory("gps_observations", "time"))
+                        .apply()
+                    Toast.makeText(this, "Registros do período removidos.", Toast.LENGTH_LONG).show()
+                    dialog.dismiss()
+                    showReportsDialog()
+                }.show()
+        }), LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(4) })
+        clearActions.addView(modernButton("Limpar tudo", {
+            AlertDialog.Builder(dialogContext()).setTitle("Limpar todo o histórico")
+                .setMessage("Serão apagados todos os registros de relatórios da Rota " + routeName + ": entregas, coletas, fechamentos diários, amostras GPS e períodos de contagem. Rotas, roteiros, cargas e coordenadas cadastradas serão preservados. Esta ação não pode ser desfeita.")
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Limpar tudo") { _, _ ->
+                    fun withoutRoute(key: String): String {
+                        val source = readHistory(key)
+                        val kept = JSONArray()
+                        for (index in 0 until source.length()) {
+                            val row = source.optJSONObject(index) ?: continue
+                            if (row.optString("routeId") != routeId) kept.put(row)
+                        }
+                        return kept.toString()
+                    }
+                    val periods = readHistory("stats_periods")
+                    val keptPeriods = JSONArray()
+                    for (index in 0 until periods.length()) {
+                        val row = periods.optJSONObject(index) ?: continue
+                        if (row.optString("routeId") != routeId) keptPeriods.put(row)
+                    }
+                    prefs.edit()
+                        .putString("delivery_confirmations", withoutRoute("delivery_confirmations"))
+                        .putString("fixed_stop_confirmations", withoutRoute("fixed_stop_confirmations"))
+                        .putString("casual_collection_confirmations", withoutRoute("casual_collection_confirmations"))
+                        .putString("daily_closings", withoutRoute("daily_closings"))
+                        .putString("gps_observations", withoutRoute("gps_observations"))
+                        .putString("stats_periods", keptPeriods.toString())
+                        .putLong("stats_counter_start_" + routeId, System.currentTimeMillis())
+                        .apply()
+                    Toast.makeText(this, "Todo o histórico da rota foi removido.", Toast.LENGTH_LONG).show()
+                    dialog.dismiss()
+                    showReportsDialog()
+                }.show()
+        }), LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(4) })
+        outer.addView(clearActions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+
         val report = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         outer.addView(ScrollView(this).apply { isFillViewport = true; addView(report) }, LinearLayout.LayoutParams(-1, 0, 1f))
         outer.addView(modernButton("Fechar", { dialog.dismiss() }), LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(8) })
