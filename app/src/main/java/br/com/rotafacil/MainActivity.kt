@@ -1944,6 +1944,25 @@ class MainActivity : Activity() {
                         kotlin.math.sin(dLon / 2) * kotlin.math.sin(dLon / 2)
                     return 6371000.0 * 2.0 * kotlin.math.atan2(kotlin.math.sqrt(h), kotlin.math.sqrt(1.0 - h))
                 }
+                // Agrupa cada ponto de coleta com as entregas localizadas até
+                // 300 m dele. Se uma entrega estiver perto de mais de uma coleta,
+                // pertence à coleta geograficamente mais próxima.
+                // O grupo será tratado como uma única oportunidade de passagem.
+                val collectionClusterOf = IntArray(nodes.size) { -1 }
+                val fixedNodeIndexes = nodes.indices.filter { nodes[it].fixed != null }
+                fixedNodeIndexes.forEach { fixedIndex ->
+                    collectionClusterOf[fixedIndex] = fixedIndex
+                }
+                nodes.indices.filter { nodes[it].fixed == null }.forEach { deliveryIndex ->
+                    val nearestCollection = fixedNodeIndexes
+                        .map { fixedIndex -> fixedIndex to directMeters(nodes[deliveryIndex].point, nodes[fixedIndex].point) }
+                        .filter { it.second <= 300.0 }
+                        .minByOrNull { it.second }
+                    if (nearestCollection != null) {
+                        collectionClusterOf[deliveryIndex] = nearestCollection.first
+                    }
+                }
+
                 val regionParent = IntArray(nodes.size) { it }
                 fun regionRoot(value: Int): Int {
                     var root = value
@@ -2068,7 +2087,21 @@ class MainActivity : Activity() {
                     var penalty = 0.0
                     var currentMatrix = 0
                     val completedRegions = mutableSetOf<Int>()
+                    // Uma vez iniciada a passagem por um grupo de coleta, todas
+                    // as paradas desse grupo devem ser concluídas antes de sair.
+                    // Penalidade alta impede 2-opt/Or-opt de separar a coleta das
+                    // entregas próximas e provocar retorno posterior à mesma rua.
+                    val closedCollectionClusters = mutableSetOf<Int>()
+                    var activeCollectionCluster: Int? = null
                     order.forEachIndexed { position, candidate ->
+                        val candidateCluster = collectionClusterOf[candidate].takeIf { it >= 0 }
+                        if (candidateCluster != activeCollectionCluster) {
+                            activeCollectionCluster?.let { closedCollectionClusters.add(it) }
+                            if (candidateCluster != null && candidateCluster in closedCollectionClusters) {
+                                penalty += 100000.0
+                            }
+                            activeCollectionCluster = candidateCluster
+                        }
                         val candidateRegion = regionOf[candidate]
                         val currentRegion = if (position == 0) initialRegion else regionOf[order[position - 1]]
                         if (currentRegion != null && candidateRegion != currentRegion) {
@@ -2181,7 +2214,17 @@ class MainActivity : Activity() {
                     val activeRegion = if (currentIndex == 0) initialRegion else regionOf.getOrNull(currentIndex - 1)
                     val activeRegionRemaining = if (activeRegion == null) emptyList() else remaining.filter { regionOf[it] == activeRegion }
                     val regionCompletion = if (activeRegionRemaining.isNotEmpty()) estimateRegion(currentIndex, activeRegionRemaining) else null
-                    val candidateScores = remaining.mapNotNull { idx ->
+                    // Se a passagem por um grupo de coleta já começou,
+                    // prioriza todas as entregas e a coleta daquele raio antes
+                    // de permitir que o roteiro siga para outro local.
+                    val activeCollectionCluster = order.lastOrNull()
+                        ?.let { collectionClusterOf[it] }
+                        ?.takeIf { it >= 0 }
+                    val clusterRemaining = if (activeCollectionCluster != null) {
+                        remaining.filter { collectionClusterOf[it] == activeCollectionCluster }
+                    } else emptyList()
+                    val eligibleRemaining = clusterRemaining.ifEmpty { remaining }
+                    val candidateScores = eligibleRemaining.mapNotNull { idx ->
                         val seconds = row.optDouble(idx + 1, Double.NaN)
                         if (!seconds.isFinite()) return@mapNotNull null
                         val travelMinutes = seconds / 60.0
