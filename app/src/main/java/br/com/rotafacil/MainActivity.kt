@@ -9,6 +9,8 @@ import android.graphics.pdf.PdfRenderer
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.view.Gravity
 import android.view.View
@@ -462,16 +464,16 @@ class MainActivity : Activity() {
         window.statusBarColor = if (darkTheme) Color.rgb(8,12,22) else navy
         window.navigationBarColor = if (darkTheme) Color.rgb(8,12,22) else navy
         window.decorView.systemUiVisibility = 0
+        val landscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            // Mantém a área do app entre a barra de status e a navegação do Android.
-            // A cor navy preenche também a área segura superior/inferior.
+            // Respeita também as barras laterais do Android em modo paisagem.
             setBackgroundColor(navy)
             setOnApplyWindowInsetsListener { view, insets ->
                 view.setPadding(
-                    0,
+                    insets.systemWindowInsetLeft,
                     insets.systemWindowInsetTop,
-                    0,
+                    insets.systemWindowInsetRight,
                     insets.systemWindowInsetBottom
                 )
                 insets
@@ -479,7 +481,8 @@ class MainActivity : Activity() {
         }
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), 0, dp(16), dp(14))
+            val sidePadding = if (landscape) dp(8) else dp(16)
+            setPadding(sidePadding, 0, sidePadding, if (landscape) dp(6) else dp(14))
         }
         val scroll = ScrollView(this).apply {
             isFillViewport = true
@@ -1407,21 +1410,13 @@ class MainActivity : Activity() {
             .setPositiveButton("Confirmar visita") { _, _ ->
                 val quantity = quantityInput.text.toString().toIntOrNull()
                 if (quantity == null || quantity < 0) Toast.makeText(this, "Informe uma quantidade válida.", Toast.LENGTH_LONG).show()
-                else confirmFixedStopWithQuantity(stop, route, quantity)
+                else requestFreshGpsForConfirmation { freshLocation ->
+                    confirmFixedStopWithQuantity(stop, route, quantity, freshLocation)
+                }
             }.show()
     }
 
-    private fun confirmFixedStopWithQuantity(stop: FixedStop, route: RoutePlan, collectedObjects: Int) {
-        val manager = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
-        val location = runCatching {
-            manager.getProviders(true).mapNotNull { provider ->
-                runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
-            }.filter { it.accuracy <= 100f }.maxByOrNull { it.time }
-        }.getOrNull()
-        if (location == null) {
-            Toast.makeText(this, "Não foi possível obter uma posição GPS confiável. Aguarde o GPS e tente novamente.", Toast.LENGTH_LONG).show()
-            return
-        }
+    private fun confirmFixedStopWithQuantity(stop: FixedStop, route: RoutePlan, collectedObjects: Int, location: android.location.Location) {
         val history = JSONArray(prefs.getString("fixed_stop_confirmations", "[]"))
         val loadId = currentDailyLoadId()
         if (isFixedStopConfirmed(stop)) {
@@ -3022,8 +3017,11 @@ class MainActivity : Activity() {
     }
 
     private fun confirmStop(items: List<Delivery>, route: RoutePlan, delivered: Boolean = true) {
-        items.forEach { item -> confirmDelivery(item, route, delivered) }
-        render()
+        if (items.isEmpty()) return
+        requestFreshGpsForConfirmation { freshLocation ->
+            items.forEach { item -> confirmDelivery(item, route, delivered, freshLocation) }
+            render()
+        }
     }
 
     private fun statCard(title: String, value: String) = LinearLayout(this).apply {
@@ -3477,7 +3475,7 @@ class MainActivity : Activity() {
         render()
     }
 
-    private fun confirmDelivery(item: Delivery, route: RoutePlan, delivered: Boolean = true) {
+    private fun confirmDelivery(item: Delivery, route: RoutePlan, delivered: Boolean = true, freshLocation: android.location.Location) {
         // A confirmação aprende a posição GPS somente quando ainda não existe
         // coordenada marcada para este endereço; referências conhecidas são imutáveis.
         val confirmations = JSONArray(prefs.getString("delivery_confirmations", "[]"))
@@ -3495,12 +3493,11 @@ class MainActivity : Activity() {
             ?: stopCoordinates[legacyKey]
         // Só aprende uma coordenada nova quando há um GPS recente e preciso.
         // Um ponto já marcado/aprendido nunca é substituído pela posição de outra visita.
-        val confirmationFix = if (alreadyKnownPoint == null) {
-            latestFreshRouteLocation(route.id, 15000L)?.takeIf { fix ->
-                fix.accuracy in 0f..50f && fix.latitude.isFinite() && fix.longitude.isFinite() &&
-                    fix.latitude in -90.0..90.0 && fix.longitude in -180.0..180.0
-            }?.let { it.latitude to it.longitude }
-        } else null
+        val confirmationFix = if (alreadyKnownPoint == null &&
+            freshLocation.accuracy in 0f..50f &&
+            freshLocation.latitude.isFinite() && freshLocation.longitude.isFinite() &&
+            freshLocation.latitude in -90.0..90.0 && freshLocation.longitude in -180.0..180.0
+        ) freshLocation.latitude to freshLocation.longitude else null
         val learnedPoint = alreadyKnownPoint ?: confirmationFix
         if (learnedPoint != null) {
             stopCoordinates[key] = learnedPoint
@@ -3533,13 +3530,14 @@ class MainActivity : Activity() {
             .put("referenceEnd", route.endStreet + ", " + route.endNumber + ", " + route.endCep)
         // Só grava amostra GPS na confirmação que realmente aprendeu um ponto novo.
         if (alreadyKnownPoint == null && confirmationFix != null) {
-            val accuracy = latestFreshRouteLocation(route.id, 15000L)?.accuracy?.toDouble() ?: 50.0
+            val accuracy = freshLocation.accuracy.toDouble()
             confirmationRecord.put("latitude", confirmationFix.first)
                 .put("longitude", confirmationFix.second)
                 .put("accuracy", accuracy)
         }
         confirmations.put(confirmationRecord)
         finishStopService(route, key)
+        saveGpsSample(route.id, freshLocation)
         val index = deliveries.indexOfFirst { it.id == item.id }
         if (index >= 0) deliveries[index] = deliveries[index].copy(completed = true, notDelivered = !delivered)
         prefs.edit().putString("delivery_confirmations", confirmations.toString()).apply()
