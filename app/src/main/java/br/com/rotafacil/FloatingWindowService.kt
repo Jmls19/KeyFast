@@ -5,18 +5,21 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.IBinder
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
-import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 
 class FloatingWindowService : Service() {
     private var windowManager: WindowManager? = null
@@ -30,7 +33,30 @@ class FloatingWindowService : Service() {
     private var touchX = 0f
     private var touchY = 0f
 
+    private val navy = Color.rgb(8, 43, 75)
+    private val blue = Color.rgb(0, 103, 190)
+    private val green = Color.rgb(16, 164, 55)
+    private val amber = Color.rgb(190, 125, 20)
+    private val red = Color.rgb(190, 45, 45)
+    private val ink = Color.rgb(35, 45, 60)
+    private val muted = Color.rgb(105, 119, 137)
+
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
+
+    private fun rounded(color: Int, radius: Int): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(radius).toFloat()
+        }
+
+    private fun label(value: String, size: Float, color: Int, bold: Boolean = false): TextView =
+        TextView(this).apply {
+            text = value
+            textSize = size
+            setTextColor(color)
+            typeface = Typeface.create("sans-serif", if (bold) Typeface.BOLD else Typeface.NORMAL)
+            includeFontPadding = false
+        }
 
     override fun onCreate() {
         super.onCreate()
@@ -59,20 +85,39 @@ class FloatingWindowService : Service() {
         sendBroadcast(intent)
     }
 
-    private fun makeButton(text: String, color: Int, action: () -> Unit): Button =
-        Button(this).apply {
-            this.text = text
-            textSize = 10f
-            isAllCaps = false
-            setTextColor(Color.WHITE)
-            setBackgroundColor(color)
-            minWidth = 0
-            minimumWidth = 0
-            minHeight = dp(34)
-            minimumHeight = dp(34)
-            setPadding(dp(5), 0, dp(5), 0)
+    private fun actionButton(kind: String, color: Int, description: String, action: () -> Unit): FrameLayout =
+        FrameLayout(this).apply {
+            background = rounded(color, 10)
+            contentDescription = description
+            isClickable = true
+            isFocusable = true
+            addView(ImageView(this@FloatingWindowService).apply {
+                setImageDrawable(ConsistentActionIconDrawable(kind))
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setPadding(dp(7), dp(7), dp(7), dp(7))
+            }, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
             setOnClickListener { action() }
         }
+
+    private fun abbreviateStreet(value: String): String {
+        var result = value.trim().replace(Regex("\\s+"), " ")
+        listOf(
+            "Avenida" to "Av.", "Rua" to "R.", "Travessa" to "Tv.",
+            "Estrada" to "Est.", "Rodovia" to "Rod.", "Praça" to "Pç.",
+            "Alameda" to "Al.", "Largo" to "Lg.", "Viela" to "Vl.",
+            "Conjunto" to "Cj.", "Servidão" to "Serv."
+        ).forEach { (full, short) ->
+            result = result.replace(Regex("(?i)^" + Regex.escape(full) + "\\b"), short)
+        }
+        return result
+    }
+
+    private fun objectCountLabel(items: List<JSONObject>): String {
+        val counts = items.groupingBy { it.optString("sourceLoadId").ifBlank { "carga-anterior" } }.eachCount()
+        val total = items.size
+        return if (counts.size > 1) counts.values.sortedDescending().joinToString("+") + " / " + total + " objetos"
+        else "$total " + if (total == 1) "objeto" else "objetos"
+    }
 
     private fun renderWindow() {
         val prefs = getSharedPreferences("rota_facil_data", MODE_PRIVATE)
@@ -83,35 +128,43 @@ class FloatingWindowService : Service() {
             val item = deliveries.optJSONObject(i) ?: continue
             if (item.optBoolean("completed", false)) continue
             val key = listOf(item.optString("address"), item.optString("number"), item.optString("cep"))
-                .joinToString("|") { it.trim().lowercase() }
+                .joinToString("|") { it.trim().lowercase(Locale.ROOT) }
             grouped.getOrPut(key) { mutableListOf() }.add(item)
         }
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(7), dp(5), dp(7), dp(6))
-            setBackgroundColor(Color.rgb(13, 35, 59))
-            elevation = dp(9).toFloat()
+            setPadding(dp(9), dp(7), dp(9), dp(8))
+            background = rounded(Color.rgb(13, 35, 59), 19)
+            elevation = dp(10).toFloat()
         }
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(5), dp(2), dp(3), dp(5))
+            setPadding(dp(5), dp(1), dp(2), dp(6))
         }
-        val title = TextView(this).apply {
-            text = "ROTA FÁCIL  •  JANELA"
-            textSize = 12f
+        val titleBlock = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        titleBlock.addView(label("Rota Fácil", 14f, Color.WHITE, true))
+        titleBlock.addView(label("PRÓXIMAS PARADAS", 9f, Color.rgb(190, 211, 232), true))
+        header.addView(titleBlock, LinearLayout.LayoutParams(0, -2, 1f))
+        val collapse = TextView(this).apply {
+            text = if (collapsed) "＋" else "−"
+            textSize = 20f
+            gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
-            setTypeface(typeface, Typeface.BOLD)
-            setPadding(dp(5), dp(5), 0, dp(5))
+            background = rounded(blue, 10)
+            contentDescription = if (collapsed) "Expandir janela" else "Recolher janela"
+            setOnClickListener {
+                collapsed = !collapsed
+                body?.visibility = if (collapsed) View.GONE else View.VISIBLE
+                collapse.text = if (collapsed) "＋" else "−"
+                params?.height = if (collapsed) dp(49) else dp(258)
+                panel?.let { view -> runCatching { windowManager?.updateViewLayout(view, params) } }
+            }
         }
-        header.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
-        val collapse = makeButton(if (collapsed) "＋" else "－", Color.rgb(0, 103, 190)) {
-            collapsed = !collapsed
-            body?.visibility = if (collapsed) View.GONE else View.VISIBLE
-            collapseLabelUpdate()
-        }
-        header.addView(collapse, LinearLayout.LayoutParams(dp(38), dp(32)))
+        header.addView(collapse, LinearLayout.LayoutParams(dp(36), dp(32)))
         header.setOnTouchListener { _, event ->
             val p = params ?: return@setOnTouchListener false
             when (event.action) {
@@ -132,47 +185,65 @@ class FloatingWindowService : Service() {
             }
         }
         root.addView(header)
+
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         grouped.values.take(3).forEach { items ->
             val first = items.first()
             val ids = items.map { it.optString("id") }.filter { it.isNotBlank() }
-            val address = (first.optString("address") + ", " + first.optString("number"))
-                .trim().trim(',')
-            val row = LinearLayout(this).apply {
+            val addressRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(5), dp(3), dp(3), dp(3))
-                setBackgroundColor(Color.rgb(27, 48, 72))
             }
-            row.addView(TextView(this).apply {
-                text = address.ifBlank { "Endereço para revisar" }
-                textSize = 12f
-                setTextColor(Color.WHITE)
-                setTypeface(typeface, Typeface.BOLD)
+            addressRow.addView(label(abbreviateStreet(first.optString("address").ifBlank { "Endereço a revisar" }), 12f, Color.WHITE, true).apply {
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
-            }, LinearLayout.LayoutParams(0, dp(38), 1f))
-            row.addView(makeButton("✓", Color.rgb(16, 164, 55)) {
-                sendAction("br.com.rotafacil.FLOAT_CONFIRM", ids)
-            }, LinearLayout.LayoutParams(dp(38), dp(34)).apply { leftMargin = dp(3) })
-            row.addView(makeButton("↗", Color.rgb(35, 61, 96)) {
-                sendAction("br.com.rotafacil.FLOAT_NAVIGATE", ids)
-            }, LinearLayout.LayoutParams(dp(38), dp(34)).apply { leftMargin = dp(3) })
-            if (first.optBoolean("hasCoordinates", false)) {
-                row.addView(makeButton("GPS", Color.rgb(190, 125, 20)) {
-                    sendAction("br.com.rotafacil.FLOAT_REPLACE", ids)
-                }, LinearLayout.LayoutParams(dp(43), dp(34)).apply { leftMargin = dp(3) })
+            }, LinearLayout.LayoutParams(0, dp(22), 1f))
+            val number = first.optString("number").ifBlank { "S/N" }
+            addressRow.addView(label(number, 11f, navy, true).apply {
+                background = rounded(Color.rgb(231, 238, 255), 7)
+                setPadding(dp(6), dp(3), dp(6), dp(3))
+                maxLines = 1
+            }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(5) })
+
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(7), dp(5), dp(6), dp(5))
+                background = rounded(Color.rgb(27, 48, 72), 13)
             }
-            row.addView(makeButton("×", Color.rgb(175, 45, 45)) {
+            val details = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            details.addView(addressRow)
+            details.addView(label(objectCountLabel(items), 10f, Color.rgb(190, 211, 232)).apply {
+                setPadding(0, dp(3), 0, 0)
+                maxLines = 1
+            })
+            card.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
+            val buttons = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            buttons.addView(actionButton("confirm", green, "Confirmar visita") {
+                sendAction("br.com.rotafacil.FLOAT_CONFIRM", ids)
+            }, LinearLayout.LayoutParams(dp(30), dp(32)).apply { leftMargin = dp(3) })
+            buttons.addView(actionButton("navigate", blue, "Navegar") {
+                sendAction("br.com.rotafacil.FLOAT_NAVIGATE", ids)
+            }, LinearLayout.LayoutParams(dp(30), dp(32)).apply { leftMargin = dp(3) })
+            if (items.any { it.optBoolean("hasCoordinates", false) }) {
+                buttons.addView(actionButton("edit", amber, "Substituir coordenadas") {
+                    sendAction("br.com.rotafacil.FLOAT_REPLACE", ids)
+                }, LinearLayout.LayoutParams(dp(30), dp(32)).apply { leftMargin = dp(3) })
+            }
+            buttons.addView(actionButton("delete", red, "Excluir parada") {
                 sendAction("br.com.rotafacil.FLOAT_DELETE", ids)
-            }, LinearLayout.LayoutParams(dp(34), dp(34)).apply { leftMargin = dp(3) })
-            list.addView(row, LinearLayout.LayoutParams(-1, dp(43)).apply { bottomMargin = dp(4) })
+            }, LinearLayout.LayoutParams(dp(30), dp(32)).apply { leftMargin = dp(3) })
+            card.addView(buttons)
+            list.addView(card, LinearLayout.LayoutParams(-1, dp(58)).apply { bottomMargin = dp(5) })
         }
         if (grouped.isEmpty()) {
-            list.addView(TextView(this).apply {
-                text = "Nenhuma parada pendente."
-                textSize = 12f
-                setTextColor(Color.WHITE)
+            list.addView(label("Nenhuma parada pendente.", 12f, Color.WHITE).apply {
                 setPadding(dp(7), dp(8), dp(7), dp(8))
             })
         }
@@ -182,12 +253,12 @@ class FloatingWindowService : Service() {
         }
         body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(scroll, LinearLayout.LayoutParams(-1, dp(145)))
+            addView(scroll, LinearLayout.LayoutParams(-1, dp(190)))
             visibility = if (collapsed) View.GONE else View.VISIBLE
         }
         root.addView(body)
-        val width = (resources.displayMetrics.widthPixels * 0.96f).toInt()
-        val height = if (collapsed) dp(47) else dp(218)
+        val width = (resources.displayMetrics.widthPixels * 0.97f).toInt()
+        val height = if (collapsed) dp(49) else dp(258)
         val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
             else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
         val newParams = params ?: WindowManager.LayoutParams(
@@ -202,15 +273,6 @@ class FloatingWindowService : Service() {
         if (old != null) runCatching { windowManager?.removeView(old) }
         panel = root
         runCatching { windowManager?.addView(root, newParams) }
-    }
-
-    private fun collapseLabelUpdate() {
-        // A janela é redesenhada apenas quando o estado de recolhimento muda.
-        val p = params ?: return
-        p.height = if (collapsed) dp(47) else dp(218)
-        runCatching { windowManager?.updateViewLayout(panel, p) }
-        val button = (panel?.getChildAt(0) as? LinearLayout)?.getChildAt(1) as? Button
-        button?.text = if (collapsed) "＋" else "－"
     }
 
     override fun onDestroy() {
