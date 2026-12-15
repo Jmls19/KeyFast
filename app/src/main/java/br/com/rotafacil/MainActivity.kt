@@ -1239,6 +1239,39 @@ class MainActivity : Activity() {
         else { prefs.edit().putBoolean("location_enabled",true).apply(); showSettingsDialog() }
     }
 
+    private fun clearCurrentLoad() {
+        val route = routes.firstOrNull { it.id == selectedRouteId }
+        if (route == null) {
+            Toast.makeText(this, "Selecione um roteiro primeiro.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (deliveries.isEmpty()) {
+            Toast.makeText(this, "A carga atual já está vazia.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        AlertDialog.Builder(dialogContext())
+            .setTitle("Limpar carga atual?")
+            .setMessage("Os objetos desta lista serão removidos da carga selecionada. Coordenadas aprendidas, confirmações e histórico geográfico serão preservados.")
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Limpar carga") { _, _ ->
+                deliveries.clear()
+                stopOrder.clear()
+                appendNextLoad = false
+                importRouteId = null
+                prefs.edit()
+                    .remove("append_next_load")
+                    .remove("append_target_route_id")
+                    .remove("route_plan_cache_" + route.id)
+                    .remove("route_recalc_pending_" + route.id)
+                    .putString("loaded_route_id", route.id)
+                    .apply()
+                saveData()
+                render()
+                Toast.makeText(this, "Carga atual limpa. O aprendizado geográfico foi preservado.", Toast.LENGTH_LONG).show()
+            }
+            .show()
+    }
+
     private fun chooseNewLoad() {
         val routeId = selectedRouteId ?: run { Toast.makeText(this, "Selecione um roteiro primeiro.", Toast.LENGTH_LONG).show(); return }
         showStyledMenu("+ Carga", listOf("Adicionar PDF à carga atual", "Adicionar lista colada à carga atual")) { which ->
@@ -2413,10 +2446,15 @@ class MainActivity : Activity() {
                 }
                 prefs.edit().putString("stop_coordinates", cacheJson.toString())
                     .remove("route_recalc_pending_" + route.id).apply()
-                saveRoutePlanCache(route.id)
+                val calculatedStopOrder = order.mapIndexed { sequence, nodeIndex ->
+                    nodes[nodeIndex].key to sequence
+                }.toMap()
 
                 runOnUiThread {
                     distanceLookupRunning = false
+                    stopOrder.clear()
+                    stopOrder.putAll(calculatedStopOrder)
+                    saveRoutePlanCache(route.id)
                     render()
                     val routeMessage = when {
                         roadPattern.repeated == 0 && roadPattern.prematureAnchorPassages == 0 ->
@@ -2778,12 +2816,13 @@ class MainActivity : Activity() {
             routesPageDialog()
         }
         shortcut("▣", "Carga", navy) {
-            val options = arrayOf("Carregar PDF", "Colar lista", "+ Carga")
+            val options = arrayOf("Carregar PDF", "Colar lista", "+ Carga", "Limpar carga")
             showStyledMenu("Carga", options.toList()) { which ->
                 when (which) {
                     0 -> if (selectedRouteId == null) addRoute() else choosePdf(selectedRouteId)
                     1 -> if (selectedRouteId == null) addRoute() else pasteDeliveriesDialog()
                     2 -> chooseNewLoad()
+                    3 -> clearCurrentLoad()
                 }
             }
         }
@@ -2816,7 +2855,7 @@ class MainActivity : Activity() {
     }
 
     private fun showLoadMenu() {
-        showStyledMenu("Carga",listOf("Carregar PDF","Colar Lista","+ Carga")) { which ->
+        showStyledMenu("Carga",listOf("Carregar PDF","Colar Lista","+ Carga","Limpar carga")) { which ->
             when(which) {
                 0 -> { appendNextLoad = false; prefs.edit().remove("append_next_load").remove("append_target_route_id").apply(); choosePdf(selectedRouteId) }
                 1 -> { appendNextLoad = false; prefs.edit().remove("append_next_load").remove("append_target_route_id").apply(); pasteDeliveriesDialog() }
@@ -2826,6 +2865,7 @@ class MainActivity : Activity() {
                     selectedRouteId?.let { prefs.edit().putBoolean("append_next_load", true).putString("append_target_route_id", it).apply() }
                     choosePdf(selectedRouteId)
                 }
+                3 -> clearCurrentLoad()
             }
         }
     }
