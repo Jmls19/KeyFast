@@ -174,6 +174,7 @@ class MainActivity : Activity() {
         }
     }
     @Volatile private var distanceLookupRunning = false
+    @Volatile private var routeGpsRefreshPending = false
     private fun saveRoutePlanCache(routeId: String) {
         val orderJson = JSONObject()
         stopOrder.forEach { (key, value) -> orderJson.put(key, value) }
@@ -1712,9 +1713,64 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun refreshStopDistances() {
-        if (distanceLookupRunning) {
-            Toast.makeText(this, "Já estou recalculando a rota.", Toast.LENGTH_SHORT).show()
+    // A atualização manual exige uma leitura GPS obtida depois do toque.
+    // Não reutiliza lastKnownLocation nem observações antigas como origem do novo circuito.
+    private fun requestFreshGpsForRoute(route: RoutePlan, onReady: (android.location.Location?) -> Unit) {
+        if (!hasLocationPermission()) {
+            Toast.makeText(this, "Ative a permissão de localização para atualizar a rota.", Toast.LENGTH_LONG).show()
+            onReady(null)
+            return
+        }
+        val manager = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
+        val providers = runCatching {
+            manager.getProviders(true).filter { it == android.location.LocationManager.GPS_PROVIDER || it == android.location.LocationManager.NETWORK_PROVIDER }
+        }.getOrDefault(emptyList())
+        if (providers.isEmpty()) {
+            Toast.makeText(this, "Localização desativada. Não foi possível atualizar a rota.", Toast.LENGTH_LONG).show()
+            onReady(null)
+            return
+        }
+        val requestedAt = System.currentTimeMillis()
+        val handler = Handler(Looper.getMainLooper())
+        var finished = false
+        lateinit var listener: android.location.LocationListener
+        fun finish(location: android.location.Location?) {
+            if (finished) return
+            finished = true
+            handler.removeCallbacksAndMessages(null)
+            runCatching { manager.removeUpdates(listener) }
+            onReady(location)
+        }
+        listener = object : android.location.LocationListener {
+            override fun onLocationChanged(location: android.location.Location) {
+                val age = System.currentTimeMillis() - location.time
+                val valid = location.time >= requestedAt - 1000L && age in 0..10000L &&
+                    location.accuracy in 0f..50f && location.latitude.isFinite() && location.longitude.isFinite() &&
+                    location.latitude in -90.0..90.0 && location.longitude in -180.0..180.0
+                if (valid) finish(location)
+            }
+            @Deprecated("Deprecated in Android")
+            override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
+            override fun onProviderEnabled(provider: String) {}
+            override fun onProviderDisabled(provider: String) {}
+        }
+        var requested = false
+        providers.forEach { provider ->
+            requested = runCatching {
+                manager.requestLocationUpdates(provider, 0L, 0f, listener, Looper.getMainLooper())
+                true
+            }.getOrDefault(requested)
+        }
+        if (!requested) {
+            finish(null)
+            return
+        }
+        handler.postDelayed({ finish(null) }, 15000L)
+    }
+
+    private fun refreshStopDistances(freshGpsLocation: android.location.Location? = null, gpsRequestCompleted: Boolean = false) {
+        if (distanceLookupRunning || routeGpsRefreshPending) {
+            Toast.makeText(this, "A atualização da rota já está em andamento.", Toast.LENGTH_SHORT).show()
             return
         }
         val route = routes.firstOrNull { it.id == selectedRouteId } ?: routes.firstOrNull()
@@ -1760,15 +1816,29 @@ class MainActivity : Activity() {
 
         // Captura a posição atual antes do cálculo. Posição antiga não deve gerar
         // uma distância enganosa; nesse caso os cartões mostrarão "indisponível".
-        val userOrigin = if (prefs.getBoolean("location_enabled", true) && hasLocationPermission()) {
-            latestFreshRouteLocation(route.id)?.takeIf { location ->
-                location.accuracy in 0f..100f && location.latitude.isFinite() &&
-                    location.longitude.isFinite() && location.latitude in -90.0..90.0 &&
-                    location.longitude in -180.0..180.0
+        if (useGpsAsOrigin && !gpsRequestCompleted) {
+            routeGpsRefreshPending = true
+            Toast.makeText(this, "Obtendo uma nova posição GPS para reorganizar a rota...", Toast.LENGTH_SHORT).show()
+            requestFreshGpsForRoute(route) { freshLocation ->
+                routeGpsRefreshPending = false
+                if (freshLocation == null) {
+                    Toast.makeText(this, "Não recebi uma posição GPS nova e precisa. A lista não foi alterada.", Toast.LENGTH_LONG).show()
+                    return@requestFreshGpsForRoute
+                }
+                saveGpsSample(route.id, freshLocation)
+                refreshStopDistances(freshLocation, true)
+            }
+            return
+        }
+        val userOrigin = if (useGpsAsOrigin) {
+            freshGpsLocation?.takeIf { location ->
+                location.accuracy in 0f..50f && location.time >= System.currentTimeMillis() - 10000L &&
+                    location.latitude.isFinite() && location.longitude.isFinite() &&
+                    location.latitude in -90.0..90.0 && location.longitude in -180.0..180.0
             }?.let { it.latitude to it.longitude }
         } else null
         if (useGpsAsOrigin && userOrigin == null) {
-            Toast.makeText(this, "Aguardando uma posição GPS atual para atualizar a rota. Tente novamente quando o sinal estiver disponível.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "A posição GPS recebida perdeu a validade. Toque em Atualizar lista novamente.", Toast.LENGTH_LONG).show()
             return
         }
         distanceLookupRunning = true
