@@ -270,13 +270,13 @@ class MainActivity : Activity() {
         val sample = (0 until samples.length()).mapNotNull { samples.optJSONObject(it) }
             .filter { it.optString("routeId") == routeId }
             .maxByOrNull { it.optLong("time") } ?: return null
-        val time = sample.optLong("time")
-        if (time <= 0L || System.currentTimeMillis() - time !in 0..20000L) return null
+        val sampleTime = sample.optLong("time")
+        if (sampleTime <= 0L || System.currentTimeMillis() - sampleTime !in 0..20000L) return null
         return android.location.Location("rota-facil").apply {
             latitude = sample.optDouble("lat", 0.0)
             longitude = sample.optDouble("lon", 0.0)
             accuracy = sample.optDouble("accuracy", 999.0).toFloat()
-            time = sample.optLong("time")
+            this.time = sampleTime
             if (sample.has("speed")) speed = sample.optDouble("speed", 0.0).toFloat()
             if (sample.has("bearing")) bearing = sample.optDouble("bearing", 0.0).toFloat()
         }
@@ -289,8 +289,6 @@ class MainActivity : Activity() {
             view.text = "Aguardando posição GPS atualizada…"
             return
         }
-        liveGpsSequence++
-        val sequence = liveGpsSequence
         val accuracyText = if (location.hasAccuracy()) "±${location.accuracy.toInt()} m" else "precisão indisponível"
         val ageSeconds = ((System.currentTimeMillis() - location.time).coerceAtLeast(0L) / 1000L)
         val status = if (ageSeconds <= 8L) "GPS ao vivo" else "GPS atualizado há ${ageSeconds}s"
@@ -304,6 +302,8 @@ class MainActivity : Activity() {
         if (location.accuracy <= 100f && !reverseGeocodeRunning &&
             (previous == null || movedMeters >= 25f || elapsed >= 12000L)) {
             reverseGeocodeRunning = true
+            liveGpsSequence++
+            val sequence = liveGpsSequence
             lastReverseGeocodeLocation = android.location.Location(location)
             lastReverseGeocodeAt = System.currentTimeMillis()
             Thread {
@@ -323,7 +323,9 @@ class MainActivity : Activity() {
                 }.getOrNull().orEmpty()
                 runOnUiThread {
                     reverseGeocodeRunning = false
-                    if (sequence == liveGpsSequence && liveLocationTextView === view && !isFinishing) {
+                    val newestLocation = latestLiveGpsLocation(routeId)
+                    val resultStillRelevant = newestLocation == null || newestLocation.distanceTo(location) <= 35f
+                    if (sequence == liveGpsSequence && resultStillRelevant && liveLocationTextView === view && !isFinishing) {
                         if (street.isNotBlank()) {
                             val current = latestLiveGpsLocation(routeId)
                             val currentStatus = if (current != null) {
