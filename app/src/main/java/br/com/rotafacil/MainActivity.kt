@@ -173,6 +173,19 @@ class MainActivity : Activity() {
             }
         }
     }
+    private var liveLocationTextView: TextView? = null
+    private val liveGpsHandler = Handler(Looper.getMainLooper())
+    @Volatile private var reverseGeocodeRunning = false
+    private var lastReverseGeocodeLocation: android.location.Location? = null
+    private var lastReverseGeocodeAt = 0L
+    private var liveGpsSequence = 0L
+    private val liveGpsReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val routeId = intent?.getStringExtra("route_id") ?: return
+            if (routeId != selectedRouteId) return
+            updateLiveGpsHeader(routeId)
+        }
+    }
     @Volatile private var distanceLookupRunning = false
     @Volatile private var routeGpsRefreshPending = false
     private fun saveRoutePlanCache(routeId: String) {
@@ -251,6 +264,83 @@ class MainActivity : Activity() {
         return ageText + accuracyText + if (ageMinutes >= 10) " • sinal antigo" else ""
     }
 
+    private fun latestLiveGpsLocation(routeId: String?): android.location.Location? {
+        if (routeId.isNullOrBlank()) return null
+        val samples = JSONArray(prefs.getString("gps_observations", "[]"))
+        val sample = (0 until samples.length()).mapNotNull { samples.optJSONObject(it) }
+            .filter { it.optString("routeId") == routeId }
+            .maxByOrNull { it.optLong("time") } ?: return null
+        val time = sample.optLong("time")
+        if (time <= 0L || System.currentTimeMillis() - time !in 0..20000L) return null
+        return android.location.Location("rota-facil").apply {
+            latitude = sample.optDouble("lat", 0.0)
+            longitude = sample.optDouble("lon", 0.0)
+            accuracy = sample.optDouble("accuracy", 999.0).toFloat()
+            time = sample.optLong("time")
+            if (sample.has("speed")) speed = sample.optDouble("speed", 0.0).toFloat()
+            if (sample.has("bearing")) bearing = sample.optDouble("bearing", 0.0).toFloat()
+        }
+    }
+
+    private fun updateLiveGpsHeader(routeId: String?) {
+        val view = liveLocationTextView ?: return
+        val location = latestLiveGpsLocation(routeId)
+        if (location == null) {
+            view.text = "Aguardando posição GPS atualizada…"
+            return
+        }
+        liveGpsSequence++
+        val sequence = liveGpsSequence
+        val accuracyText = if (location.hasAccuracy()) "±${location.accuracy.toInt()} m" else "precisão indisponível"
+        val ageSeconds = ((System.currentTimeMillis() - location.time).coerceAtLeast(0L) / 1000L)
+        val status = if (ageSeconds <= 8L) "GPS ao vivo" else "GPS atualizado há ${ageSeconds}s"
+        val existingStreet = view.text.toString().substringBefore("\n").takeIf {
+            it.isNotBlank() && !it.startsWith("Aguardando") && !it.startsWith("GPS") && !it.startsWith("Identificando")
+        }
+        view.text = (existingStreet ?: "Identificando rua…") + "\n" + status + " • $accuracyText"
+        val previous = lastReverseGeocodeLocation
+        val movedMeters = previous?.distanceTo(location) ?: Float.MAX_VALUE
+        val elapsed = System.currentTimeMillis() - lastReverseGeocodeAt
+        if (location.accuracy <= 100f && !reverseGeocodeRunning &&
+            (previous == null || movedMeters >= 25f || elapsed >= 12000L)) {
+            reverseGeocodeRunning = true
+            lastReverseGeocodeLocation = android.location.Location(location)
+            lastReverseGeocodeAt = System.currentTimeMillis()
+            Thread {
+                val street = runCatching {
+                    @Suppress("DEPRECATION")
+                    android.location.Geocoder(this, Locale("pt", "BR"))
+                        .getFromLocation(location.latitude, location.longitude, 1)
+                        ?.firstOrNull()?.let { result ->
+                            val road = result.thoroughfare?.takeIf { it.isNotBlank() }
+                            val number = result.subThoroughfare?.takeIf { it.isNotBlank() }
+                            when {
+                                road != null && number != null -> "$road, $number"
+                                road != null -> road
+                                else -> result.getAddressLine(0).orEmpty()
+                            }
+                        }
+                }.getOrNull().orEmpty()
+                runOnUiThread {
+                    reverseGeocodeRunning = false
+                    if (sequence == liveGpsSequence && liveLocationTextView === view && !isFinishing) {
+                        if (street.isNotBlank()) {
+                            val current = latestLiveGpsLocation(routeId)
+                            val currentStatus = if (current != null) {
+                                val age = ((System.currentTimeMillis() - current.time).coerceAtLeast(0L) / 1000L)
+                                val acc = if (current.hasAccuracy()) "±${current.accuracy.toInt()} m" else "precisão indisponível"
+                                (if (age <= 8L) "GPS ao vivo" else "GPS atualizado há ${age}s") + " • $acc"
+                            } else "GPS aguardando atualização"
+                            view.text = street + "\n" + currentStatus
+                        }
+                    }
+                    liveGpsHandler.removeCallbacksAndMessages(null)
+                    liveGpsHandler.postDelayed({ updateLiveGpsHeader(routeId) }, 2500L)
+                }
+            }.start()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         PDFBoxResourceLoader.init(applicationContext)
@@ -268,6 +358,9 @@ class MainActivity : Activity() {
         }
         if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(floatingActionReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         else @Suppress("DEPRECATION") registerReceiver(floatingActionReceiver, filter)
+        val gpsFilter = android.content.IntentFilter("br.com.rotafacil.GPS_LOCATION_UPDATED")
+        if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(liveGpsReceiver, gpsFilter, Context.RECEIVER_NOT_EXPORTED)
+        else @Suppress("DEPRECATION") registerReceiver(liveGpsReceiver, gpsFilter)
         handleSharedGoogleMapsIntent(intent)
         render()
     }
@@ -280,6 +373,9 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(floatingActionReceiver) }
+        runCatching { unregisterReceiver(liveGpsReceiver) }
+        liveGpsHandler.removeCallbacksAndMessages(null)
+        liveLocationTextView = null
         super.onDestroy()
     }
 
@@ -2609,13 +2705,14 @@ class MainActivity : Activity() {
         val locationText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         locationText.addView(label("Minha localização", 14f, ink, true).apply { setPadding(0, 0, 0, 0) })
         val currentAddress = label(
-            if (hasLocationPermission()) gpsFreshnessLabel(selectedRouteId) else "Toque em Posição GPS para ativar o GPS",
+            if (hasLocationPermission()) "Aguardando posição GPS atualizada…" else "Toque em Posição GPS para ativar o GPS",
             11f, navy
         ).apply {
             setPadding(0, 0, 0, 0)
             maxLines = 3
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
+        liveLocationTextView = currentAddress
         locationText.addView(currentAddress)
         locationPanel.addView(locationText, LinearLayout.LayoutParams(0, -2, 1f))
         val locationActions = LinearLayout(this).apply {
@@ -2645,28 +2742,7 @@ class MainActivity : Activity() {
             }, LinearLayout.LayoutParams(dp(96), dp(44)).apply { leftMargin = dp(5) })
         }
         locationPanel.addView(locationActions)
-        if (hasLocationPermission()) {
-            val lastLocation = currentDeviceLocation()
-            if (lastLocation != null) {
-                Thread {
-                    val address = runCatching {
-                        @Suppress("DEPRECATION")
-                        android.location.Geocoder(this, Locale("pt", "BR"))
-                            .getFromLocation(lastLocation.latitude, lastLocation.longitude, 1)
-                            ?.firstOrNull()?.let { result ->
-                                listOfNotNull(result.thoroughfare, result.subThoroughfare)
-                                    .filter { it.isNotBlank() }.joinToString(", ")
-                                    .ifBlank { result.getAddressLine(0).orEmpty() }
-                            }
-                    }.getOrNull().orEmpty()
-                    runOnUiThread {
-                        currentAddress.text = address.ifBlank { "GPS ativo • endereço indisponível" } + "\n" + gpsFreshnessLabel(selectedRouteId)
-                    }
-                }.start()
-            } else {
-                currentAddress.text = "GPS ativo • toque em Atualizar\n" + gpsFreshnessLabel(selectedRouteId)
-            }
-        }
+        if (hasLocationPermission()) updateLiveGpsHeader(selectedRouteId)
         content.addView(locationPanel, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(5) })
 
         val pending = deliveries.filter { !it.completed }
