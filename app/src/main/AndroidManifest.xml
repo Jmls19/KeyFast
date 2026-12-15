@@ -5,6 +5,7 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <application
         android:allowBackup="true"
         android:icon="@drawable/rota_facil_logo"
@@ -33,5 +34,6 @@
                 android:resource="@xml/file_paths" />
         </provider>
         <service android:name=".GpsLearningService" android:exported="false" android:foregroundServiceType="location" />
+        <service android:name=".FloatingWindowService" android:exported="false" />
     </application>
 </manifest>
