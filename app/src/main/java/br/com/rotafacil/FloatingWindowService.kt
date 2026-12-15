@@ -125,7 +125,7 @@ class FloatingWindowService : Service() {
                 MotionEvent.ACTION_MOVE -> {
                     p.x = startX + (event.rawX - touchX).toInt()
                     p.y = startY + (event.rawY - touchY).toInt()
-                    runCatching { windowManager?.updateViewLayout(panel, p) }
+                    panel?.let { view -> runCatching { windowManager?.updateViewLayout(view, p) } }
                     true
                 }
                 else -> false
