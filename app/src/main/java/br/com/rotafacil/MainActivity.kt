@@ -2455,6 +2455,7 @@ class MainActivity : Activity() {
                     stopOrder.clear()
                     stopOrder.putAll(calculatedStopOrder)
                     saveRoutePlanCache(route.id)
+                    saveData()
                     render()
                     val routeMessage = when {
                         roadPattern.repeated == 0 && roadPattern.prematureAnchorPassages == 0 ->
@@ -4002,7 +4003,17 @@ class MainActivity : Activity() {
         val r = JSONArray()
         routes.forEach { r.put(JSONObject().put("id", it.id).put("name", it.name).put("startStreet", it.startStreet).put("startCep", it.startCep).put("startNumber", it.startNumber).put("endStreet", it.endStreet).put("endCep", it.endCep).put("endNumber", it.endNumber)) }
         val d = JSONArray()
-        deliveries.forEach { d.put(JSONObject().put("id", it.id).put("code", it.code).put("address", it.address).put("number", it.number).put("cep", it.cep).put("completed", it.completed).put("sourceLoadId", it.sourceLoadId).put("notDelivered", it.notDelivered).put("hasCoordinates", hasSavedDeliveryCoordinates(it))) }
+        deliveries.sortedBy { delivery ->
+            stopOrder[deliveryAddressKey(delivery.address, delivery.number, delivery.cep)] ?: Int.MAX_VALUE
+        }.forEach { delivery ->
+            d.put(JSONObject()
+                .put("id", delivery.id).put("code", delivery.code)
+                .put("address", delivery.address).put("number", delivery.number).put("cep", delivery.cep)
+                .put("completed", delivery.completed).put("sourceLoadId", delivery.sourceLoadId)
+                .put("notDelivered", delivery.notDelivered)
+                .put("hasCoordinates", hasSavedDeliveryCoordinates(delivery))
+                .put("routeOrder", stopOrder[deliveryAddressKey(delivery.address, delivery.number, delivery.cep)] ?: Int.MAX_VALUE))
+        }
         val s = JSONArray()
         segments.forEach { s.put(JSONObject().put("id", it.id).put("route", it.route).put("cep", it.cep).put("street", it.street).put("first", it.first).put("last", it.last).put("direction", it.direction).put("parity", it.parity)) }
         val f = JSONArray()
