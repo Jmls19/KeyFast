@@ -155,10 +155,11 @@ class MainActivity : Activity() {
             val route = routes.firstOrNull { it.id == (intent.getStringExtra("route_id") ?: selectedRouteId) } ?: return
             val ids = intent.getStringArrayListExtra("delivery_ids")?.toSet() ?: emptySet()
             val items = deliveries.filter { it.id in ids }
+            val fixedStop = intent.getStringExtra("fixed_stop_id")?.let { id -> fixedStops.firstOrNull { it.id == id && it.routeId == route.id } }
             when (action) {
-                "br.com.rotafacil.FLOAT_CONFIRM" -> confirmStop(items, route, false)
-                "br.com.rotafacil.FLOAT_REPLACE" -> confirmStop(items, route, true)
-                "br.com.rotafacil.FLOAT_NAVIGATE" -> navigateToStop(items)
+                "br.com.rotafacil.FLOAT_CONFIRM" -> if (fixedStop != null) confirmFixedStop(fixedStop, route, false) else confirmStop(items, route, false)
+                "br.com.rotafacil.FLOAT_REPLACE" -> if (fixedStop != null) confirmFixedStop(fixedStop, route, true) else confirmStop(items, route, true)
+                "br.com.rotafacil.FLOAT_NAVIGATE" -> if (fixedStop != null) navigateToFixedStop(fixedStop) else navigateToStop(items)
                 "br.com.rotafacil.FLOAT_DELETE" -> {
                     AlertDialog.Builder(dialogContext())
                         .setMessage("Excluir esta parada e seus objetos somente da lista atual?")
@@ -2485,6 +2486,7 @@ class MainActivity : Activity() {
     }
     private fun homePage() {
         val selected = routes.firstOrNull { it.id == selectedRouteId } ?: routes.firstOrNull()
+        if (stopOrder.isEmpty()) selected?.let { restoreRoutePlanCache(it.id) }
         if (selectedRouteId == null && selected != null) selectedRouteId = selected.id
 
         content.setPadding(dp(8), dp(2), dp(8), dp(28))
@@ -2844,7 +2846,7 @@ class MainActivity : Activity() {
             list.addView(modernButton((if(route.id==selectedRouteId) "✓  " else "")+"Rota "+route.name,{
                 selectedRouteId=route.id;activeRoute=route
                 prefs.edit().putString("selected_route_id",route.id).apply()
-                loadDeliveriesForRoute(route.id);stopOrder.clear()
+                loadDeliveriesForRoute(route.id);stopOrder.clear();restoreRoutePlanCache(route.id)
                 dialog.dismiss();render()
                 if (deliveries.any { !it.completed }) Toast.makeText(this, "Rota selecionada. Toque em Atualizar lista para calcular a sequência.", Toast.LENGTH_LONG).show()
             },route.id==selectedRouteId),LinearLayout.LayoutParams(-1,dp(48)).apply{bottomMargin=dp(7)})
@@ -4017,7 +4019,7 @@ class MainActivity : Activity() {
         val s = JSONArray()
         segments.forEach { s.put(JSONObject().put("id", it.id).put("route", it.route).put("cep", it.cep).put("street", it.street).put("first", it.first).put("last", it.last).put("direction", it.direction).put("parity", it.parity)) }
         val f = JSONArray()
-        fixedStops.forEach { f.put(JSONObject().put("id", it.id).put("routeId", it.routeId).put("name", it.name).put("address", it.address).put("number", it.number).put("cep", it.cep).put("startTime", it.startTime).put("endTime", it.endTime)) }
+        fixedStops.forEach { f.put(JSONObject().put("id", it.id).put("routeId", it.routeId).put("name", it.name).put("address", it.address).put("number", it.number).put("cep", it.cep).put("startTime", it.startTime).put("endTime", it.endTime).put("routeOrder", stopOrder["fixed:" + it.id] ?: Int.MAX_VALUE)) }
         val editor = prefs.edit()
             .putString("routes", r.toString())
             .putString("deliveries", d.toString())
