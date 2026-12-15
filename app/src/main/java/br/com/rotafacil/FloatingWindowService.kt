@@ -78,10 +78,11 @@ class FloatingWindowService : Service() {
         return START_STICKY
     }
 
-    private fun sendAction(action: String, ids: List<String>) {
+    private fun sendAction(action: String, ids: List<String> = emptyList(), fixedStopId: String? = null) {
         val intent = Intent(action).setPackage(packageName)
             .putExtra("route_id", routeId)
             .putStringArrayListExtra("delivery_ids", ArrayList(ids))
+        if (!fixedStopId.isNullOrBlank()) intent.putExtra("fixed_stop_id", fixedStopId)
         sendBroadcast(intent)
     }
 
@@ -190,12 +191,62 @@ class FloatingWindowService : Service() {
         root.addView(header)
 
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        // A janela flutuante usa a mesma ordem calculada e persistida pela tela principal.
-        val orderedGroups = grouped.values.sortedBy { items ->
-            items.minOfOrNull { it.optInt("routeOrder", Int.MAX_VALUE) } ?: Int.MAX_VALUE
+        // Entregas e pontos de coleta compartilham a mesma sequência calculada.
+        val entries = mutableListOf<Pair<Int, Any>>()
+        grouped.values.forEach { items ->
+            entries.add((items.minOfOrNull { it.optInt("routeOrder", Int.MAX_VALUE) } ?: Int.MAX_VALUE) to items)
         }
-        orderedGroups.take(3).forEach { items ->
-            val first = items.first()
+        val fixedStops = runCatching { JSONArray(prefs.getString("fixed_stops", "[]")) }.getOrDefault(JSONArray())
+        val fixedConfirmations = runCatching { JSONArray(prefs.getString("fixed_stop_confirmations", "[]")) }.getOrDefault(JSONArray())
+        val dailyLoadId = prefs.getString("daily_load_id", "").orEmpty()
+        val savedCoordinates = runCatching { JSONObject(prefs.getString("stop_coordinates", "{}")) }.getOrDefault(JSONObject())
+        for (i in 0 until fixedStops.length()) {
+            val fixed = fixedStops.optJSONObject(i) ?: continue
+            if (fixed.optString("routeId") != routeId) continue
+            val id = fixed.optString("id")
+            val confirmed = (0 until fixedConfirmations.length()).any { index ->
+                val record = fixedConfirmations.optJSONObject(index)
+                record?.optString("fixedStopId") == id &&
+                    record.optString("routeId") == routeId &&
+                    record.optString("loadId") == dailyLoadId
+            }
+            if (!confirmed) entries.add(fixed.optInt("routeOrder", Int.MAX_VALUE) to fixed)
+        }
+        entries.sortBy { it.first }
+        entries.take(3).forEach { entry ->
+            if (entry.second is JSONObject) {
+                val fixed = entry.second as JSONObject
+                val id = fixed.optString("id")
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(7), dp(5), dp(6), dp(5))
+                    background = rounded(Color.rgb(27, 48, 72), 13)
+                }
+                val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL }
+                val address = abbreviateStreet(fixed.optString("address"))
+                val number = fixed.optString("number").ifBlank { "S/N" }
+                details.addView(label(fixed.optString("name").ifBlank { "Ponto de coleta" }, 11f, Color.WHITE, true).apply { maxLines = 1 })
+                details.addView(label("$address, $number", 10f, Color.rgb(190, 211, 232)).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+                card.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
+                val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                buttons.addView(actionButton("confirm", green, "Confirmar coleta") {
+                    sendAction("br.com.rotafacil.FLOAT_CONFIRM", fixedStopId = id)
+                }, LinearLayout.LayoutParams(dp(30), dp(32)).apply { leftMargin = dp(3) })
+                buttons.addView(actionButton("navigate", blue, "Navegar até a coleta") {
+                    sendAction("br.com.rotafacil.FLOAT_NAVIGATE", fixedStopId = id)
+                }, LinearLayout.LayoutParams(dp(30), dp(32)).apply { leftMargin = dp(3) })
+                if (savedCoordinates.has("fixed:" + id)) {
+                    buttons.addView(actionButton("edit", amber, "Substituir coordenadas da coleta") {
+                        sendAction("br.com.rotafacil.FLOAT_REPLACE", fixedStopId = id)
+                    }, LinearLayout.LayoutParams(dp(30), dp(32)).apply { leftMargin = dp(3) })
+                }
+                card.addView(buttons)
+                list.addView(card, LinearLayout.LayoutParams(-1, dp(58)).apply { bottomMargin = dp(5) })
+            } else {
+                @Suppress("UNCHECKED_CAST")
+                val items = entry.second as List<JSONObject>
+                val first = items.first()
             val ids = items.map { it.optString("id") }.filter { it.isNotBlank() }
             val addressRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -248,8 +299,9 @@ class FloatingWindowService : Service() {
             }, LinearLayout.LayoutParams(dp(30), dp(32)).apply { leftMargin = dp(3) })
             card.addView(buttons)
             list.addView(card, LinearLayout.LayoutParams(-1, dp(58)).apply { bottomMargin = dp(5) })
+            }
         }
-        if (grouped.isEmpty()) {
+        if (entries.isEmpty()) {
             list.addView(label("Nenhuma parada pendente.", 12f, Color.WHITE).apply {
                 setPadding(dp(7), dp(8), dp(7), dp(8))
             })
