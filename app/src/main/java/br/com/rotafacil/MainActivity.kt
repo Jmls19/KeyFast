@@ -3,6 +3,8 @@ package br.com.rotafacil
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
@@ -147,6 +149,29 @@ class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("rota_facil_data", MODE_PRIVATE) }
     private val stopCoordinates = mutableMapOf<String, Pair<Double, Double>>()
     private val stopOrder = mutableMapOf<String, Int>()
+    private val floatingActionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val action = intent?.action ?: return
+            val route = routes.firstOrNull { it.id == (intent.getStringExtra("route_id") ?: selectedRouteId) } ?: return
+            val ids = intent.getStringArrayListExtra("delivery_ids")?.toSet() ?: emptySet()
+            val items = deliveries.filter { it.id in ids }
+            when (action) {
+                "br.com.rotafacil.FLOAT_CONFIRM" -> confirmStop(items, route, false)
+                "br.com.rotafacil.FLOAT_REPLACE" -> confirmStop(items, route, true)
+                "br.com.rotafacil.FLOAT_NAVIGATE" -> navigateToStop(items)
+                "br.com.rotafacil.FLOAT_DELETE" -> {
+                    AlertDialog.Builder(dialogContext())
+                        .setMessage("Excluir esta parada e seus objetos somente da lista atual?")
+                        .setNegativeButton("Cancelar", null)
+                        .setPositiveButton("Excluir") { _, _ ->
+                            deliveries.removeAll { it.id in ids }
+                            saveData()
+                            render()
+                        }.show()
+                }
+            }
+        }
+    }
     @Volatile private var distanceLookupRunning = false
     private fun saveRoutePlanCache(routeId: String) {
         val orderJson = JSONObject()
@@ -255,9 +280,18 @@ class MainActivity : Activity() {
         PDFBoxResourceLoader.init(applicationContext)
         appendNextLoad = prefs.getBoolean("append_next_load", false)
         importRouteId = prefs.getString("append_target_route_id", null)
-        resetLearnedCoordinatesForFreshGpsLearning()
+        // Preserva integralmente as coordenadas e o histórico geográfico já aprendidos.
         loadSavedStopCoordinates()
         loadData()
+        saveData()
+        val filter = android.content.IntentFilter().apply {
+            addAction("br.com.rotafacil.FLOAT_CONFIRM")
+            addAction("br.com.rotafacil.FLOAT_REPLACE")
+            addAction("br.com.rotafacil.FLOAT_NAVIGATE")
+            addAction("br.com.rotafacil.FLOAT_DELETE")
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(floatingActionReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        else @Suppress("DEPRECATION") registerReceiver(floatingActionReceiver, filter)
         handleSharedGoogleMapsIntent(intent)
         render()
     }
@@ -269,6 +303,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        runCatching { unregisterReceiver(floatingActionReceiver) }
         super.onDestroy()
     }
 
@@ -290,7 +325,7 @@ class MainActivity : Activity() {
                 "navigate" -> "Navegar"
                 "delete" -> "Excluir"
                 "confirm" -> "Confirmar visita"
-                "edit" -> "Editar ponto de coleta"
+                "edit" -> "Substituir coordenadas"
                 else -> "Ação"
             }
             isClickable = true
@@ -515,6 +550,44 @@ class MainActivity : Activity() {
                 val point = saved.optJSONObject(key) ?: continue
                 if (point.has("lat") && point.has("lon")) stopCoordinates[key] = point.optDouble("lat") to point.optDouble("lon")
             }
+        }
+    }
+
+    private fun hasSavedDeliveryCoordinates(item: Delivery): Boolean {
+        loadSavedStopCoordinates()
+        val key = deliveryAddressKey(item.address, item.number, item.cep)
+        val oldKey = deliveryAddressKey(item.address, item.number, "")
+        val candidates = listOf(key, sharedCoordinateKey(item.address, item.number, item.cep),
+            oldKey, "shared:" + oldKey, legacySharedCoordinateKey(item.address, item.number, item.cep))
+        return candidates.any { candidate ->
+            stopCoordinates[candidate]?.let { (lat, lon) ->
+                lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0
+            } == true
+        }
+    }
+
+    private fun toggleFloatingWindowMode(route: RoutePlan?) {
+        if (route == null) {
+            Toast.makeText(this, "Selecione uma rota antes de ativar o modo janela.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 23 && !android.provider.Settings.canDrawOverlays(this)) {
+            val permissionIntent = Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:" + packageName))
+            startActivityForResult(permissionIntent, 740)
+            Toast.makeText(this, "Autorize 'Sobrepor a outros apps' para usar a janela flutuante.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val enabled = prefs.getBoolean("floating_window_enabled", false)
+        if (enabled) {
+            prefs.edit().putBoolean("floating_window_enabled", false).apply()
+            stopService(Intent(this, FloatingWindowService::class.java))
+            Toast.makeText(this, "Modo janela desativado.", Toast.LENGTH_SHORT).show()
+        } else {
+            prefs.edit().putBoolean("floating_window_enabled", true).putString("floating_window_route_id", route.id).apply()
+            val serviceIntent = Intent(this, FloatingWindowService::class.java).putExtra("route_id", route.id)
+            if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(serviceIntent) else startService(serviceIntent)
+            Toast.makeText(this, "Janela flutuante ativada. Ela ficará sobre o Google Maps.", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -2405,6 +2478,15 @@ class MainActivity : Activity() {
                 showActiveRouteSelector()
             }), LinearLayout.LayoutParams(-2, dp(40)).apply { rightMargin = dp(5) })
             addView(TextView(this@MainActivity).apply {
+                text = "▣"
+                textSize = 19f
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+                contentDescription = "Modo janela"
+                setPadding(dp(6), dp(4), dp(4), dp(4))
+                setOnClickListener { toggleFloatingWindowMode(selected) }
+            })
+            addView(TextView(this@MainActivity).apply {
                 text = "⚙"
                 textSize = 22f
                 gravity = Gravity.CENTER
@@ -2642,8 +2724,15 @@ class MainActivity : Activity() {
                             actions.addView(actionIconButton("confirm", Color.rgb(16, 164, 55)) {
                                 val route = selected
                                 if (route == null) Toast.makeText(this, "Selecione uma rota.", Toast.LENGTH_SHORT).show()
-                                else confirmStop(items, route)
+                                else confirmStop(items, route, false)
                             }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { leftMargin = dp(2); rightMargin = dp(2) })
+                            if (items.any { hasSavedDeliveryCoordinates(it) }) {
+                                actions.addView(actionIconButton("edit", Color.rgb(190, 125, 20)) {
+                                    val route = selected
+                                    if (route == null) Toast.makeText(this, "Selecione uma rota.", Toast.LENGTH_SHORT).show()
+                                    else confirmStop(items, route, true)
+                                }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { leftMargin = dp(2); rightMargin = dp(2) })
+                            }
 
                             val infoAndActions = LinearLayout(this).apply {
                                 orientation = LinearLayout.HORIZONTAL
@@ -2892,10 +2981,10 @@ class MainActivity : Activity() {
         dialog.show()
     }
 
-    private fun confirmStop(items: List<Delivery>, route: RoutePlan) {
+    private fun confirmStop(items: List<Delivery>, route: RoutePlan, replaceExistingCoordinates: Boolean = false) {
         if (items.isEmpty()) return
         requestFreshGpsForConfirmation(route) { freshLocation ->
-            items.forEach { item -> confirmDelivery(item, route, true, freshLocation) }
+            items.forEach { item -> confirmDelivery(item, route, true, freshLocation, replaceExistingCoordinates) }
             render()
         }
     }
@@ -3351,7 +3440,7 @@ class MainActivity : Activity() {
         render()
     }
 
-    private fun confirmDelivery(item: Delivery, route: RoutePlan, delivered: Boolean = true, freshLocation: android.location.Location?) {
+    private fun confirmDelivery(item: Delivery, route: RoutePlan, delivered: Boolean = true, freshLocation: android.location.Location?, replaceExistingCoordinates: Boolean = false) {
         // A confirmação aprende a posição GPS somente quando ainda não existe
         // coordenada marcada para este endereço; referências conhecidas são imutáveis.
         val confirmations = JSONArray(prefs.getString("delivery_confirmations", "[]"))
@@ -3369,12 +3458,12 @@ class MainActivity : Activity() {
             ?: stopCoordinates[legacyKey]
         // Só aprende uma coordenada nova quando há um GPS recente e preciso.
         // Um ponto já marcado/aprendido nunca é substituído pela posição de outra visita.
-        val confirmationFix = if (alreadyKnownPoint == null && freshLocation != null &&
+        val confirmationFix = if ((alreadyKnownPoint == null || replaceExistingCoordinates) && freshLocation != null &&
             freshLocation.accuracy in 0f..50f &&
             freshLocation.latitude.isFinite() && freshLocation.longitude.isFinite() &&
             freshLocation.latitude in -90.0..90.0 && freshLocation.longitude in -180.0..180.0
         ) freshLocation.latitude to freshLocation.longitude else null
-        val learnedPoint = if (freshLocation != null) alreadyKnownPoint ?: confirmationFix else null
+        val learnedPoint = if (freshLocation != null) { if (replaceExistingCoordinates) confirmationFix else alreadyKnownPoint ?: confirmationFix } else null
         if (learnedPoint != null) {
             stopCoordinates[key] = learnedPoint
             stopCoordinates[sharedKey] = learnedPoint
@@ -3402,10 +3491,11 @@ class MainActivity : Activity() {
             .put("cep", item.cep)
             .put("confirmedAt", System.currentTimeMillis())
             .put("outcome", if (delivered) "delivered" else "not_delivered")
+            .put("coordinatesReplacedByUser", replaceExistingCoordinates && alreadyKnownPoint != null && confirmationFix != null)
             .put("referenceStart", route.startStreet + ", " + route.startNumber + ", " + route.startCep)
             .put("referenceEnd", route.endStreet + ", " + route.endNumber + ", " + route.endCep)
-        // Só grava amostra GPS na confirmação que realmente aprendeu um ponto novo.
-        if (alreadyKnownPoint == null && confirmationFix != null) {
+        // Grava a posição no histórico somente quando aprende um endereço novo ou quando o usuário pediu substituição.
+        if ((alreadyKnownPoint == null || replaceExistingCoordinates) && confirmationFix != null) {
             val accuracy = freshLocation?.accuracy?.toDouble() ?: 0.0
             confirmationRecord.put("latitude", confirmationFix.first)
                 .put("longitude", confirmationFix.second)
@@ -3423,7 +3513,8 @@ class MainActivity : Activity() {
         Toast.makeText(
             this,
             "Entrega confirmada. " +
-                (if (alreadyKnownPoint != null) "A coordenada já cadastrada foi preservada."
+                (if (replaceExistingCoordinates && alreadyKnownPoint != null && confirmationFix != null) "Coordenada substituída por solicitação."
+                else if (alreadyKnownPoint != null) "A coordenada já cadastrada foi preservada."
                 else if (confirmationFix != null) "Coordenada GPS aprendida e salva."
                 else "GPS sem precisão recente para aprender a coordenada; o endereço foi mantido."),
             Toast.LENGTH_LONG
@@ -3858,7 +3949,7 @@ class MainActivity : Activity() {
         val r = JSONArray()
         routes.forEach { r.put(JSONObject().put("id", it.id).put("name", it.name).put("startStreet", it.startStreet).put("startCep", it.startCep).put("startNumber", it.startNumber).put("endStreet", it.endStreet).put("endCep", it.endCep).put("endNumber", it.endNumber)) }
         val d = JSONArray()
-        deliveries.forEach { d.put(JSONObject().put("id", it.id).put("code", it.code).put("address", it.address).put("number", it.number).put("cep", it.cep).put("completed", it.completed).put("sourceLoadId", it.sourceLoadId).put("notDelivered", it.notDelivered)) }
+        deliveries.forEach { d.put(JSONObject().put("id", it.id).put("code", it.code).put("address", it.address).put("number", it.number).put("cep", it.cep).put("completed", it.completed).put("sourceLoadId", it.sourceLoadId).put("notDelivered", it.notDelivered).put("hasCoordinates", hasSavedDeliveryCoordinates(it))) }
         val s = JSONArray()
         segments.forEach { s.put(JSONObject().put("id", it.id).put("route", it.route).put("cep", it.cep).put("street", it.street).put("first", it.first).put("last", it.last).put("direction", it.direction).put("parity", it.parity)) }
         val f = JSONArray()
