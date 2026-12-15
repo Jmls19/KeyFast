@@ -77,7 +77,7 @@ class GpsLearningService : Service(), LocationListener {
             .put("time", location.time))
         while (samples.length() > 10000) samples.remove(0)
         prefs.edit().putString("gps_observations", samples.toString()).apply()
-        sendBroadcast(Intent("br.com.rotafacil.GPS_LOCATION_UPDATED").setPackage(packageName))
+        sendBroadcast(Intent("br.com.rotafacil.GPS_LOCATION_UPDATED").setPackage(packageName).putExtra("route_id", routeId))
     }
 
     override fun onProviderEnabled(provider: String) {}
