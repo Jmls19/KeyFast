@@ -1745,7 +1745,7 @@ class MainActivity : Activity() {
             override fun onLocationChanged(location: android.location.Location) {
                 val age = System.currentTimeMillis() - location.time
                 val valid = location.time >= requestedAt - 1000L && age in 0..10000L &&
-                    location.accuracy in 0f..50f && location.latitude.isFinite() && location.longitude.isFinite() &&
+                    location.accuracy in 0f..100f && location.latitude.isFinite() && location.longitude.isFinite() &&
                     location.latitude in -90.0..90.0 && location.longitude in -180.0..180.0
                 if (valid) finish(location)
             }
@@ -1765,7 +1765,7 @@ class MainActivity : Activity() {
             finish(null)
             return
         }
-        handler.postDelayed({ finish(null) }, 15000L)
+        handler.postDelayed({ finish(null) }, 20000L)
     }
 
     private fun refreshStopDistances(freshGpsLocation: android.location.Location? = null, gpsRequestCompleted: Boolean = false) {
@@ -1822,7 +1822,7 @@ class MainActivity : Activity() {
             requestFreshGpsForRoute(route) { freshLocation ->
                 routeGpsRefreshPending = false
                 if (freshLocation == null) {
-                    Toast.makeText(this, "Não recebi uma posição GPS nova e precisa. A lista não foi alterada.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "Não obtive uma leitura GPS nova com precisão de até 100 m em 20 segundos. A lista não foi alterada.", Toast.LENGTH_LONG).show()
                     return@requestFreshGpsForRoute
                 }
                 saveGpsSample(route.id, freshLocation)
@@ -1832,7 +1832,7 @@ class MainActivity : Activity() {
         }
         val userOrigin = if (useGpsAsOrigin) {
             freshGpsLocation?.takeIf { location ->
-                location.accuracy in 0f..50f && location.time >= System.currentTimeMillis() - 10000L &&
+                location.accuracy in 0f..100f && location.time >= System.currentTimeMillis() - 10000L &&
                     location.latitude.isFinite() && location.longitude.isFinite() &&
                     location.latitude in -90.0..90.0 && location.longitude in -180.0..180.0
             }?.let { it.latitude to it.longitude }
