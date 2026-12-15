@@ -51,8 +51,8 @@ class GpsLearningService : Service(), LocationListener {
         try {
             // Mantém a posição do usuário atualizada durante toda a distribuição.
             // O intervalo é curto e não depende de deslocamento mínimo.
-            manager?.requestLocationUpdates(LocationManager.GPS_PROVIDER, 5000L, 0f, this)
-            runCatching { manager?.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 5000L, 0f, this) }
+            manager?.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2500L, 0f, this)
+            runCatching { manager?.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2500L, 0f, this) }
             // Só reaproveita a última posição conhecida se ela ainda for realmente recente.
             manager?.getProviders(true)?.mapNotNull { provider ->
                 runCatching { manager?.getLastKnownLocation(provider) }.getOrNull()
@@ -70,7 +70,7 @@ class GpsLearningService : Service(), LocationListener {
         val samples = JSONArray(prefs.getString("gps_observations", "[]"))
         val last = if (samples.length() > 0) samples.optJSONObject(samples.length() - 1) else null
         if (last != null && last.optString("routeId") == routeId &&
-            System.currentTimeMillis() - last.optLong("time") < 3000L) return
+            System.currentTimeMillis() - last.optLong("time") < 2500L) return
         samples.put(JSONObject().put("routeId", routeId).put("lat", location.latitude)
             .put("lon", location.longitude).put("accuracy", location.accuracy)
             .put("speed", location.speed).put("bearing", location.bearing)
