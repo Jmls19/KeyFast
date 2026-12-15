@@ -3974,6 +3974,14 @@ class MainActivity : Activity() {
             .putString("fixed_stops", f.toString())
         selectedRouteId?.let { editor.putString("deliveries_route_$it", d.toString()).putString("selected_route_id", it) }
         editor.apply()
+        if (prefs.getBoolean("floating_window_enabled", false)) {
+            val activeId = prefs.getString("floating_window_route_id", selectedRouteId)
+            if (!activeId.isNullOrBlank()) {
+                startService(Intent(this, FloatingWindowService::class.java)
+                    .setAction("br.com.rotafacil.FLOAT_REFRESH")
+                    .putExtra("route_id", activeId))
+            }
+        }
     }
 
     private fun loadDeliveriesForRoute(routeId: String?) {
