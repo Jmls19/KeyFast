@@ -160,8 +160,9 @@ class FloatingWindowService : Service() {
                 collapsed = !collapsed
                 body?.visibility = if (collapsed) View.GONE else View.VISIBLE
                 collapse.text = if (collapsed) "＋" else "−"
-                params?.height = if (collapsed) dp(49) else dp(258)
-                panel?.let { view -> runCatching { windowManager?.updateViewLayout(view, params) } }
+                val layout = params ?: return@setOnClickListener
+                layout.height = if (collapsed) dp(49) else dp(258)
+                panel?.let { view -> runCatching { windowManager?.updateViewLayout(view, layout) } }
             }
         }
         header.addView(collapse, LinearLayout.LayoutParams(dp(36), dp(32)))
