@@ -149,6 +149,7 @@ class FloatingWindowService : Service() {
         titleBlock.addView(label("Rota Fácil", 14f, Color.WHITE, true))
         titleBlock.addView(label("PRÓXIMAS PARADAS", 9f, Color.rgb(190, 211, 232), true))
         header.addView(titleBlock, LinearLayout.LayoutParams(0, -2, 1f))
+        var collapseButton: TextView? = null
         val collapse = TextView(this).apply {
             text = if (collapsed) "＋" else "−"
             textSize = 20f
@@ -159,12 +160,13 @@ class FloatingWindowService : Service() {
             setOnClickListener {
                 collapsed = !collapsed
                 body?.visibility = if (collapsed) View.GONE else View.VISIBLE
-                collapse.text = if (collapsed) "＋" else "−"
+                collapseButton?.text = if (collapsed) "＋" else "−"
                 val layout = params ?: return@setOnClickListener
                 layout.height = if (collapsed) dp(49) else dp(258)
                 panel?.let { view -> runCatching { windowManager?.updateViewLayout(view, layout) } }
             }
         }
+        collapseButton = collapse
         header.addView(collapse, LinearLayout.LayoutParams(dp(36), dp(32)))
         header.setOnTouchListener { _, event ->
             val p = params ?: return@setOnTouchListener false
