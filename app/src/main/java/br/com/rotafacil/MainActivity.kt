@@ -380,6 +380,10 @@ class MainActivity : Activity() {
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
         homePage()
+        if (prefs.getBoolean("floating_window_enabled", false)) {
+            val routeId = prefs.getString("floating_window_route_id", selectedRouteId)
+            if (!routeId.isNullOrBlank()) startService(Intent(this, FloatingWindowService::class.java).setAction("br.com.rotafacil.FLOAT_REFRESH").putExtra("route_id", routeId))
+        }
     }
 
     private fun currentDeviceLocation(): android.location.Location? {
@@ -586,7 +590,7 @@ class MainActivity : Activity() {
         } else {
             prefs.edit().putBoolean("floating_window_enabled", true).putString("floating_window_route_id", route.id).apply()
             val serviceIntent = Intent(this, FloatingWindowService::class.java).putExtra("route_id", route.id)
-            if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(serviceIntent) else startService(serviceIntent)
+            startService(serviceIntent)
             Toast.makeText(this, "Janela flutuante ativada. Ela ficará sobre o Google Maps.", Toast.LENGTH_SHORT).show()
         }
     }
@@ -1387,9 +1391,17 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun confirmFixedStop(stop: FixedStop, route: RoutePlan) {
+    private fun hasSavedFixedStopCoordinates(stop: FixedStop): Boolean {
+        loadSavedStopCoordinates()
+        val point = stopCoordinates["fixed:" + stop.id]
+            ?: stopCoordinates[deliveryAddressKey(stop.address, stop.number, stop.cep)]
+            ?: stopCoordinates[sharedCoordinateKey(stop.address, stop.number, stop.cep)]
+        return point?.let { it.first.isFinite() && it.second.isFinite() && it.first in -90.0..90.0 && it.second in -180.0..180.0 } == true
+    }
+
+    private fun confirmFixedStop(stop: FixedStop, route: RoutePlan, replaceExistingCoordinates: Boolean = false) {
         requestFreshGpsForConfirmation(route) { freshLocation ->
-            confirmFixedStopWithQuantity(stop, route, 0, freshLocation)
+            confirmFixedStopWithQuantity(stop, route, 0, freshLocation, replaceExistingCoordinates)
         }
     }
 
@@ -1462,7 +1474,7 @@ class MainActivity : Activity() {
         handler.postDelayed({ finish(null) }, 15000L)
     }
 
-    private fun confirmFixedStopWithQuantity(stop: FixedStop, route: RoutePlan, collectedObjects: Int, location: android.location.Location?) {
+    private fun confirmFixedStopWithQuantity(stop: FixedStop, route: RoutePlan, collectedObjects: Int, location: android.location.Location?, replaceExistingCoordinates: Boolean = false) {
         val history = JSONArray(prefs.getString("fixed_stop_confirmations", "[]"))
         val loadId = currentDailyLoadId()
         if (isFixedStopConfirmed(stop)) {
@@ -1481,7 +1493,8 @@ class MainActivity : Activity() {
             .put("cep", stop.cep)
             .put("confirmedAt", System.currentTimeMillis())
         val key = "fixed:" + stop.id
-        if (location != null && location.accuracy in 0f..50f &&
+        val alreadyKnown = hasSavedFixedStopCoordinates(stop)
+        if (location != null && (replaceExistingCoordinates || !alreadyKnown) && location.accuracy in 0f..50f &&
             location.latitude.isFinite() && location.longitude.isFinite() &&
             location.latitude in -90.0..90.0 && location.longitude in -180.0..180.0) {
             record.put("latitude", location.latitude)
@@ -2640,8 +2653,15 @@ class MainActivity : Activity() {
                         actions.addView(actionIconButton("confirm", Color.rgb(16, 164, 55)) {
                             val route = selected
                             if (route == null) Toast.makeText(this, "Selecione um roteiro.", Toast.LENGTH_SHORT).show()
-                            else confirmFixedStop(stop, route)
+                            else confirmFixedStop(stop, route, false)
                         }, LinearLayout.LayoutParams(dp(38), dp(38)).apply { leftMargin = dp(2); rightMargin = dp(2) })
+                        if (hasSavedFixedStopCoordinates(stop)) {
+                            actions.addView(actionIconButton("edit", Color.rgb(190, 125, 20)) {
+                                val route = selected
+                                if (route == null) Toast.makeText(this, "Selecione um roteiro.", Toast.LENGTH_SHORT).show()
+                                else confirmFixedStop(stop, route, true)
+                            }, LinearLayout.LayoutParams(dp(38), dp(38)).apply { leftMargin = dp(2); rightMargin = dp(2) })
+                        }
                         card.addView(actions)
                         card.minimumHeight = dp(82)
                         content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
@@ -3650,6 +3670,10 @@ class MainActivity : Activity() {
             appendNextLoad = false
             importRouteId = null
             prefs.edit().remove("append_next_load").remove("append_target_route_id").apply()
+        } else if (requestCode == 740) {
+            if (android.os.Build.VERSION.SDK_INT < 23 || android.provider.Settings.canDrawOverlays(this)) {
+                toggleFloatingWindowMode(routes.firstOrNull { it.id == selectedRouteId })
+            } else Toast.makeText(this, "A permissão para sobrepor outros aplicativos não foi concedida.", Toast.LENGTH_LONG).show()
         } else if (requestCode == 741 && resultCode == RESULT_OK) {
             handleCoordinateImport(data?.data)
         } else if (requestCode == 742 && resultCode == RESULT_OK) {
