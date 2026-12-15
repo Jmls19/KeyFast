@@ -249,32 +249,6 @@ class MainActivity : Activity() {
         return ageText + accuracyText + if (ageMinutes >= 10) " • sinal antigo" else ""
     }
 
-    // Reinicia uma única vez a base geográfica durante a fase de testes.
-    // Mantém históricos de visitas/estatísticas, mas remove deles as posições antigas.
-    private fun resetLearnedCoordinatesForFreshGpsLearning() {
-        if (prefs.getBoolean("gps_coordinate_learning_reset_v1", false)) return
-        stopCoordinates.clear()
-        val editor = prefs.edit()
-            .putString("stop_coordinates", "{}")
-            .putBoolean("gps_coordinate_learning_reset_v1", true)
-
-        fun removeHistoricalCoordinates(prefKey: String) {
-            val history = runCatching { JSONArray(prefs.getString(prefKey, "[]")) }
-                .getOrDefault(JSONArray())
-            for (i in 0 until history.length()) {
-                val record = history.optJSONObject(i) ?: continue
-                record.remove("latitude")
-                record.remove("longitude")
-                record.remove("accuracy")
-            }
-            editor.putString(prefKey, history.toString())
-        }
-
-        removeHistoricalCoordinates("delivery_confirmations")
-        removeHistoricalCoordinates("fixed_stop_confirmations")
-        editor.apply()
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         PDFBoxResourceLoader.init(applicationContext)
@@ -1514,7 +1488,10 @@ class MainActivity : Activity() {
         if (location != null) showDistribution(route, location) else render()
         Toast.makeText(this,
             "Visita ao ponto de coleta confirmada." +
-                if (location != null) " Coordenadas atualizadas." else " Coordenadas mantidas sem alteração por falta de GPS novo.",
+                if (location == null) " Sem GPS novo; coordenadas mantidas."
+                else if (alreadyKnown && !replaceExistingCoordinates) " Coordenadas cadastradas preservadas."
+                else if (replaceExistingCoordinates && alreadyKnown) " Coordenadas substituídas por solicitação."
+                else " Novas coordenadas salvas.",
             Toast.LENGTH_LONG).show()
     }
 
