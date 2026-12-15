@@ -190,7 +190,11 @@ class FloatingWindowService : Service() {
         root.addView(header)
 
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        grouped.values.take(3).forEach { items ->
+        // A janela flutuante usa a mesma ordem calculada e persistida pela tela principal.
+        val orderedGroups = grouped.values.sortedBy { items ->
+            items.minOfOrNull { it.optInt("routeOrder", Int.MAX_VALUE) } ?: Int.MAX_VALUE
+        }
+        orderedGroups.take(3).forEach { items ->
             val first = items.first()
             val ids = items.map { it.optString("id") }.filter { it.isNotBlank() }
             val addressRow = LinearLayout(this).apply {
