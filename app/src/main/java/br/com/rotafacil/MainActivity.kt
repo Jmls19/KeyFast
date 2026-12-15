@@ -62,7 +62,7 @@ data class RouteSegment(
 data class RoutePlan(val id: String, val name: String, val startStreet: String, val startCep: String, val startNumber: String, val endStreet: String, val endCep: String, val endNumber: String)
 data class FixedStop(val id: String, val routeId: String, val name: String, val address: String, val number: String, val cep: String, val startTime: String, val endTime: String)
 
-private class ConsistentActionIconDrawable(private val kind: String) : android.graphics.drawable.Drawable() {
+internal class ConsistentActionIconDrawable(private val kind: String) : android.graphics.drawable.Drawable() {
     private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
         color = android.graphics.Color.WHITE
         style = android.graphics.Paint.Style.STROKE
@@ -2923,9 +2923,13 @@ class MainActivity : Activity() {
                                 showAllStopsDialog(selectedRoute)
                             }
                         }, LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
-                        actions.addView(actionIconButton("edit", Color.rgb(90, 105, 125)) {
-                            dialog.dismiss(); editFixedStop(stop)
-                        }, LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
+                        if (hasSavedFixedStopCoordinates(stop)) {
+                            actions.addView(actionIconButton("edit", Color.rgb(190, 125, 20)) {
+                                dialog.dismiss()
+                                val selectedRoute = route
+                                if (selectedRoute != null) confirmFixedStop(stop, selectedRoute, true)
+                            }, LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
+                        }
                         card.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
                         body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
                     }
@@ -2961,6 +2965,13 @@ class MainActivity : Activity() {
                                 showAllStopsDialog(selectedRoute)
                             }
                         }, LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
+                        if (group.any { hasSavedDeliveryCoordinates(it) }) {
+                            actions.addView(actionIconButton("edit", Color.rgb(190, 125, 20)) {
+                                dialog.dismiss()
+                                val selectedRoute = route
+                                if (selectedRoute != null) confirmStop(group, selectedRoute, true)
+                            }, LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
+                        }
                         card.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
                         body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
                     }
