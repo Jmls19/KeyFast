@@ -1451,7 +1451,8 @@ class MainActivity : Activity() {
     private fun confirmFixedStopWithQuantity(stop: FixedStop, route: RoutePlan, collectedObjects: Int, location: android.location.Location?, replaceExistingCoordinates: Boolean = false) {
         val history = JSONArray(prefs.getString("fixed_stop_confirmations", "[]"))
         val loadId = currentDailyLoadId()
-        if (isFixedStopConfirmed(stop)) {
+        val alreadyConfirmedToday = isFixedStopConfirmed(stop)
+        if (alreadyConfirmedToday && !replaceExistingCoordinates) {
             Toast.makeText(this, "Este ponto de coleta já foi confirmado hoje.", Toast.LENGTH_SHORT).show()
             return
         }
@@ -1476,7 +1477,7 @@ class MainActivity : Activity() {
                 .put("accuracy", location.accuracy)
             stopCoordinates[key] = location.latitude to location.longitude
         }
-        history.put(record)
+        if (!alreadyConfirmedToday) history.put(record)
         val coordinates = JSONObject()
         stopCoordinates.forEach { (k, point) -> coordinates.put(k, JSONObject().put("lat", point.first).put("lon", point.second)) }
         prefs.edit()
