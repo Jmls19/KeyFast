@@ -129,6 +129,8 @@ class MainActivity : Activity() {
     private lateinit var root: LinearLayout
     private lateinit var content: LinearLayout
     private var mapWebView: WebView? = null
+    private var liveMapWebView: WebView? = null
+    @Volatile private var liveMapReady = false
     private var mapLocationListener: android.location.LocationListener? = null
     private var pendingCoordinateCallback: ((Double, Double) -> Unit)? = null
     private var coordinatePickerDialog: AlertDialog? = null
@@ -184,6 +186,7 @@ class MainActivity : Activity() {
             val routeId = intent?.getStringExtra("route_id") ?: return
             if (routeId != selectedRouteId) return
             updateLiveGpsHeader(routeId)
+            updateLiveMap(routeId)
         }
     }
     @Volatile private var distanceLookupRunning = false
@@ -345,6 +348,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         PDFBoxResourceLoader.init(applicationContext)
         appendNextLoad = prefs.getBoolean("append_next_load", false)
         importRouteId = prefs.getString("append_target_route_id", null)
@@ -378,6 +382,8 @@ class MainActivity : Activity() {
         runCatching { unregisterReceiver(liveGpsReceiver) }
         liveGpsHandler.removeCallbacksAndMessages(null)
         liveLocationTextView = null
+        liveMapWebView?.apply { runCatching { stopLoading(); loadUrl("about:blank"); destroy() } }
+        liveMapWebView = null
         super.onDestroy()
     }
 
@@ -425,41 +431,76 @@ class MainActivity : Activity() {
         window.statusBarColor = if (darkTheme) Color.rgb(8,12,22) else navy
         window.navigationBarColor = if (darkTheme) Color.rgb(8,12,22) else navy
         window.decorView.systemUiVisibility = 0
-        val landscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            // Respeita também as barras laterais do Android em modo paisagem.
             setBackgroundColor(navy)
             setOnApplyWindowInsetsListener { view, insets ->
-                view.setPadding(
-                    insets.systemWindowInsetLeft,
-                    insets.systemWindowInsetTop,
-                    insets.systemWindowInsetRight,
-                    insets.systemWindowInsetBottom
-                )
+                view.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop, insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
                 insets
             }
         }
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            val sidePadding = if (landscape) dp(8) else dp(16)
-            setPadding(sidePadding, 0, sidePadding, if (landscape) dp(6) else dp(14))
+            setPadding(dp(8), dp(2), dp(8), dp(6))
         }
-        val scroll = ScrollView(this).apply {
-            isFillViewport = true
-            clipToPadding = true
-            setBackgroundColor(screenColor)
-            addView(content)
-        }
-        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        val split = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(screenColor) }
+        split.addView(createLiveMapView(), LinearLayout.LayoutParams(0, -1, 1f))
+        val scroll = ScrollView(this).apply { isFillViewport = true; clipToPadding = true; setBackgroundColor(screenColor); addView(content) }
+        split.addView(scroll, LinearLayout.LayoutParams(0, -1, 1f))
+        root.addView(split, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(createBottomNavigation(), LinearLayout.LayoutParams(-1, dp(58)))
         setContentView(root)
         homePage()
-        if (prefs.getBoolean("floating_window_enabled", false)) {
-            val routeId = prefs.getString("floating_window_route_id", selectedRouteId)
-            if (!routeId.isNullOrBlank()) startService(Intent(this, FloatingWindowService::class.java).setAction("br.com.rotafacil.FLOAT_REFRESH").putExtra("route_id", routeId))
-        }
     }
 
+    private fun createLiveMapView(): View {
+        val web = WebView(this).apply {
+            setBackgroundColor(Color.rgb(232, 238, 242))
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, url: String?) { liveMapReady = true; updateLiveMap(selectedRouteId) }
+            }
+            val html = """
+                <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+                <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+                <style>html,body,#map{height:100%;width:100%;margin:0;padding:0}</style>
+                <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script></head><body><div id="map"></div><script>
+                const map=L.map('map',{zoomControl:true}).setView([-22.25,-42.53],14);
+                L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
+                let marker=null,accuracy=null,first=true;
+                function updatePosition(lat,lon,acc){const p=[lat,lon];if(!marker){marker=L.circleMarker(p,{radius:8,color:'#fff',weight:3,fillColor:'#1677ff',fillOpacity:1}).addTo(map);}else marker.setLatLng(p);if(accuracy){accuracy.setLatLng(p);accuracy.setRadius(Math.max(acc||15,8));}else accuracy=L.circle(p,{radius:Math.max(acc||15,8),color:'#1677ff',weight:1,fillOpacity:.08}).addTo(map);if(first){map.setView(p,16);first=false;}else map.panTo(p,{animate:true,duration:.35});}
+                </script></body></html>
+            """.trimIndent()
+            loadDataWithBaseURL("https://unpkg.com/", html, "text/html", "UTF-8", null)
+        }
+        liveMapWebView = web
+        return web
+    }
+
+    private fun updateLiveMap(routeId: String?) {
+        val id = routeId ?: return
+        val location = latestFreshRouteLocation(id, 20000L) ?: return
+        val js = "updatePosition(${location.latitude},${location.longitude},${if (location.hasAccuracy()) location.accuracy else 20f});"
+        runOnUiThread { if (liveMapReady) liveMapWebView?.evaluateJavascript(js, null) }
+    }
+
+    private fun createBottomNavigation(): View = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(dp(4), dp(3), dp(4), dp(3)); setBackgroundColor(navy)
+        fun item(icon: String, title: String, action: () -> Unit) {
+            val tile = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; isClickable = true; isFocusable = true
+                setOnClickListener { action() }
+                addView(TextView(this@MainActivity).apply { text=icon; textSize=19f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false })
+                addView(TextView(this@MainActivity).apply { text=title; textSize=9f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false; setTypeface(typeface, android.graphics.Typeface.BOLD) })
+            }
+            addView(tile, LinearLayout.LayoutParams(0, -1, 1f))
+        }
+        item("⌖", "Rotas") { routesPageDialog() }
+        item("▣", "Cargas") { showLoadMenu() }
+        item("☷", "Lista Completa") { showAllStopsDialog(routes.firstOrNull { it.id == selectedRouteId }) }
+        item("⚙", "Configurações") { showSettingsDialog() }
+    }
     private fun currentDeviceLocation(): android.location.Location? {
         if (android.os.Build.VERSION.SDK_INT >= 23 &&
             checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED &&
@@ -2677,76 +2718,15 @@ class MainActivity : Activity() {
             addView(modernButton(selected?.let { "Rota " + it.name + "  ▾" } ?: "Selecionar rota  ▾", {
                 showActiveRouteSelector()
             }), LinearLayout.LayoutParams(-2, dp(40)).apply { rightMargin = dp(5) })
-            addView(TextView(this@MainActivity).apply {
-                text = "▣"
-                textSize = 19f
-                gravity = Gravity.CENTER
-                setTextColor(Color.WHITE)
-                contentDescription = "Modo janela"
-                setPadding(dp(6), dp(4), dp(4), dp(4))
-                setOnClickListener { toggleFloatingWindowMode(selected) }
-            })
-            addView(TextView(this@MainActivity).apply {
-                text = "⚙"
-                textSize = 22f
-                gravity = Gravity.CENTER
-                setTextColor(Color.WHITE)
-                setPadding(dp(8), dp(4), dp(6), dp(4))
-                setOnClickListener { showSettingsDialog() }
-            })
+
         }, LinearLayout.LayoutParams(-1, dp(54)).apply { bottomMargin = dp(5) })
 
-        val locationPanel = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), dp(7), dp(6), dp(7))
-            minimumHeight = dp(58)
-            background = rounded(if (darkTheme) cardColor else Color.rgb(231, 238, 255), 17)
-        }
-        locationPanel.addView(label("📍", 22f, navy, true).apply { setPadding(0, 0, 0, 0) }, LinearLayout.LayoutParams(dp(42), -2))
-        val locationText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        locationText.addView(label("Minha localização", 14f, ink, true).apply { setPadding(0, 0, 0, 0) })
-        val currentAddress = label(
-            if (hasLocationPermission()) "Aguardando posição GPS atualizada…" else "Toque em Posição GPS para ativar o GPS",
-            11f, navy
-        ).apply {
-            setPadding(0, 0, 0, 0)
-            maxLines = 3
-            ellipsize = android.text.TextUtils.TruncateAt.END
-        }
-        liveLocationTextView = currentAddress
-        locationText.addView(currentAddress)
-        locationPanel.addView(locationText, LinearLayout.LayoutParams(0, -2, 1f))
-        val locationActions = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            addView(modernButton("⌖ Posição GPS", {
-                if (hasLocationPermission()) centerMapOnCurrentLocation()
-                else requestMapLocationPermission()
-            }).apply {
-                textSize = 11f
-                maxLines = 2
-                setPadding(dp(3), dp(3), dp(3), dp(3))
-                minHeight = dp(44)
-            }, LinearLayout.LayoutParams(dp(91), dp(44)))
-            addView(modernButton("↻ Atualizar lista", {
-                if (!hasLocationPermission()) {
-                    requestMapLocationPermission()
-                } else {
-                    selected?.let { prefs.edit().putBoolean("route_gps_origin_" + it.id, true).apply() }
-                    refreshStopDistances()
-                }
-            }, true).apply {
-                textSize = 11f
-                maxLines = 2
-                setPadding(dp(3), dp(3), dp(3), dp(3))
-                minHeight = dp(44)
-            }, LinearLayout.LayoutParams(dp(96), dp(44)).apply { leftMargin = dp(5) })
-        }
-        locationPanel.addView(locationActions)
-        if (hasLocationPermission()) updateLiveGpsHeader(selectedRouteId)
-        content.addView(locationPanel, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(5) })
-
+        liveLocationTextView = null
+        content.addView(modernButton("↻ Atualizar lista", {
+            if (!hasLocationPermission()) requestMapLocationPermission()
+            else { selected?.let { prefs.edit().putBoolean("route_gps_origin_" + it.id, true).apply() }; refreshStopDistances() }
+        }, true).apply { textSize = 12f; minHeight = dp(42) }, LinearLayout.LayoutParams(-1, dp(44)).apply { bottomMargin = dp(5) })
+        updateLiveMap(selectedRouteId)
         val pending = deliveries.filter { !it.completed }
         val grouped = pending.groupBy {
             listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|")
@@ -2939,46 +2919,7 @@ class MainActivity : Activity() {
             }
         }
 
-        content.addView(modernButton("☷   Ver Lista Completa (${grouped.size + fixedForRoute.size} paradas)     ›", {
-            showAllStopsDialog(selected)
-        }).apply { setPadding(dp(12), dp(5), dp(12), dp(5)) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(1); bottomMargin = dp(4) })
-
-        val shortcuts = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-        }
-        fun shortcut(icon: String, title: String, color: Int, action: () -> Unit) {
-            val tile = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                setPadding(dp(2), dp(3), dp(2), dp(3))
-                background = rounded(color, 16)
-                isClickable = true
-                isFocusable = true
-                setOnClickListener { action() }
-                addView(label(icon, 20f, Color.WHITE, true).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, 0) })
-                addView(label(title, 9f, Color.WHITE, true).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, 0) })
-            }
-            shortcuts.addView(tile, LinearLayout.LayoutParams(0, dp(64), 1f).apply {
-                leftMargin = dp(3); rightMargin = dp(3)
-            })
-        }
-        shortcut("⌖", "Rotas", navy) {
-            routesPageDialog()
-        }
-        shortcut("▣", "Carga", navy) {
-            val options = arrayOf("Carregar PDF", "Colar lista", "+ Carga", "Limpar carga")
-            showStyledMenu("Carga", options.toList()) { which ->
-                when (which) {
-                    0 -> if (selectedRouteId == null) addRoute() else choosePdf(selectedRouteId)
-                    1 -> if (selectedRouteId == null) addRoute() else pasteDeliveriesDialog()
-                    2 -> chooseNewLoad()
-                    3 -> clearCurrentLoad()
-                }
-            }
-        }
-        shortcut("⌖", "Mapa", Color.rgb(40, 170, 120)) { openOverviewMap() }
-        content.addView(shortcuts, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(3) })
+        // Ações de navegação foram movidas para a barra inferior fixa.
 
 
     }
