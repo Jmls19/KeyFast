@@ -463,15 +463,21 @@ class MainActivity : Activity() {
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, url: String?) { liveMapReady = true; updateLiveMap(selectedRouteId) }
             }
+            addJavascriptInterface(LiveMapBridge(), "RotaMap")
             val html = """
                 <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
                 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-                <style>html,body,#map{height:100%;width:100%;margin:0;padding:0}</style>
-                <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script></head><body><div id="map"></div><script>
+                <style>html,body,#map{height:100%;width:100%;margin:0;padding:0}.map-action{position:absolute;z-index:1000;top:12px;right:12px;background:#fff;color:#17243b;border:0;border-radius:9px;padding:10px 12px;font:600 13px sans-serif;box-shadow:0 2px 8px #0004}</style>
+                <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script></head><body><div id="map"></div><button class="map-action" onclick="followMe()">◎ Minha posição</button><script>
                 const map=L.map('map',{zoomControl:true}).setView([-22.25,-42.53],14);
                 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
-                let marker=null,accuracy=null,first=true;
-                function updatePosition(lat,lon,acc){const p=[lat,lon];if(!marker){marker=L.circleMarker(p,{radius:8,color:'#fff',weight:3,fillColor:'#1677ff',fillOpacity:1}).addTo(map);}else marker.setLatLng(p);if(accuracy){accuracy.setLatLng(p);accuracy.setRadius(Math.max(acc||15,8));}else accuracy=L.circle(p,{radius:Math.max(acc||15,8),color:'#1677ff',weight:1,fillOpacity:.08}).addTo(map);if(first){map.setView(p,16);first=false;}else map.panTo(p,{animate:true,duration:.35});}
+                let marker=null,accuracy=null,first=true,followMode=true,destinationMarker=null,routeLine=null,captureMode=false;
+                map.on('dragstart',()=>{followMode=false;});
+                function updatePosition(lat,lon,acc){const p=[lat,lon];if(!marker){marker=L.circleMarker(p,{radius:8,color:'#fff',weight:3,fillColor:'#1677ff',fillOpacity:1}).addTo(map);}else marker.setLatLng(p);if(accuracy){accuracy.setLatLng(p);accuracy.setRadius(Math.max(acc||15,8));}else accuracy=L.circle(p,{radius:Math.max(acc||15,8),color:'#1677ff',weight:1,fillOpacity:.08}).addTo(map);if(first){map.setView(p,16);first=false;}else if(followMode){map.panTo(p,{animate:true,duration:.35});}}
+                function followMe(){followMode=true;if(marker){map.setView(marker.getLatLng(),16,{animate:true});}else if(window.RotaMap){window.RotaMap.requestCurrentPosition();}}
+                function setCaptureMode(enabled){captureMode=!!enabled;}
+                map.on('click',e=>{if(captureMode&&window.RotaMap){captureMode=false;window.RotaMap.onMapTap(e.latlng.lat,e.latlng.lng);}});
+                async function setDestination(lat,lon,title){const p=[lat,lon];if(destinationMarker)map.removeLayer(destinationMarker);destinationMarker=L.marker(p).addTo(map).bindPopup(title||'Destino').openPopup();if(routeLine){map.removeLayer(routeLine);routeLine=null;}let start=marker?marker.getLatLng():null;if(start){try{const url='https://router.project-osrm.org/route/v1/driving/'+start.lng+','+start.lat+';'+lon+','+lat+'?overview=full&geometries=geojson';const response=await fetch(url);const data=await response.json();if(data.routes&&data.routes.length){routeLine=L.geoJSON(data.routes[0].geometry,{style:{color:'#1769d2',weight:5,opacity:.85}}).addTo(map);map.fitBounds(routeLine.getBounds().pad(.16));return true;}}catch(e){}}if(start){map.fitBounds(L.latLngBounds([start,p]).pad(.2));}else{map.setView(p,16);}return false;}
                 </script></body></html>
             """.trimIndent()
             loadDataWithBaseURL("https://unpkg.com/", html, "text/html", "UTF-8", null)
@@ -626,23 +632,86 @@ class MainActivity : Activity() {
             listOf(address, number, cep, "Brasil")
                 .filter { it.isNotBlank() }.joinToString(", ")
         }
-        val navigationUri = Uri.parse("google.navigation:q=" + Uri.encode(destination) + "&mode=d")
-        val navigationIntent = Intent(Intent.ACTION_VIEW, navigationUri).apply {
-            setPackage("com.google.android.apps.maps")
+        selectedMapStopKey = coordinateKey
+        if (savedPoint != null) {
+            showDestinationOnLiveMap(savedPoint.first, savedPoint.second, listOf(address, number).filter { it.isNotBlank() }.joinToString(", "))
+        } else {
+            Toast.makeText(this, "Localizando o endereço para exibir no mapa…", Toast.LENGTH_SHORT).show()
+            Thread {
+                val point = runCatching {
+                    @Suppress("DEPRECATION")
+                    android.location.Geocoder(this, Locale.getDefault()).getFromLocationName(destination, 1)?.firstOrNull()?.let { it.latitude to it.longitude }
+                }.getOrNull()
+                runOnUiThread {
+                    if (point != null) {
+                        loadSavedStopCoordinates()
+                        stopCoordinates[coordinateKey] = point
+                        stopCoordinates[sharedKey] = point
+                        persistStopCoordinates()
+                        showDestinationOnLiveMap(point.first, point.second, listOf(address, number).filter { it.isNotBlank() }.joinToString(", "))
+                    } else {
+                        Toast.makeText(this, "Não encontrei coordenadas para este endereço. Use o botão de marcar no cartão.", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }.start()
         }
-        try {
-            if (navigationIntent.resolveActivity(packageManager) != null) {
-                startActivity(navigationIntent)
-            } else {
-                val mapsUrl = Uri.parse(
-                    "https://www.google.com/maps/dir/?api=1&destination=" +
-                        Uri.encode(destination) + "&travelmode=driving"
-                )
-                startActivity(Intent(Intent.ACTION_VIEW, mapsUrl))
+    }
+
+    private var selectedMapStopKey: String? = null
+    private var pendingMapCapture: Triple<String, String, String>? = null
+
+    private inner class LiveMapBridge {
+        @JavascriptInterface fun onMapTap(lat: Double, lon: Double) {
+            runOnUiThread {
+                val pending = pendingMapCapture ?: return@runOnUiThread
+                AlertDialog.Builder(dialogContext())
+                    .setTitle("Salvar coordenada")
+                    .setMessage("Usar esta posição para ${pending.first}?\\nLat: %.6f  Lon: %.6f".format(Locale.US, lat, lon))
+                    .setNegativeButton("Ajustar novamente") { _, _ -> liveMapWebView?.evaluateJavascript("setCaptureMode(true)", null) }
+                    .setPositiveButton("Salvar") { _, _ -> saveMapCapturedCoordinate(pending, lat, lon) }
+                    .show()
             }
-        } catch (_: Exception) {
-            Toast.makeText(this, "Não foi possível abrir o Google Maps.", Toast.LENGTH_LONG).show()
         }
+        @JavascriptInterface fun requestCurrentPosition() { runOnUiThread { centerMapOnCurrentLocation() } }
+    }
+
+    private fun showDestinationOnLiveMap(lat: Double, lon: Double, title: String) {
+        if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) return
+        runOnUiThread {
+            if (liveMapReady) liveMapWebView?.evaluateJavascript(
+                "setDestination($lat,$lon,${JSONObject.quote(title)})", null
+            )
+            else Toast.makeText(this, "Mapa ainda está carregando. O destino será exibido assim que estiver pronto.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun beginMapCoordinateCapture(key: String, address: String, number: String, cep: String) {
+        if (!liveMapReady) {
+            Toast.makeText(this, "Aguarde o mapa carregar para marcar a coordenada.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        pendingMapCapture = Triple(key, listOf(address, number).filter { it.isNotBlank() }.joinToString(", "), cep)
+        liveMapWebView?.evaluateJavascript("setCaptureMode(true)", null)
+        Toast.makeText(this, "Toque no local exato do endereço no mapa.", Toast.LENGTH_LONG).show()
+    }
+
+    private fun saveMapCapturedCoordinate(pending: Triple<String, String, String>, lat: Double, lon: Double) {
+        if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) {
+            Toast.makeText(this, "Coordenadas inválidas.", Toast.LENGTH_LONG).show()
+            return
+        }
+        loadSavedStopCoordinates()
+        val key = pending.first
+        stopCoordinates[key] = lat to lon
+        val addressParts = pending.second.split(",").map { it.trim() }
+        val address = addressParts.firstOrNull().orEmpty()
+        val number = addressParts.getOrNull(1).orEmpty()
+        stopCoordinates[sharedCoordinateKey(address, number, pending.third)] = lat to lon
+        persistStopCoordinates()
+        pendingMapCapture = null
+        Toast.makeText(this, "Coordenada salva no banco geográfico do Rota Fácil.", Toast.LENGTH_LONG).show()
+        if (selectedMapStopKey == key) showDestinationOnLiveMap(lat, lon, pending.second)
+        render()
     }
 
     private fun navigateToNextStop() {
@@ -2804,13 +2873,9 @@ class MainActivity : Activity() {
                             if (route == null) Toast.makeText(this, "Selecione um roteiro.", Toast.LENGTH_SHORT).show()
                             else confirmFixedStop(stop, route, false)
                         }, LinearLayout.LayoutParams(dp(38), dp(38)).apply { leftMargin = dp(2); rightMargin = dp(2) })
-                        if (hasSavedFixedStopCoordinates(stop)) {
-                            actions.addView(actionIconButton("edit", Color.rgb(190, 125, 20)) {
-                                val route = selected
-                                if (route == null) Toast.makeText(this, "Selecione um roteiro.", Toast.LENGTH_SHORT).show()
-                                else confirmFixedStop(stop, route, true)
-                            }, LinearLayout.LayoutParams(dp(38), dp(38)).apply { leftMargin = dp(2); rightMargin = dp(2) })
-                        }
+                        actions.addView(actionIconButton("edit", Color.rgb(190, 125, 20)) {
+                            beginMapCoordinateCapture("fixed:" + stop.id, stop.address, stop.number, stop.cep)
+                        }, LinearLayout.LayoutParams(dp(38), dp(38)).apply { leftMargin = dp(2); rightMargin = dp(2) })
                         card.addView(actions)
                         card.minimumHeight = dp(82)
                         content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
@@ -2895,13 +2960,9 @@ class MainActivity : Activity() {
                                 if (route == null) Toast.makeText(this, "Selecione uma rota.", Toast.LENGTH_SHORT).show()
                                 else confirmStop(items, route, false)
                             }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { leftMargin = dp(2); rightMargin = dp(2) })
-                            if (items.any { hasSavedDeliveryCoordinates(it) }) {
-                                actions.addView(actionIconButton("edit", Color.rgb(190, 125, 20)) {
-                                    val route = selected
-                                    if (route == null) Toast.makeText(this, "Selecione uma rota.", Toast.LENGTH_SHORT).show()
-                                    else confirmStop(items, route, true)
-                                }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { leftMargin = dp(2); rightMargin = dp(2) })
-                            }
+                            actions.addView(actionIconButton("edit", Color.rgb(190, 125, 20)) {
+                                beginMapCoordinateCapture(deliveryKey, first.address, first.number, first.cep)
+                            }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { leftMargin = dp(2); rightMargin = dp(2) })
 
                             val infoAndActions = LinearLayout(this).apply {
                                 orientation = LinearLayout.HORIZONTAL
