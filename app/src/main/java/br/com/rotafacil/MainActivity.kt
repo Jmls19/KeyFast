@@ -428,6 +428,8 @@ class MainActivity : Activity() {
         }
 
     private fun render() {
+        prefs.edit().putBoolean("floating_window_enabled", false).apply()
+        stopService(Intent(this, FloatingWindowService::class.java))
         window.statusBarColor = if (darkTheme) Color.rgb(8,12,22) else navy
         window.navigationBarColor = if (darkTheme) Color.rgb(8,12,22) else navy
         window.decorView.systemUiVisibility = 0
