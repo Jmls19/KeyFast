@@ -475,7 +475,7 @@ class MainActivity : Activity() {
                 map.on('dragstart',()=>{followMode=false;});
                 function distanceMeters(a,b){const R=6371000,rad=x=>x*Math.PI/180,dLat=rad(b.lat-a.lat),dLon=rad(b.lng-a.lng),v=Math.sin(dLat/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLon/2)**2;return 2*R*Math.atan2(Math.sqrt(v),Math.sqrt(1-v));}
                 function updatePosition(lat,lon,acc){const p=[lat,lon];if(!marker){marker=L.circleMarker(p,{radius:8,color:'#fff',weight:3,fillColor:'#1677ff',fillOpacity:1}).addTo(map);}else marker.setLatLng(p);if(accuracy){accuracy.setLatLng(p);accuracy.setRadius(Math.max(acc||15,8));}else accuracy=L.circle(p,{radius:Math.max(acc||15,8),color:'#1677ff',weight:1,fillOpacity:.08}).addTo(map);if(first){map.setView(p,16);first=false;}else if(followMode){map.panTo(p,{animate:true,duration:.35});}if(destinationPoint&&(!lastRouteStart||distanceMeters(lastRouteStart,marker.getLatLng())>100)){drawRoute();}}
-                function followMe(){followMode=true;if(marker){map.setView(marker.getLatLng(),16,{animate:true});}else if(window.RotaMap){window.RotaMap.requestCurrentPosition();}}
+                function followMe(){followMode=true;if(destinationPoint){drawRoute();}else if(marker){map.setView(marker.getLatLng(),16,{animate:true});}else if(window.RotaMap){window.RotaMap.requestCurrentPosition();}}
                 function setCaptureMode(enabled){captureMode=!!enabled;}
                 map.on('click',e=>{if(captureMode&&window.RotaMap){captureMode=false;window.RotaMap.onMapTap(e.latlng.lat,e.latlng.lng);}});
                 async function drawRoute(){if(!marker||!destinationPoint)return false;const start=marker.getLatLng();const fitInitially=!lastRouteStart;lastRouteStart=start;if(routeLine){map.removeLayer(routeLine);routeLine=null;}try{const url='https://router.project-osrm.org/route/v1/driving/'+start.lng+','+start.lat+';'+destinationPoint[1]+','+destinationPoint[0]+'?overview=full&geometries=geojson';const response=await fetch(url);const data=await response.json();if(data.routes&&data.routes.length){routeLine=L.geoJSON(data.routes[0].geometry,{style:{color:'#1769d2',weight:5,opacity:.85}}).addTo(map);if(fitInitially)map.fitBounds(routeLine.getBounds().pad(.16));return true;}}catch(e){}map.fitBounds(L.latLngBounds([start,destinationPoint]).pad(.2));return false;}
@@ -714,7 +714,6 @@ class MainActivity : Activity() {
         pendingMapCapture = null
         Toast.makeText(this, "Coordenada salva no banco geográfico do Rota Fácil.", Toast.LENGTH_LONG).show()
         if (selectedMapStopKey == key) showDestinationOnLiveMap(lat, lon, pending.second)
-        render()
     }
 
     private fun navigateToNextStop() {
