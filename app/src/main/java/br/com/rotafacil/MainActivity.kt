@@ -460,6 +460,8 @@ class MainActivity : Activity() {
     private fun createLiveMapView(): View {
         val web = WebView(this).apply {
             setBackgroundColor(Color.rgb(232, 238, 242))
+            background = rounded(Color.rgb(232, 238, 242), 14)
+            clipToOutline = true
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             webViewClient = object : WebViewClient() {
@@ -2797,7 +2799,7 @@ class MainActivity : Activity() {
                 showActiveRouteSelector()
             }), LinearLayout.LayoutParams(-2, dp(34)).apply { rightMargin = dp(3) })
 
-        }, LinearLayout.LayoutParams(-1, dp(54)).apply { bottomMargin = dp(5) })
+        }, LinearLayout.LayoutParams(-1, dp(44)).apply { bottomMargin = dp(3) })
 
         liveLocationTextView = null
         content.addView(modernButton("↻ Atualizar lista", {
@@ -2816,7 +2818,7 @@ class MainActivity : Activity() {
             setPadding(dp(8), dp(3), dp(8), dp(3))
             background = rounded(navy, 14)
         }
-        stopHeader.addView(label("⊕  Próximas Paradas", 16f, Color.WHITE, true).apply { setPadding(0, 0, 0, 0) }, LinearLayout.LayoutParams(0, -2, 1f))
+        stopHeader.addView(label("⊕  Próximas Paradas", 14f, Color.WHITE, true).apply { setPadding(0, 0, 0, 0) }, LinearLayout.LayoutParams(0, -2, 1f))
         stopHeader.addView(label("${minOf(5, grouped.size + fixedForRoute.size)} de ${grouped.size + fixedForRoute.size}", 11f, Color.WHITE, true))
         content.addView(stopHeader, LinearLayout.LayoutParams(-1, dp(32)).apply { bottomMargin = dp(3) })
 
@@ -2884,7 +2886,7 @@ class MainActivity : Activity() {
                             beginMapCoordinateCapture("fixed:" + stop.id, stop.address, stop.number, stop.cep)
                         }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { leftMargin = dp(2); rightMargin = dp(2) })
                         card.addView(actions)
-                        card.minimumHeight = dp(64)
+                        card.minimumHeight = dp(60)
                         content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
                     }
                     is List<*> -> {
@@ -2981,7 +2983,7 @@ class MainActivity : Activity() {
                             }, LinearLayout.LayoutParams(dp(1), dp(32)).apply { rightMargin = dp(3) })
                             infoAndActions.addView(actions)
                             card.addView(infoAndActions)
-                            card.minimumHeight = dp(64)
+                            card.minimumHeight = dp(60)
                             content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
                         }
                     }
