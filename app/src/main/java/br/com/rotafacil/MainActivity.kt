@@ -478,7 +478,7 @@ class MainActivity : Activity() {
                 function followMe(){followMode=true;if(marker){map.setView(marker.getLatLng(),16,{animate:true});}else if(window.RotaMap){window.RotaMap.requestCurrentPosition();}}
                 function setCaptureMode(enabled){captureMode=!!enabled;}
                 map.on('click',e=>{if(captureMode&&window.RotaMap){captureMode=false;window.RotaMap.onMapTap(e.latlng.lat,e.latlng.lng);}});
-                async function drawRoute(){if(!marker||!destinationPoint)return false;const start=marker.getLatLng();lastRouteStart=start;if(routeLine){map.removeLayer(routeLine);routeLine=null;}try{const url='https://router.project-osrm.org/route/v1/driving/'+start.lng+','+start.lat+';'+destinationPoint[1]+','+destinationPoint[0]+'?overview=full&geometries=geojson';const response=await fetch(url);const data=await response.json();if(data.routes&&data.routes.length){routeLine=L.geoJSON(data.routes[0].geometry,{style:{color:'#1769d2',weight:5,opacity:.85}}).addTo(map);map.fitBounds(routeLine.getBounds().pad(.16));return true;}}catch(e){}map.fitBounds(L.latLngBounds([start,destinationPoint]).pad(.2));return false;}
+                async function drawRoute(){if(!marker||!destinationPoint)return false;const start=marker.getLatLng();const fitInitially=!lastRouteStart;lastRouteStart=start;if(routeLine){map.removeLayer(routeLine);routeLine=null;}try{const url='https://router.project-osrm.org/route/v1/driving/'+start.lng+','+start.lat+';'+destinationPoint[1]+','+destinationPoint[0]+'?overview=full&geometries=geojson';const response=await fetch(url);const data=await response.json();if(data.routes&&data.routes.length){routeLine=L.geoJSON(data.routes[0].geometry,{style:{color:'#1769d2',weight:5,opacity:.85}}).addTo(map);if(fitInitially)map.fitBounds(routeLine.getBounds().pad(.16));return true;}}catch(e){}map.fitBounds(L.latLngBounds([start,destinationPoint]).pad(.2));return false;}
                 async function setDestination(lat,lon,title){destinationPoint=[lat,lon];destinationTitle=title||'Destino';if(destinationMarker)map.removeLayer(destinationMarker);destinationMarker=L.marker(destinationPoint).addTo(map).bindPopup(destinationTitle).openPopup();lastRouteStart=null;return await drawRoute();}
                 </script></body></html>
             """.trimIndent()
@@ -692,6 +692,7 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Aguarde o mapa carregar para marcar a coordenada.", Toast.LENGTH_SHORT).show()
             return
         }
+        selectedMapStopKey = key
         pendingMapCapture = Triple(key, listOf(address, number).filter { it.isNotBlank() }.joinToString(", "), cep)
         liveMapWebView?.evaluateJavascript("setCaptureMode(true)", null)
         Toast.makeText(this, "Toque no local exato do endereço no mapa.", Toast.LENGTH_LONG).show()
