@@ -471,13 +471,15 @@ class MainActivity : Activity() {
                 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script></head><body><div id="map"></div><button class="map-action" onclick="followMe()">◎ Minha posição</button><script>
                 const map=L.map('map',{zoomControl:true}).setView([-22.25,-42.53],14);
                 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
-                let marker=null,accuracy=null,first=true,followMode=true,destinationMarker=null,routeLine=null,captureMode=false;
+                let marker=null,accuracy=null,first=true,followMode=true,destinationMarker=null,routeLine=null,captureMode=false,destinationPoint=null,destinationTitle='Destino',lastRouteStart=null;
                 map.on('dragstart',()=>{followMode=false;});
-                function updatePosition(lat,lon,acc){const p=[lat,lon];if(!marker){marker=L.circleMarker(p,{radius:8,color:'#fff',weight:3,fillColor:'#1677ff',fillOpacity:1}).addTo(map);}else marker.setLatLng(p);if(accuracy){accuracy.setLatLng(p);accuracy.setRadius(Math.max(acc||15,8));}else accuracy=L.circle(p,{radius:Math.max(acc||15,8),color:'#1677ff',weight:1,fillOpacity:.08}).addTo(map);if(first){map.setView(p,16);first=false;}else if(followMode){map.panTo(p,{animate:true,duration:.35});}}
+                function distanceMeters(a,b){const R=6371000,rad=x=>x*Math.PI/180,dLat=rad(b.lat-a.lat),dLon=rad(b.lng-a.lng),v=Math.sin(dLat/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLon/2)**2;return 2*R*Math.atan2(Math.sqrt(v),Math.sqrt(1-v));}
+                function updatePosition(lat,lon,acc){const p=[lat,lon];if(!marker){marker=L.circleMarker(p,{radius:8,color:'#fff',weight:3,fillColor:'#1677ff',fillOpacity:1}).addTo(map);}else marker.setLatLng(p);if(accuracy){accuracy.setLatLng(p);accuracy.setRadius(Math.max(acc||15,8));}else accuracy=L.circle(p,{radius:Math.max(acc||15,8),color:'#1677ff',weight:1,fillOpacity:.08}).addTo(map);if(first){map.setView(p,16);first=false;}else if(followMode){map.panTo(p,{animate:true,duration:.35});}if(destinationPoint&&(!lastRouteStart||distanceMeters(lastRouteStart,marker.getLatLng())>100)){drawRoute();}}
                 function followMe(){followMode=true;if(marker){map.setView(marker.getLatLng(),16,{animate:true});}else if(window.RotaMap){window.RotaMap.requestCurrentPosition();}}
                 function setCaptureMode(enabled){captureMode=!!enabled;}
                 map.on('click',e=>{if(captureMode&&window.RotaMap){captureMode=false;window.RotaMap.onMapTap(e.latlng.lat,e.latlng.lng);}});
-                async function setDestination(lat,lon,title){const p=[lat,lon];if(destinationMarker)map.removeLayer(destinationMarker);destinationMarker=L.marker(p).addTo(map).bindPopup(title||'Destino').openPopup();if(routeLine){map.removeLayer(routeLine);routeLine=null;}let start=marker?marker.getLatLng():null;if(start){try{const url='https://router.project-osrm.org/route/v1/driving/'+start.lng+','+start.lat+';'+lon+','+lat+'?overview=full&geometries=geojson';const response=await fetch(url);const data=await response.json();if(data.routes&&data.routes.length){routeLine=L.geoJSON(data.routes[0].geometry,{style:{color:'#1769d2',weight:5,opacity:.85}}).addTo(map);map.fitBounds(routeLine.getBounds().pad(.16));return true;}}catch(e){}}if(start){map.fitBounds(L.latLngBounds([start,p]).pad(.2));}else{map.setView(p,16);}return false;}
+                async function drawRoute(){if(!marker||!destinationPoint)return false;const start=marker.getLatLng();lastRouteStart=start;if(routeLine){map.removeLayer(routeLine);routeLine=null;}try{const url='https://router.project-osrm.org/route/v1/driving/'+start.lng+','+start.lat+';'+destinationPoint[1]+','+destinationPoint[0]+'?overview=full&geometries=geojson';const response=await fetch(url);const data=await response.json();if(data.routes&&data.routes.length){routeLine=L.geoJSON(data.routes[0].geometry,{style:{color:'#1769d2',weight:5,opacity:.85}}).addTo(map);map.fitBounds(routeLine.getBounds().pad(.16));return true;}}catch(e){}map.fitBounds(L.latLngBounds([start,destinationPoint]).pad(.2));return false;}
+                async function setDestination(lat,lon,title){destinationPoint=[lat,lon];destinationTitle=title||'Destino';if(destinationMarker)map.removeLayer(destinationMarker);destinationMarker=L.marker(destinationPoint).addTo(map).bindPopup(destinationTitle).openPopup();lastRouteStart=null;return await drawRoute();}
                 </script></body></html>
             """.trimIndent()
             loadDataWithBaseURL("https://unpkg.com/", html, "text/html", "UTF-8", null)
@@ -967,6 +969,9 @@ class MainActivity : Activity() {
 
     private fun loadMapAt(location: android.location.Location) {
         loadMapEmbed(location.latitude, location.longitude, 16)
+        if (liveMapReady) liveMapWebView?.evaluateJavascript(
+            "updatePosition(${location.latitude},${location.longitude},${if (location.hasAccuracy()) location.accuracy else 20f});followMe();", null
+        )
         Toast.makeText(this, "Mapa centralizado na sua posição.", Toast.LENGTH_SHORT).show()
     }
 
