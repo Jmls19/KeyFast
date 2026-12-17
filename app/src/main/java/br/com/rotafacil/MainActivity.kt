@@ -541,7 +541,7 @@ class MainActivity : Activity() {
         val candidates = mutableListOf<android.location.Location>()
         currentDeviceLocation()?.takeIf { fix ->
             val age = now - fix.time
-            age in 0..maxAgeMs && fix.accuracy in 0f..100f &&
+            age in 0..maxAgeMs && fix.accuracy.isFinite() && fix.accuracy > 0f &&
                 fix.latitude.isFinite() && fix.longitude.isFinite() &&
                 fix.latitude in -90.0..90.0 && fix.longitude in -180.0..180.0
         }?.let { candidates.add(it) }
@@ -554,7 +554,7 @@ class MainActivity : Activity() {
             val lat = sample.optDouble("lat", Double.NaN)
             val lon = sample.optDouble("lon", Double.NaN)
             val accuracy = sample.optDouble("accuracy", Double.POSITIVE_INFINITY)
-            if (age !in 0..maxAgeMs || accuracy !in 0.0..100.0 ||
+            if (age !in 0..maxAgeMs || !accuracy.isFinite() || accuracy <= 0.0 ||
                 !lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) continue
             val location = android.location.Location("rota-facil-live").apply {
                 latitude = lat
