@@ -308,35 +308,62 @@ class NativeRouteMap(
         fitNextRoute = false
         lastRouteStart = start
         thread(name = "rota-facil-map-route") {
-            val points = runCatching {
+            val result = runCatching {
                 val url = URL(
                     "https://router.project-osrm.org/route/v1/driving/" +
-                        "${start.longitude},${start.latitude};${end.longitude},${end.latitude}" +
-                        "?overview=full&geometries=geojson"
+                        "undefined,undefined;undefined,undefined" +
+                        "?overview=full&geometries=geojson&steps=false"
                 )
                 val connection = (url.openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 8000
-                    readTimeout = 8000
+                    connectTimeout = 15000
+                    readTimeout = 20000
                     requestMethod = "GET"
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("User-Agent", "RotaFacilAndroid/1.0 (route planning)")
                 }
                 try {
-                    val response = connection.inputStream.bufferedReader().use { it.readText() }
-                    val route = JSONObject(response).optJSONArray("routes")?.optJSONObject(0)
-                    val coordinates = route?.optJSONObject("geometry")?.optJSONArray("coordinates")
-                        ?: return@runCatching emptyList<LatLng>()
-                    buildList {
+                    val status = connection.responseCode
+                    val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+                    val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    if (status !in 200..299) {
+                        throw IllegalStateException("Servidor de rotas respondeu HTTP $status" +
+                            if (body.isNotBlank()) ": \${body.take(180)}" else "")
+                    }
+                    val json = JSONObject(body)
+                    val serviceCode = json.optString("code")
+                    if (serviceCode != "Ok") {
+                        throw IllegalStateException(
+                            json.optString("message").ifBlank { "Serviço de rotas: $serviceCode" }
+                        )
+                    }
+                    val route = json.optJSONArray("routes")?.optJSONObject(0)
+                        ?: throw IllegalStateException("O serviço não encontrou um trajeto viário entre esses pontos.")
+                    val coordinates = route.optJSONObject("geometry")?.optJSONArray("coordinates")
+                        ?: throw IllegalStateException("O serviço retornou um trajeto sem geometria.")
+                    val points = buildList {
                         for (index in 0 until coordinates.length()) {
                             val pair = coordinates.optJSONArray(index) ?: continue
-                            if (pair.length() >= 2) add(LatLng(pair.getDouble(1), pair.getDouble(0)))
+                            if (pair.length() >= 2) {
+                                val lon = pair.optDouble(0, Double.NaN)
+                                val lat = pair.optDouble(1, Double.NaN)
+                                if (lat.isFinite() && lon.isFinite() &&
+                                    lat in -90.0..90.0 && lon in -180.0..180.0) {
+                                    add(LatLng(lat, lon))
+                                }
+                            }
                         }
                     }
+                    if (points.size < 2) throw IllegalStateException("O trajeto retornado está incompleto.")
+                    Pair(points, null as String?)
                 } finally {
                     connection.disconnect()
                 }
-            }.getOrDefault(emptyList())
+            }.getOrElse { Pair(emptyList(), it.message ?: "Falha desconhecida ao consultar o trajeto.") }
+
             mainHandler.post {
                 if (sequence != routeRequestSequence || map == null) return@post
                 val currentMap = map ?: return@post
+                val points = result.first
                 if (points.size >= 2) {
                     val boundsBuilder = org.maplibre.android.geometry.LatLngBounds.Builder()
                     points.forEach { boundsBuilder.include(it) }
@@ -354,7 +381,11 @@ class NativeRouteMap(
                         }
                     }
                 } else if (shouldFitCamera) {
-                    Toast.makeText(container.context, "Não foi possível obter o trajeto viário agora. Verifique a conexão e tente Navegar novamente.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(
+                        container.context,
+                        "Não foi possível traçar o trajeto: \${result.second}",
+                        Toast.LENGTH_LONG
+                    ).show()
                 }
             }
         }
