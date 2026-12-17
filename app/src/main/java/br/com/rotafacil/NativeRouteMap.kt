@@ -51,6 +51,7 @@ class NativeRouteMap(
     private var vehicleMarker: Marker? = null
     private var destinationMarker: Marker? = null
     private var stopMarkers = mutableMapOf<String, Marker>()
+    private var pendingStops: List<MapStopMarker> = emptyList()
     private var routeLine: Polyline? = null
     private var vehiclePosition: LatLng? = null
     private var destinationPosition: LatLng? = null
@@ -92,26 +93,28 @@ class NativeRouteMap(
 
         mapView.getMapAsync { readyMap ->
             map = readyMap
-            readyMap.setStyle(STYLE_URL)
-            readyMap.cameraPosition = org.maplibre.android.camera.CameraPosition.Builder()
-                .target(LatLng(-22.281, -42.531))
-                .zoom(13.0)
-                .build()
-            readyMap.setOnMapClickListener { point ->
-                if (captureMode) {
-                    captureMode = false
-                    onMapTap(point.latitude, point.longitude)
-                    true
-                } else false
-            }
-            readyMap.setOnCameraMoveStartedListener { reason ->
-                if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
-                    followMode = false
+            readyMap.setStyle(STYLE_URL) {
+                readyMap.cameraPosition = org.maplibre.android.camera.CameraPosition.Builder()
+                    .target(LatLng(-22.281, -42.531))
+                    .zoom(13.0)
+                    .build()
+                readyMap.setOnMapClickListener { point ->
+                    if (captureMode) {
+                        captureMode = false
+                        onMapTap(point.latitude, point.longitude)
+                        true
+                    } else false
                 }
+                readyMap.setOnCameraMoveStartedListener { reason ->
+                    if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
+                        followMode = false
+                    }
+                }
+                isReady = true
+                renderStops()
+                vehiclePosition?.let { updateVehicle(it.latitude, it.longitude, 0f) }
+                destinationPosition?.let { showDestination(it.latitude, it.longitude, destinationTitle) }
             }
-            isReady = true
-            vehiclePosition?.let { updateVehicle(it.latitude, it.longitude, 0f) }
-            destinationPosition?.let { showDestination(it.latitude, it.longitude, destinationTitle) }
         }
     }
 
@@ -165,10 +168,16 @@ class NativeRouteMap(
     }
 
     fun setStops(stops: List<MapStopMarker>) {
+        pendingStops = stops
+        renderStops()
+    }
+
+    private fun renderStops() {
         val currentMap = map ?: return
+        if (!isReady) return
         stopMarkers.values.forEach { currentMap.removeMarker(it) }
         stopMarkers.clear()
-        stops.forEach { stop ->
+        pendingStops.forEach { stop ->
             if (stop.latitude.isFinite() && stop.longitude.isFinite() &&
                 stop.latitude in -90.0..90.0 && stop.longitude in -180.0..180.0) {
                 stopMarkers[stop.key] = currentMap.addMarker(
