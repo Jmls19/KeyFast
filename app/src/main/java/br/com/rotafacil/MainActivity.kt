@@ -488,7 +488,6 @@ class MainActivity : Activity() {
             background = rounded(screenColor, 14)
             clipToOutline = true
         }
-        val externalNavigationMode = prefs.getBoolean("external_navigation_mode", false)
         val isLandscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
         val split = LinearLayout(this).apply {
             orientation = if (isLandscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
@@ -501,13 +500,14 @@ class MainActivity : Activity() {
             setBackgroundColor(screenColor)
             addView(content)
         }
-        if (isLandscape && !externalNavigationMode) {
-            // Em paisagem, mapa/navegador ocupa cerca de 70% e os cartões 30%.
-            split.addView(createLiveMapView(), LinearLayout.LayoutParams(0, -1, 0.70f))
-            split.addView(scroll, LinearLayout.LayoutParams(0, -1, 0.30f))
+        if (isLandscape) {
+            // Em paisagem, reserva 30% à esquerda para o mapa/quadro de referência,
+            // que fica sob a janela flutuante do navegador. Os cartões ocupam 70%
+            // à direita, começando exatamente no limite dessa área reservada.
+            split.addView(createLiveMapView(), LinearLayout.LayoutParams(0, -1, 0.30f))
+            split.addView(scroll, LinearLayout.LayoutParams(0, -1, 0.70f))
         } else {
             // Em retrato, preserva a interface tradicional em largura total.
-            // O mapa lateral não é exibido para não comprimir os endereços.
             split.addView(scroll, LinearLayout.LayoutParams(-1, -1))
         }
         root.addView(split, LinearLayout.LayoutParams(-1, 0, 1f))
