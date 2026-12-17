@@ -16,10 +16,7 @@ import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.view.Gravity
 import android.view.View
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import android.webkit.WebChromeClient
-import android.webkit.JavascriptInterface
+import org.maplibre.android.MapLibre
 import android.widget.*
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
@@ -128,9 +125,7 @@ class MainActivity : Activity() {
     private fun dialogContext(): android.content.Context = android.view.ContextThemeWrapper(this, if (darkTheme) android.R.style.Theme_Material else android.R.style.Theme_Material_Light)
     private lateinit var root: LinearLayout
     private lateinit var content: LinearLayout
-    private var mapWebView: WebView? = null
-    private var liveMapWebView: WebView? = null
-    @Volatile private var liveMapReady = false
+    private var nativeRouteMap: NativeRouteMap? = null
     private var mapLocationListener: android.location.LocationListener? = null
     private var pendingCoordinateCallback: ((Double, Double) -> Unit)? = null
     private var coordinatePickerDialog: AlertDialog? = null
@@ -371,6 +366,13 @@ class MainActivity : Activity() {
         render()
     }
 
+    override fun onStart() { super.onStart(); nativeRouteMap?.onStart() }
+    override fun onResume() { super.onResume(); nativeRouteMap?.onResume() }
+    override fun onPause() { nativeRouteMap?.onPause(); super.onPause() }
+    override fun onStop() { nativeRouteMap?.onStop(); super.onStop() }
+    override fun onLowMemory() { super.onLowMemory(); nativeRouteMap?.onLowMemory() }
+    override fun onSaveInstanceState(outState: Bundle) { super.onSaveInstanceState(outState); nativeRouteMap?.onSaveInstanceState(outState) }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -382,8 +384,8 @@ class MainActivity : Activity() {
         runCatching { unregisterReceiver(liveGpsReceiver) }
         liveGpsHandler.removeCallbacksAndMessages(null)
         liveLocationTextView = null
-        liveMapWebView?.apply { runCatching { stopLoading(); loadUrl("about:blank"); destroy() } }
-        liveMapWebView = null
+        nativeRouteMap?.onDestroy()
+        nativeRouteMap = null
         super.onDestroy()
     }
 
@@ -458,45 +460,26 @@ class MainActivity : Activity() {
     }
 
     private fun createLiveMapView(): View {
-        val web = WebView(this).apply {
-            setBackgroundColor(Color.rgb(232, 238, 242))
-            background = rounded(Color.rgb(232, 238, 242), 14)
-            clipToOutline = true
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            webViewClient = object : WebViewClient() {
-                override fun onPageFinished(view: WebView?, url: String?) { liveMapReady = true; updateLiveMap(selectedRouteId) }
-            }
-            addJavascriptInterface(LiveMapBridge(), "RotaMap")
-            val html = """
-                <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-                <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-                <style>html,body,#map{height:100%;width:100%;margin:0;padding:0}.map-action{position:absolute;z-index:1000;top:12px;right:12px;background:#fff;color:#17243b;border:0;border-radius:9px;padding:10px 12px;font:600 13px sans-serif;box-shadow:0 2px 8px #0004}</style>
-                <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script></head><body><div id="map"></div><button class="map-action" onclick="followMe()">◎ Minha posição</button><script>
-                const map=L.map('map',{zoomControl:true}).setView([-22.25,-42.53],14);
-                L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
-                let marker=null,accuracy=null,first=true,followMode=true,destinationMarker=null,routeLine=null,captureMode=false,destinationPoint=null,destinationTitle='Destino',lastRouteStart=null;
-                map.on('dragstart',()=>{followMode=false;});
-                function distanceMeters(a,b){const R=6371000,rad=x=>x*Math.PI/180,dLat=rad(b.lat-a.lat),dLon=rad(b.lng-a.lng),v=Math.sin(dLat/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLon/2)**2;return 2*R*Math.atan2(Math.sqrt(v),Math.sqrt(1-v));}
-                function updatePosition(lat,lon,acc){const p=[lat,lon];if(!marker){marker=L.circleMarker(p,{radius:8,color:'#fff',weight:3,fillColor:'#1677ff',fillOpacity:1}).addTo(map);}else marker.setLatLng(p);if(accuracy){accuracy.setLatLng(p);accuracy.setRadius(Math.max(acc||15,8));}else accuracy=L.circle(p,{radius:Math.max(acc||15,8),color:'#1677ff',weight:1,fillOpacity:.08}).addTo(map);if(first){map.setView(p,16);first=false;}else if(!captureMode){followMode=true;map.panTo(p,{animate:true,duration:.35});}if(destinationPoint&&(!lastRouteStart||distanceMeters(lastRouteStart,marker.getLatLng())>100)){drawRoute();}}
-                function followMe(){followMode=true;if(destinationPoint){drawRoute();}else if(marker){map.setView(marker.getLatLng(),16,{animate:true});}else if(window.RotaMap){window.RotaMap.requestCurrentPosition();}}
-                function setCaptureMode(enabled){captureMode=!!enabled;}
-                map.on('click',e=>{if(captureMode&&window.RotaMap){captureMode=false;window.RotaMap.onMapTap(e.latlng.lat,e.latlng.lng);}});
-                async function drawRoute(){if(!marker||!destinationPoint)return false;const start=marker.getLatLng();const fitInitially=!lastRouteStart;lastRouteStart=start;if(routeLine){map.removeLayer(routeLine);routeLine=null;}try{const url='https://router.project-osrm.org/route/v1/driving/'+start.lng+','+start.lat+';'+destinationPoint[1]+','+destinationPoint[0]+'?overview=full&geometries=geojson';const response=await fetch(url);const data=await response.json();if(data.routes&&data.routes.length){routeLine=L.geoJSON(data.routes[0].geometry,{style:{color:'#1769d2',weight:5,opacity:.85}}).addTo(map);if(fitInitially)map.fitBounds(routeLine.getBounds().pad(.16));return true;}}catch(e){}map.fitBounds(L.latLngBounds([start,destinationPoint]).pad(.2));return false;}
-                async function setDestination(lat,lon,title){destinationPoint=[lat,lon];destinationTitle=title||'Destino';if(destinationMarker)map.removeLayer(destinationMarker);destinationMarker=L.marker(destinationPoint).addTo(map).bindPopup(destinationTitle).openPopup();lastRouteStart=null;return await drawRoute();}
-                </script></body></html>
-            """.trimIndent()
-            loadDataWithBaseURL("https://unpkg.com/", html, "text/html", "UTF-8", null)
-        }
-        liveMapWebView = web
-        return web
+        val map = nativeRouteMap ?: NativeRouteMap(
+            this,
+            null,
+            { latitude, longitude -> handleNativeMapTap(latitude, longitude) },
+            { centerMapOnCurrentLocation() }
+        ).also { nativeRouteMap = it }
+        (map.container.parent as? android.view.ViewGroup)?.removeView(map.container)
+        return map.container
     }
 
     private fun updateLiveMap(routeId: String?) {
         val id = routeId ?: return
         val location = latestFreshRouteLocation(id, 20000L) ?: return
-        val js = "updatePosition(${location.latitude},${location.longitude},${if (location.hasAccuracy()) location.accuracy else 20f});"
-        runOnUiThread { if (liveMapReady) liveMapWebView?.evaluateJavascript(js, null) }
+        runOnUiThread {
+            nativeRouteMap?.updateVehicle(
+                location.latitude,
+                location.longitude,
+                if (location.hasAccuracy()) location.accuracy else 20f
+            )
+        }
     }
 
     private fun createBottomNavigation(): View = LinearLayout(this).apply {
@@ -666,39 +649,31 @@ class MainActivity : Activity() {
     private var selectedMapStopKey: String? = null
     private var pendingMapCapture: Triple<String, String, String>? = null
 
-    private inner class LiveMapBridge {
-        @JavascriptInterface fun onMapTap(lat: Double, lon: Double) {
-            runOnUiThread {
-                val pending = pendingMapCapture ?: return@runOnUiThread
-                AlertDialog.Builder(dialogContext())
-                    .setTitle("Salvar coordenada")
-                    .setMessage("Usar esta posição para ${pending.first}?\\nLat: %.6f  Lon: %.6f".format(Locale.US, lat, lon))
-                    .setNegativeButton("Ajustar novamente") { _, _ -> liveMapWebView?.evaluateJavascript("setCaptureMode(true)", null) }
-                    .setPositiveButton("Salvar") { _, _ -> saveMapCapturedCoordinate(pending, lat, lon) }
-                    .show()
-            }
+    private fun handleNativeMapTap(lat: Double, lon: Double) {
+        runOnUiThread {
+            val pending = pendingMapCapture ?: return@runOnUiThread
+            AlertDialog.Builder(dialogContext())
+                .setTitle("Salvar coordenada")
+                .setMessage("Usar esta posição para ${pending.second}?\\nLat: %.6f  Lon: %.6f".format(Locale.US, lat, lon))
+                .setNegativeButton("Ajustar novamente") { _, _ -> nativeRouteMap?.setCaptureMode(true) }
+                .setPositiveButton("Salvar") { _, _ -> saveMapCapturedCoordinate(pending, lat, lon) }
+                .show()
         }
-        @JavascriptInterface fun requestCurrentPosition() { runOnUiThread { centerMapOnCurrentLocation() } }
     }
 
     private fun showDestinationOnLiveMap(lat: Double, lon: Double, title: String) {
         if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) return
-        runOnUiThread {
-            if (liveMapReady) liveMapWebView?.evaluateJavascript(
-                "setDestination($lat,$lon,${JSONObject.quote(title)})", null
-            )
-            else Toast.makeText(this, "Mapa ainda está carregando. O destino será exibido assim que estiver pronto.", Toast.LENGTH_LONG).show()
-        }
+        runOnUiThread { nativeRouteMap?.showDestination(lat, lon, title) }
     }
 
     private fun beginMapCoordinateCapture(key: String, address: String, number: String, cep: String) {
-        if (!liveMapReady) {
+        if (nativeRouteMap?.isReady != true) {
             Toast.makeText(this, "Aguarde o mapa carregar para marcar a coordenada.", Toast.LENGTH_SHORT).show()
             return
         }
         selectedMapStopKey = key
         pendingMapCapture = Triple(key, listOf(address, number).filter { it.isNotBlank() }.joinToString(", "), cep)
-        liveMapWebView?.evaluateJavascript("setCaptureMode(true)", null)
+        nativeRouteMap?.setCaptureMode(true)
         Toast.makeText(this, "Toque no local exato do endereço no mapa.", Toast.LENGTH_LONG).show()
     }
 
@@ -952,30 +927,13 @@ class MainActivity : Activity() {
         if (count > 0) Toast.makeText(this, "Coordenadas salvas. Use Atualizar lista quando quiser recalcular a sequência.", Toast.LENGTH_LONG).show()
     }
 
-    private fun loadMapEmbed(latitude: Double, longitude: Double, zoom: Int) {
-        val mapUrl = "https://www.google.com/maps?q=${latitude},${longitude}&z=${zoom}&output=embed"
-        val html = """
-            <!doctype html>
-            <html>
-            <head>
-              <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
-              <style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden}iframe{display:block;width:100%;height:100%;border:0}</style>
-            </head>
-            <body>
-              <iframe title="Mapa do Rota Fácil" src="$mapUrl" allowfullscreen loading="lazy"></iframe>
-            </body>
-            </html>
-        """.trimIndent()
-        mapWebView?.post {
-            mapWebView?.loadDataWithBaseURL("https://www.google.com/", html, "text/html", "UTF-8", null)
-        }
-    }
-
     private fun loadMapAt(location: android.location.Location) {
-        loadMapEmbed(location.latitude, location.longitude, 16)
-        if (liveMapReady) liveMapWebView?.evaluateJavascript(
-            "updatePosition(${location.latitude},${location.longitude},${if (location.hasAccuracy()) location.accuracy else 20f});followMe();", null
+        nativeRouteMap?.updateVehicle(
+            location.latitude,
+            location.longitude,
+            if (location.hasAccuracy()) location.accuracy else 20f
         )
+        nativeRouteMap?.centerOnVehicle()
         Toast.makeText(this, "Mapa centralizado na sua posição.", Toast.LENGTH_SHORT).show()
     }
 
@@ -4198,37 +4156,3 @@ class MainActivity : Activity() {
                 startService(Intent(this, FloatingWindowService::class.java)
                     .setAction("br.com.rotafacil.FLOAT_REFRESH")
                     .putExtra("route_id", activeId))
-            }
-        }
-    }
-
-    private fun loadDeliveriesForRoute(routeId: String?) {
-        deliveries.clear()
-        if (routeId.isNullOrBlank()) return
-        val legacyRoute = prefs.getString("loaded_route_id", null)
-        val raw = prefs.getString("deliveries_route_$routeId",
-            if (legacyRoute == routeId) prefs.getString("deliveries", "[]") else "[]")
-        val data = JSONArray(raw)
-        for (i in 0 until data.length()) {
-            val o = data.getJSONObject(i)
-            deliveries.add(Delivery(o.getString("id"), o.getString("code"), o.optString("address"), o.optString("number"), o.optString("cep"), o.optBoolean("completed"), o.optString("sourceLoadId", "carga-anterior"), o.optBoolean("notDelivered", false)))
-        }
-    }
-
-    private fun loadData() {
-        runCatching {
-            val r = JSONArray(prefs.getString("routes", "[]"))
-            for (i in 0 until r.length()) { val o = r.getJSONObject(i); routes.add(RoutePlan(o.getString("id"), o.getString("name"), o.getString("startStreet"), o.getString("startCep"), o.getString("startNumber"), o.getString("endStreet"), o.getString("endCep"), o.getString("endNumber"))) }
-            selectedRouteId = prefs.getString("selected_route_id", prefs.getString("loaded_route_id", null))
-            if (selectedRouteId == null) selectedRouteId = routes.firstOrNull()?.id
-            loadDeliveriesForRoute(selectedRouteId)
-            val f = JSONArray(prefs.getString("fixed_stops", "[]"))
-            for (i in 0 until f.length()) { val o = f.getJSONObject(i); fixedStops.add(FixedStop(o.getString("id"), o.optString("routeId"), o.getString("name"), o.getString("address"), o.getString("number"), o.optString("cep"), o.optString("startTime", o.optString("time", "08:00")), o.optString("endTime", "09:00"))) }
-            val s = JSONArray(prefs.getString("segments", "[]"))
-            for (i in 0 until s.length()) {
-                val o = s.getJSONObject(i)
-                segments.add(RouteSegment(o.getString("id"), o.getString("route"), o.optString("cep"), o.getString("street"), o.getInt("first"), o.getInt("last"), o.optString("direction", "Crescente"), o.optString("parity", "Ambos")))
-            }
-        }
-    }
-}
