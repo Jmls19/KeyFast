@@ -4196,3 +4196,37 @@ class MainActivity : Activity() {
                 startService(Intent(this, FloatingWindowService::class.java)
                     .setAction("br.com.rotafacil.FLOAT_REFRESH")
                     .putExtra("route_id", activeId))
+            }
+        }
+    }
+
+    private fun loadDeliveriesForRoute(routeId: String?) {
+        deliveries.clear()
+        if (routeId.isNullOrBlank()) return
+        val legacyRoute = prefs.getString("loaded_route_id", null)
+        val raw = prefs.getString("deliveries_route_$routeId",
+            if (legacyRoute == routeId) prefs.getString("deliveries", "[]") else "[]")
+        val data = JSONArray(raw)
+        for (i in 0 until data.length()) {
+            val o = data.getJSONObject(i)
+            deliveries.add(Delivery(o.getString("id"), o.getString("code"), o.optString("address"), o.optString("number"), o.optString("cep"), o.optBoolean("completed"), o.optString("sourceLoadId", "carga-anterior"), o.optBoolean("notDelivered", false)))
+        }
+    }
+
+    private fun loadData() {
+        runCatching {
+            val r = JSONArray(prefs.getString("routes", "[]"))
+            for (i in 0 until r.length()) { val o = r.getJSONObject(i); routes.add(RoutePlan(o.getString("id"), o.getString("name"), o.getString("startStreet"), o.getString("startCep"), o.getString("startNumber"), o.getString("endStreet"), o.getString("endCep"), o.getString("endNumber"))) }
+            selectedRouteId = prefs.getString("selected_route_id", prefs.getString("loaded_route_id", null))
+            if (selectedRouteId == null) selectedRouteId = routes.firstOrNull()?.id
+            loadDeliveriesForRoute(selectedRouteId)
+            val f = JSONArray(prefs.getString("fixed_stops", "[]"))
+            for (i in 0 until f.length()) { val o = f.getJSONObject(i); fixedStops.add(FixedStop(o.getString("id"), o.optString("routeId"), o.getString("name"), o.getString("address"), o.getString("number"), o.optString("cep"), o.optString("startTime", o.optString("time", "08:00")), o.optString("endTime", "09:00"))) }
+            val s = JSONArray(prefs.getString("segments", "[]"))
+            for (i in 0 until s.length()) {
+                val o = s.getJSONObject(i)
+                segments.add(RouteSegment(o.getString("id"), o.getString("route"), o.optString("cep"), o.getString("street"), o.getInt("first"), o.getInt("last"), o.optString("direction", "Crescente"), o.optString("parity", "Ambos")))
+            }
+        }
+    }
+}
