@@ -296,7 +296,7 @@ class MainActivity : Activity() {
         val previous = lastReverseGeocodeLocation
         val movedMeters = previous?.distanceTo(location) ?: Float.MAX_VALUE
         val elapsed = System.currentTimeMillis() - lastReverseGeocodeAt
-        if (location.accuracy <= 100f && !reverseGeocodeRunning &&
+        if (location.hasAccuracy() && location.accuracy.isFinite() && location.accuracy > 0f && !reverseGeocodeRunning &&
             (previous == null || movedMeters >= 25f || elapsed >= 12000L)) {
             reverseGeocodeRunning = true
             liveGpsSequence++
@@ -1933,7 +1933,7 @@ class MainActivity : Activity() {
             override fun onLocationChanged(location: android.location.Location) {
                 val age = System.currentTimeMillis() - location.time
                 val valid = location.time >= requestedAt - 1000L && age in 0..10000L &&
-                    location.accuracy in 0f..100f && location.latitude.isFinite() && location.longitude.isFinite() &&
+                    location.hasAccuracy() && location.accuracy.isFinite() && location.accuracy > 0f && location.latitude.isFinite() && location.longitude.isFinite() &&
                     location.latitude in -90.0..90.0 && location.longitude in -180.0..180.0
                 if (valid) finish(location)
             }
@@ -2020,7 +2020,7 @@ class MainActivity : Activity() {
         }
         val userOrigin = if (useGpsAsOrigin) {
             freshGpsLocation?.takeIf { location ->
-                location.accuracy in 0f..100f && location.time >= System.currentTimeMillis() - 10000L &&
+                location.hasAccuracy() && location.accuracy.isFinite() && location.accuracy > 0f && location.time >= System.currentTimeMillis() - 10000L &&
                     location.latitude.isFinite() && location.longitude.isFinite() &&
                     location.latitude in -90.0..90.0 && location.longitude in -180.0..180.0
             }?.let { it.latitude to it.longitude }
