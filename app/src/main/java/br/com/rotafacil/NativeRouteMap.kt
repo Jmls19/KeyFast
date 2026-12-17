@@ -156,7 +156,7 @@ class NativeRouteMap(
             // mapa orientado pelo rumo real somente quando há movimento confiável.
             val currentBearing = currentMap.cameraPosition.bearing
             val heading = if (speed != null && speed.isFinite() && speed >= 1.5f &&
-                bearing != null && bearing.isFinite()) bearing else currentBearing
+                bearing != null && bearing.isFinite()) bearing.toDouble() else currentBearing
             val camera = org.maplibre.android.camera.CameraPosition.Builder()
                 .target(point)
                 .zoom(16.5)
