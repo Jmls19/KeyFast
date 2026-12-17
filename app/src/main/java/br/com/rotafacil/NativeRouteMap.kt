@@ -59,6 +59,7 @@ class NativeRouteMap(
     private var lastRouteStart: LatLng? = null
     private var captureMode = false
     private var followMode = true
+    private var fitNextRoute = false
     @Volatile private var routeRequestSequence = 0
 
     @Volatile var isReady: Boolean = false
@@ -123,6 +124,7 @@ class NativeRouteMap(
             latitude !in -90.0..90.0 || longitude !in -180.0..180.0) return
         val point = LatLng(latitude, longitude)
         vehiclePosition = point
+        if (!isReady) return
         val currentMap = map ?: return
         if (vehicleMarker == null) {
             vehicleMarker = currentMap.addMarker(MarkerOptions().position(point).title("Sua posição"))
@@ -159,7 +161,9 @@ class NativeRouteMap(
         val point = LatLng(latitude, longitude)
         destinationPosition = point
         destinationTitle = title
+        if (!isReady) return
         val currentMap = map ?: return
+        fitNextRoute = true
         destinationMarker?.let { currentMap.removeMarker(it) }
         destinationMarker = currentMap.addMarker(MarkerOptions().position(point).title(title))
         val start = vehiclePosition
@@ -191,6 +195,8 @@ class NativeRouteMap(
 
     private fun requestRoute(start: LatLng, end: LatLng) {
         val sequence = ++routeRequestSequence
+        val shouldFitCamera = fitNextRoute
+        fitNextRoute = false
         lastRouteStart = start
         thread(name = "rota-facil-map-route") {
             val points = runCatching {
@@ -230,9 +236,11 @@ class NativeRouteMap(
                     currentMap.addPolyline(
                         PolylineOptions().addAll(points).color(Color.rgb(23, 105, 210)).width(5f)
                     ).also {
-                        mapView.post {
-                            if (sequence == routeRequestSequence) {
-                                currentMap.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, 42))
+                        if (shouldFitCamera) {
+                            mapView.post {
+                                if (sequence == routeRequestSequence) {
+                                    currentMap.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, 42))
+                                }
                             }
                         }
                     }
