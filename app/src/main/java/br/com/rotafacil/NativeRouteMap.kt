@@ -125,7 +125,7 @@ class NativeRouteMap(
         }
     }
 
-    fun updateVehicle(latitude: Double, longitude: Double, accuracy: Float) {
+    fun updateVehicle(latitude: Double, longitude: Double, accuracy: Float, bearing: Float? = null, speed: Float? = null) {
         if (!latitude.isFinite() || !longitude.isFinite() ||
             latitude !in -90.0..90.0 || longitude !in -180.0..180.0) return
         val point = LatLng(latitude, longitude)
@@ -141,10 +141,18 @@ class NativeRouteMap(
         }
         vehicleMarker?.snippet = if (accuracy.isFinite() && accuracy > 0f) "Precisão aproximada: ±${accuracy.toInt()} m" else "Precisão indisponível"
         if (followMode && !captureMode) {
-            // Mantém o ponto azul no centro, como em um navegador GPS.
-            currentMap.animateCamera(
-                CameraUpdateFactory.newLatLngZoom(point, maxOf(currentMap.cameraPosition.zoom, 16.5))
-            )
+            // Modo navegação permanente: veículo centralizado, zoom próximo e
+            // mapa orientado pelo rumo real somente quando há movimento confiável.
+            val currentBearing = currentMap.cameraPosition.bearing
+            val heading = if (speed != null && speed.isFinite() && speed >= 1.5f &&
+                bearing != null && bearing.isFinite()) bearing else currentBearing
+            val camera = org.maplibre.android.camera.CameraPosition.Builder()
+                .target(point)
+                .zoom(maxOf(currentMap.cameraPosition.zoom, 16.5))
+                .bearing(heading)
+                .tilt(45.0)
+                .build()
+            currentMap.animateCamera(CameraUpdateFactory.newCameraPosition(camera))
         }
         val previousStart = lastRouteStart
         if (destinationPosition != null &&
