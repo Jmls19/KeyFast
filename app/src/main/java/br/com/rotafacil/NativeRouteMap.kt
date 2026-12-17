@@ -159,7 +159,7 @@ class NativeRouteMap(
                 bearing != null && bearing.isFinite()) bearing else currentBearing
             val camera = org.maplibre.android.camera.CameraPosition.Builder()
                 .target(point)
-                .zoom(maxOf(currentMap.cameraPosition.zoom.toDouble(), 16.5))
+                .zoom(16.5)
                 .bearing(heading)
                 .tilt(45.0)
                 .build()
