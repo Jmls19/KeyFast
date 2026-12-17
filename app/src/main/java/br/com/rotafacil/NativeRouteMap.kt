@@ -55,7 +55,6 @@ class NativeRouteMap(
     private var map: MapLibreMap? = null
     private var vehicleMarker: Marker? = null
     private val vehicleIcon by lazy { createVehicleLocationIcon() }
-    private lateinit var vehicleArrow: android.widget.TextView
     private lateinit var streetNameView: android.widget.TextView
     private var lastStreetLookup: LatLng? = null
     private var streetLookupAt = 0L
@@ -85,20 +84,6 @@ class NativeRouteMap(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT
         ))
-        vehicleArrow = android.widget.TextView(context).apply {
-            text = "▲"
-            textSize = 34f
-            gravity = Gravity.CENTER
-            setTextColor(Color.rgb(25, 118, 255))
-            setShadowLayer(4f, 0f, 1f, Color.WHITE)
-            elevation = 8f
-        }
-        container.addView(vehicleArrow, FrameLayout.LayoutParams(
-            (52 * context.resources.displayMetrics.density).toInt(),
-            (58 * context.resources.displayMetrics.density).toInt(),
-            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-        ).apply { bottomMargin = (58 * context.resources.displayMetrics.density).toInt() })
-
         // Botão manual para recentralizar o mapa na posição GPS do veículo.
         val recenterButton = android.widget.TextView(context).apply {
             text = "◎"
@@ -174,7 +159,14 @@ class NativeRouteMap(
         vehiclePosition = point
         if (!isReady) return
         val currentMap = map ?: return
-        if (bearing != null && bearing.isFinite()) vehicleArrow.rotation = bearing
+        if (vehicleMarker == null) {
+            vehicleMarker = currentMap.addMarker(
+                MarkerOptions().position(point).title("Sua posição GPS").icon(vehicleIcon)
+            )
+        } else {
+            vehicleMarker?.position = point
+        }
+        if (bearing != null && bearing.isFinite()) vehicleMarker?.rotation = bearing
         updateStreetName(point)
         if (followMode && !captureMode) {
             // Modo navegação permanente: veículo centralizado, zoom próximo e
@@ -198,19 +190,25 @@ class NativeRouteMap(
     }
 
     private fun createVehicleLocationIcon(): org.maplibre.android.annotations.Icon {
-        val size = 72
+        val size = 96
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        // Halo azul suave, aro branco e núcleo azul: o símbolo clássico de posição GPS.
-        paint.color = Color.argb(55, 0, 122, 255)
-        canvas.drawCircle(36f, 36f, 33f, paint)
+        // Seta azul com contorno branco, ancorada na coordenada GPS real.
+        val path = android.graphics.Path().apply {
+            moveTo(48f, 8f)
+            lineTo(84f, 82f)
+            lineTo(48f, 66f)
+            lineTo(12f, 82f)
+            close()
+        }
         paint.color = Color.WHITE
-        canvas.drawCircle(36f, 36f, 19f, paint)
+        canvas.drawPath(android.graphics.Path(path).apply {
+            val matrix = android.graphics.Matrix().apply { setScale(1.08f, 1.08f, 48f, 48f) }
+            transform(matrix)
+        }, paint)
         paint.color = Color.rgb(25, 118, 255)
-        canvas.drawCircle(36f, 36f, 15f, paint)
-        paint.color = Color.WHITE
-        canvas.drawCircle(36f, 36f, 4f, paint)
+        canvas.drawPath(path, paint)
         return IconFactory.getInstance(container.context).fromBitmap(bitmap)
     }
 
