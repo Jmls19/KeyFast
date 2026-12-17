@@ -166,7 +166,7 @@ class NativeRouteMap(
         } else {
             vehicleMarker?.position = point
         }
-        if (bearing != null && bearing.isFinite()) vehicleMarker?.setRotation(bearing)
+        // O MapLibre não expõe rotação mutável no Marker legado; a câmera acompanha o rumo.
         updateStreetName(point)
         if (followMode && !captureMode) {
             // Modo navegação permanente: veículo centralizado, zoom próximo e
