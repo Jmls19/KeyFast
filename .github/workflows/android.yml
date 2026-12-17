@@ -3,10 +3,13 @@ on:
   pull_request:
     branches: [ "main" ]
   push:
-    branches: [ "main", "fix/**" ]
+    branches: [ "main", "fix/**", "feature/**" ]
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: rota-facil-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-latest

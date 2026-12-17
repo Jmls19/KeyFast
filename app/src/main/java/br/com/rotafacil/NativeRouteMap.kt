@@ -1,0 +1,275 @@
+package br.com.rotafacil
+
+import android.content.Context
+import android.graphics.Color
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.FrameLayout
+import org.json.JSONObject
+import org.maplibre.android.MapLibre
+import org.maplibre.android.annotations.Marker
+import org.maplibre.android.annotations.MarkerOptions
+import org.maplibre.android.annotations.Polyline
+import org.maplibre.android.annotations.PolylineOptions
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapView
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.concurrent.thread
+
+data class MapStopMarker(
+    val key: String,
+    val title: String,
+    val latitude: Double,
+    val longitude: Double
+)
+
+/**
+ * Mapa nativo do Rota Fácil. O MapView é mantido entre renderizações da Activity,
+ * para não reinicializar o motor gráfico a cada atualização dos cartões.
+ */
+class NativeRouteMap(
+    context: Context,
+    savedInstanceState: Bundle?,
+    private val onMapTap: (Double, Double) -> Unit,
+    private val onRequestLocation: () -> Unit
+) {
+    companion object {
+        private const val STYLE_URL = "https://tiles.openfreemap.org/styles/liberty"
+    }
+
+    val container = FrameLayout(context)
+    private val mapView: MapView
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var map: MapLibreMap? = null
+    private var vehicleMarker: Marker? = null
+    private var destinationMarker: Marker? = null
+    private var stopMarkers = mutableMapOf<String, Marker>()
+    private var pendingStops: List<MapStopMarker> = emptyList()
+    private var routeLine: Polyline? = null
+    private var vehiclePosition: LatLng? = null
+    private var destinationPosition: LatLng? = null
+    private var destinationTitle: String = ""
+    private var lastRouteStart: LatLng? = null
+    private var captureMode = false
+    private var followMode = true
+    private var fitNextRoute = false
+    @Volatile private var routeRequestSequence = 0
+
+    @Volatile var isReady: Boolean = false
+        private set
+
+    init {
+        MapLibre.getInstance(context.applicationContext)
+        mapView = MapView(context)
+        mapView.onCreate(savedInstanceState)
+        container.setBackgroundColor(Color.rgb(232, 238, 242))
+        container.addView(mapView, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        val recenter = Button(context).apply {
+            text = "◎ Minha posição"
+            textSize = 12f
+            isAllCaps = false
+            setTextColor(Color.rgb(23, 36, 59))
+            setBackgroundColor(Color.WHITE)
+            elevation = 5f
+            setOnClickListener { centerOnVehicle() }
+        }
+        container.addView(recenter, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.END
+        ).apply {
+            topMargin = (10 * context.resources.displayMetrics.density).toInt()
+            marginEnd = (10 * context.resources.displayMetrics.density).toInt()
+        })
+
+        mapView.getMapAsync { readyMap ->
+            map = readyMap
+            readyMap.setStyle(STYLE_URL) {
+                readyMap.cameraPosition = org.maplibre.android.camera.CameraPosition.Builder()
+                    .target(LatLng(-22.281, -42.531))
+                    .zoom(13.0)
+                    .build()
+                readyMap.addOnMapClickListener { point ->
+                    if (captureMode) {
+                        captureMode = false
+                        onMapTap(point.latitude, point.longitude)
+                        true
+                    } else false
+                }
+                readyMap.addOnCameraMoveStartedListener { reason ->
+                    if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
+                        followMode = false
+                    }
+                }
+                isReady = true
+                renderStops()
+                vehiclePosition?.let { updateVehicle(it.latitude, it.longitude, 0f) }
+                destinationPosition?.let { showDestination(it.latitude, it.longitude, destinationTitle) }
+            }
+        }
+    }
+
+    fun updateVehicle(latitude: Double, longitude: Double, accuracy: Float) {
+        if (!latitude.isFinite() || !longitude.isFinite() ||
+            latitude !in -90.0..90.0 || longitude !in -180.0..180.0) return
+        val point = LatLng(latitude, longitude)
+        vehiclePosition = point
+        if (!isReady) return
+        val currentMap = map ?: return
+        if (vehicleMarker == null) {
+            vehicleMarker = currentMap.addMarker(MarkerOptions().position(point).title("Sua posição"))
+        } else {
+            vehicleMarker?.position = point
+        }
+        if (followMode && !captureMode) {
+            currentMap.animateCamera(CameraUpdateFactory.newLatLng(point))
+        }
+        val previousStart = lastRouteStart
+        if (destinationPosition != null &&
+            (previousStart == null || distanceMeters(previousStart, point) >= 100.0)) {
+            requestRoute(point, destinationPosition!!)
+        }
+    }
+
+    fun centerOnVehicle() {
+        followMode = true
+        if (!isReady) {
+            onRequestLocation()
+            return
+        }
+        val point = vehiclePosition
+        if (point != null) {
+            map?.animateCamera(CameraUpdateFactory.newLatLngZoom(point, 16.0))
+        } else {
+            onRequestLocation()
+        }
+    }
+
+    fun setCaptureMode(enabled: Boolean) {
+        captureMode = enabled
+    }
+
+    fun showDestination(latitude: Double, longitude: Double, title: String) {
+        if (!latitude.isFinite() || !longitude.isFinite() ||
+            latitude !in -90.0..90.0 || longitude !in -180.0..180.0) return
+        val point = LatLng(latitude, longitude)
+        destinationPosition = point
+        destinationTitle = title
+        if (!isReady) return
+        val currentMap = map ?: return
+        fitNextRoute = true
+        destinationMarker?.let { currentMap.removeMarker(it) }
+        destinationMarker = currentMap.addMarker(MarkerOptions().position(point).title(title))
+        val start = vehiclePosition
+        if (start != null) requestRoute(start, point)
+        else currentMap.animateCamera(CameraUpdateFactory.newLatLngZoom(point, 16.0))
+    }
+
+    fun setStops(stops: List<MapStopMarker>) {
+        pendingStops = stops
+        renderStops()
+    }
+
+    private fun renderStops() {
+        val currentMap = map ?: return
+        if (!isReady) return
+        stopMarkers.values.forEach { currentMap.removeMarker(it) }
+        stopMarkers.clear()
+        pendingStops.forEach { stop ->
+            if (stop.latitude.isFinite() && stop.longitude.isFinite() &&
+                stop.latitude in -90.0..90.0 && stop.longitude in -180.0..180.0) {
+                stopMarkers[stop.key] = currentMap.addMarker(
+                    MarkerOptions()
+                        .position(LatLng(stop.latitude, stop.longitude))
+                        .title(stop.title)
+                )
+            }
+        }
+    }
+
+    private fun requestRoute(start: LatLng, end: LatLng) {
+        val sequence = ++routeRequestSequence
+        val shouldFitCamera = fitNextRoute
+        fitNextRoute = false
+        lastRouteStart = start
+        thread(name = "rota-facil-map-route") {
+            val points = runCatching {
+                val url = URL(
+                    "https://router.project-osrm.org/route/v1/driving/" +
+                        "${start.longitude},${start.latitude};${end.longitude},${end.latitude}" +
+                        "?overview=full&geometries=geojson"
+                )
+                val connection = (url.openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    requestMethod = "GET"
+                }
+                try {
+                    val response = connection.inputStream.bufferedReader().use { it.readText() }
+                    val route = JSONObject(response).optJSONArray("routes")?.optJSONObject(0)
+                    val coordinates = route?.optJSONObject("geometry")?.optJSONArray("coordinates")
+                        ?: return@runCatching emptyList<LatLng>()
+                    buildList {
+                        for (index in 0 until coordinates.length()) {
+                            val pair = coordinates.optJSONArray(index) ?: continue
+                            if (pair.length() >= 2) add(LatLng(pair.getDouble(1), pair.getDouble(0)))
+                        }
+                    }
+                } finally {
+                    connection.disconnect()
+                }
+            }.getOrDefault(emptyList())
+            mainHandler.post {
+                if (sequence != routeRequestSequence || map == null) return@post
+                val currentMap = map ?: return@post
+                routeLine?.let { currentMap.removePolyline(it) }
+                routeLine = if (points.size >= 2) {
+                    val boundsBuilder = org.maplibre.android.geometry.LatLngBounds.Builder()
+                    points.forEach { boundsBuilder.include(it) }
+                    val bounds = boundsBuilder.build()
+                    currentMap.addPolyline(
+                        PolylineOptions().addAll(points).color(Color.rgb(23, 105, 210)).width(5f)
+                    ).also {
+                        if (shouldFitCamera) {
+                            mapView.post {
+                                if (sequence == routeRequestSequence) {
+                                    currentMap.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, 42))
+                                }
+                            }
+                        }
+                    }
+                } else null
+            }
+        }
+    }
+
+    private fun distanceMeters(a: LatLng, b: LatLng): Double {
+        val result = FloatArray(1)
+        android.location.Location.distanceBetween(
+            a.latitude, a.longitude, b.latitude, b.longitude, result
+        )
+        return result[0].toDouble()
+    }
+
+    fun onStart() = mapView.onStart()
+    fun onResume() = mapView.onResume()
+    fun onPause() = mapView.onPause()
+    fun onStop() = mapView.onStop()
+    fun onLowMemory() = mapView.onLowMemory()
+    fun onSaveInstanceState(outState: Bundle) = mapView.onSaveInstanceState(outState)
+    fun onDestroy() {
+        isReady = false
+        mainHandler.removeCallbacksAndMessages(null)
+        mapView.onDestroy()
+    }
+}

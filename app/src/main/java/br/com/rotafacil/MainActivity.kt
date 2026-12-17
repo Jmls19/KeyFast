@@ -16,10 +16,6 @@ import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.view.Gravity
 import android.view.View
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import android.webkit.WebChromeClient
-import android.webkit.JavascriptInterface
 import android.widget.*
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
@@ -128,9 +124,7 @@ class MainActivity : Activity() {
     private fun dialogContext(): android.content.Context = android.view.ContextThemeWrapper(this, if (darkTheme) android.R.style.Theme_Material else android.R.style.Theme_Material_Light)
     private lateinit var root: LinearLayout
     private lateinit var content: LinearLayout
-    private var mapWebView: WebView? = null
-    private var liveMapWebView: WebView? = null
-    @Volatile private var liveMapReady = false
+    private var nativeRouteMap: NativeRouteMap? = null
     private var mapLocationListener: android.location.LocationListener? = null
     private var pendingCoordinateCallback: ((Double, Double) -> Unit)? = null
     private var coordinatePickerDialog: AlertDialog? = null
@@ -302,7 +296,7 @@ class MainActivity : Activity() {
         val previous = lastReverseGeocodeLocation
         val movedMeters = previous?.distanceTo(location) ?: Float.MAX_VALUE
         val elapsed = System.currentTimeMillis() - lastReverseGeocodeAt
-        if (location.accuracy <= 100f && !reverseGeocodeRunning &&
+        if (location.hasAccuracy() && location.accuracy.isFinite() && location.accuracy > 0f && !reverseGeocodeRunning &&
             (previous == null || movedMeters >= 25f || elapsed >= 12000L)) {
             reverseGeocodeRunning = true
             liveGpsSequence++
@@ -371,6 +365,13 @@ class MainActivity : Activity() {
         render()
     }
 
+    override fun onStart() { super.onStart(); nativeRouteMap?.onStart() }
+    override fun onResume() { super.onResume(); nativeRouteMap?.onResume() }
+    override fun onPause() { nativeRouteMap?.onPause(); super.onPause() }
+    override fun onStop() { nativeRouteMap?.onStop(); super.onStop() }
+    override fun onLowMemory() { super.onLowMemory(); nativeRouteMap?.onLowMemory() }
+    override fun onSaveInstanceState(outState: Bundle) { super.onSaveInstanceState(outState); nativeRouteMap?.onSaveInstanceState(outState) }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -382,8 +383,8 @@ class MainActivity : Activity() {
         runCatching { unregisterReceiver(liveGpsReceiver) }
         liveGpsHandler.removeCallbacksAndMessages(null)
         liveLocationTextView = null
-        liveMapWebView?.apply { runCatching { stopLoading(); loadUrl("about:blank"); destroy() } }
-        liveMapWebView = null
+        nativeRouteMap?.onDestroy()
+        nativeRouteMap = null
         super.onDestroy()
     }
 
@@ -458,45 +459,26 @@ class MainActivity : Activity() {
     }
 
     private fun createLiveMapView(): View {
-        val web = WebView(this).apply {
-            setBackgroundColor(Color.rgb(232, 238, 242))
-            background = rounded(Color.rgb(232, 238, 242), 14)
-            clipToOutline = true
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            webViewClient = object : WebViewClient() {
-                override fun onPageFinished(view: WebView?, url: String?) { liveMapReady = true; updateLiveMap(selectedRouteId) }
-            }
-            addJavascriptInterface(LiveMapBridge(), "RotaMap")
-            val html = """
-                <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-                <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-                <style>html,body,#map{height:100%;width:100%;margin:0;padding:0}.map-action{position:absolute;z-index:1000;top:12px;right:12px;background:#fff;color:#17243b;border:0;border-radius:9px;padding:10px 12px;font:600 13px sans-serif;box-shadow:0 2px 8px #0004}</style>
-                <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script></head><body><div id="map"></div><button class="map-action" onclick="followMe()">◎ Minha posição</button><script>
-                const map=L.map('map',{zoomControl:true}).setView([-22.25,-42.53],14);
-                L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
-                let marker=null,accuracy=null,first=true,followMode=true,destinationMarker=null,routeLine=null,captureMode=false,destinationPoint=null,destinationTitle='Destino',lastRouteStart=null;
-                map.on('dragstart',()=>{followMode=false;});
-                function distanceMeters(a,b){const R=6371000,rad=x=>x*Math.PI/180,dLat=rad(b.lat-a.lat),dLon=rad(b.lng-a.lng),v=Math.sin(dLat/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLon/2)**2;return 2*R*Math.atan2(Math.sqrt(v),Math.sqrt(1-v));}
-                function updatePosition(lat,lon,acc){const p=[lat,lon];if(!marker){marker=L.circleMarker(p,{radius:8,color:'#fff',weight:3,fillColor:'#1677ff',fillOpacity:1}).addTo(map);}else marker.setLatLng(p);if(accuracy){accuracy.setLatLng(p);accuracy.setRadius(Math.max(acc||15,8));}else accuracy=L.circle(p,{radius:Math.max(acc||15,8),color:'#1677ff',weight:1,fillOpacity:.08}).addTo(map);if(first){map.setView(p,16);first=false;}else if(!captureMode){followMode=true;map.panTo(p,{animate:true,duration:.35});}if(destinationPoint&&(!lastRouteStart||distanceMeters(lastRouteStart,marker.getLatLng())>100)){drawRoute();}}
-                function followMe(){followMode=true;if(destinationPoint){drawRoute();}else if(marker){map.setView(marker.getLatLng(),16,{animate:true});}else if(window.RotaMap){window.RotaMap.requestCurrentPosition();}}
-                function setCaptureMode(enabled){captureMode=!!enabled;}
-                map.on('click',e=>{if(captureMode&&window.RotaMap){captureMode=false;window.RotaMap.onMapTap(e.latlng.lat,e.latlng.lng);}});
-                async function drawRoute(){if(!marker||!destinationPoint)return false;const start=marker.getLatLng();const fitInitially=!lastRouteStart;lastRouteStart=start;if(routeLine){map.removeLayer(routeLine);routeLine=null;}try{const url='https://router.project-osrm.org/route/v1/driving/'+start.lng+','+start.lat+';'+destinationPoint[1]+','+destinationPoint[0]+'?overview=full&geometries=geojson';const response=await fetch(url);const data=await response.json();if(data.routes&&data.routes.length){routeLine=L.geoJSON(data.routes[0].geometry,{style:{color:'#1769d2',weight:5,opacity:.85}}).addTo(map);if(fitInitially)map.fitBounds(routeLine.getBounds().pad(.16));return true;}}catch(e){}map.fitBounds(L.latLngBounds([start,destinationPoint]).pad(.2));return false;}
-                async function setDestination(lat,lon,title){destinationPoint=[lat,lon];destinationTitle=title||'Destino';if(destinationMarker)map.removeLayer(destinationMarker);destinationMarker=L.marker(destinationPoint).addTo(map).bindPopup(destinationTitle).openPopup();lastRouteStart=null;return await drawRoute();}
-                </script></body></html>
-            """.trimIndent()
-            loadDataWithBaseURL("https://unpkg.com/", html, "text/html", "UTF-8", null)
-        }
-        liveMapWebView = web
-        return web
+        val map = nativeRouteMap ?: NativeRouteMap(
+            this,
+            null,
+            { latitude, longitude -> handleNativeMapTap(latitude, longitude) },
+            { centerMapOnCurrentLocation() }
+        ).also { nativeRouteMap = it }
+        (map.container.parent as? android.view.ViewGroup)?.removeView(map.container)
+        return map.container
     }
 
     private fun updateLiveMap(routeId: String?) {
         val id = routeId ?: return
         val location = latestFreshRouteLocation(id, 20000L) ?: return
-        val js = "updatePosition(${location.latitude},${location.longitude},${if (location.hasAccuracy()) location.accuracy else 20f});"
-        runOnUiThread { if (liveMapReady) liveMapWebView?.evaluateJavascript(js, null) }
+        runOnUiThread {
+            nativeRouteMap?.updateVehicle(
+                location.latitude,
+                location.longitude,
+                if (location.hasAccuracy()) location.accuracy else 20f
+            )
+        }
     }
 
     private fun createBottomNavigation(): View = LinearLayout(this).apply {
@@ -527,6 +509,13 @@ class MainActivity : Activity() {
         }.getOrNull()
     }
 
+    private fun gpsAcceptanceRadius(accuracy: Float): Float {
+        if (!accuracy.isFinite() || accuracy <= 0f) return 0f
+        var radius = 50f
+        while (accuracy > radius) radius += 50f
+        return radius
+    }
+
     private fun hasLocationPermission(): Boolean {
         if (android.os.Build.VERSION.SDK_INT < 23) return true
         return checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED ||
@@ -541,7 +530,7 @@ class MainActivity : Activity() {
         val candidates = mutableListOf<android.location.Location>()
         currentDeviceLocation()?.takeIf { fix ->
             val age = now - fix.time
-            age in 0..maxAgeMs && fix.accuracy in 0f..100f &&
+            age in 0..maxAgeMs && fix.accuracy.isFinite() && fix.accuracy > 0f &&
                 fix.latitude.isFinite() && fix.longitude.isFinite() &&
                 fix.latitude in -90.0..90.0 && fix.longitude in -180.0..180.0
         }?.let { candidates.add(it) }
@@ -554,7 +543,7 @@ class MainActivity : Activity() {
             val lat = sample.optDouble("lat", Double.NaN)
             val lon = sample.optDouble("lon", Double.NaN)
             val accuracy = sample.optDouble("accuracy", Double.POSITIVE_INFINITY)
-            if (age !in 0..maxAgeMs || accuracy !in 0.0..100.0 ||
+            if (age !in 0..maxAgeMs || !accuracy.isFinite() || accuracy <= 0.0 ||
                 !lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) continue
             val location = android.location.Location("rota-facil-live").apply {
                 latitude = lat
@@ -666,39 +655,31 @@ class MainActivity : Activity() {
     private var selectedMapStopKey: String? = null
     private var pendingMapCapture: Triple<String, String, String>? = null
 
-    private inner class LiveMapBridge {
-        @JavascriptInterface fun onMapTap(lat: Double, lon: Double) {
-            runOnUiThread {
-                val pending = pendingMapCapture ?: return@runOnUiThread
-                AlertDialog.Builder(dialogContext())
-                    .setTitle("Salvar coordenada")
-                    .setMessage("Usar esta posição para ${pending.first}?\\nLat: %.6f  Lon: %.6f".format(Locale.US, lat, lon))
-                    .setNegativeButton("Ajustar novamente") { _, _ -> liveMapWebView?.evaluateJavascript("setCaptureMode(true)", null) }
-                    .setPositiveButton("Salvar") { _, _ -> saveMapCapturedCoordinate(pending, lat, lon) }
-                    .show()
-            }
+    private fun handleNativeMapTap(lat: Double, lon: Double) {
+        runOnUiThread {
+            val pending = pendingMapCapture ?: return@runOnUiThread
+            AlertDialog.Builder(dialogContext())
+                .setTitle("Salvar coordenada")
+                .setMessage("Usar esta posição para ${pending.second}?\\nLat: %.6f  Lon: %.6f".format(Locale.US, lat, lon))
+                .setNegativeButton("Ajustar novamente") { _, _ -> nativeRouteMap?.setCaptureMode(true) }
+                .setPositiveButton("Salvar") { _, _ -> saveMapCapturedCoordinate(pending, lat, lon) }
+                .show()
         }
-        @JavascriptInterface fun requestCurrentPosition() { runOnUiThread { centerMapOnCurrentLocation() } }
     }
 
     private fun showDestinationOnLiveMap(lat: Double, lon: Double, title: String) {
         if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) return
-        runOnUiThread {
-            if (liveMapReady) liveMapWebView?.evaluateJavascript(
-                "setDestination($lat,$lon,${JSONObject.quote(title)})", null
-            )
-            else Toast.makeText(this, "Mapa ainda está carregando. O destino será exibido assim que estiver pronto.", Toast.LENGTH_LONG).show()
-        }
+        runOnUiThread { nativeRouteMap?.showDestination(lat, lon, title) }
     }
 
     private fun beginMapCoordinateCapture(key: String, address: String, number: String, cep: String) {
-        if (!liveMapReady) {
+        if (nativeRouteMap?.isReady != true) {
             Toast.makeText(this, "Aguarde o mapa carregar para marcar a coordenada.", Toast.LENGTH_SHORT).show()
             return
         }
         selectedMapStopKey = key
         pendingMapCapture = Triple(key, listOf(address, number).filter { it.isNotBlank() }.joinToString(", "), cep)
-        liveMapWebView?.evaluateJavascript("setCaptureMode(true)", null)
+        nativeRouteMap?.setCaptureMode(true)
         Toast.makeText(this, "Toque no local exato do endereço no mapa.", Toast.LENGTH_LONG).show()
     }
 
@@ -952,30 +933,13 @@ class MainActivity : Activity() {
         if (count > 0) Toast.makeText(this, "Coordenadas salvas. Use Atualizar lista quando quiser recalcular a sequência.", Toast.LENGTH_LONG).show()
     }
 
-    private fun loadMapEmbed(latitude: Double, longitude: Double, zoom: Int) {
-        val mapUrl = "https://www.google.com/maps?q=${latitude},${longitude}&z=${zoom}&output=embed"
-        val html = """
-            <!doctype html>
-            <html>
-            <head>
-              <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
-              <style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden}iframe{display:block;width:100%;height:100%;border:0}</style>
-            </head>
-            <body>
-              <iframe title="Mapa do Rota Fácil" src="$mapUrl" allowfullscreen loading="lazy"></iframe>
-            </body>
-            </html>
-        """.trimIndent()
-        mapWebView?.post {
-            mapWebView?.loadDataWithBaseURL("https://www.google.com/", html, "text/html", "UTF-8", null)
-        }
-    }
-
     private fun loadMapAt(location: android.location.Location) {
-        loadMapEmbed(location.latitude, location.longitude, 16)
-        if (liveMapReady) liveMapWebView?.evaluateJavascript(
-            "updatePosition(${location.latitude},${location.longitude},${if (location.hasAccuracy()) location.accuracy else 20f});followMe();", null
+        nativeRouteMap?.updateVehicle(
+            location.latitude,
+            location.longitude,
+            if (location.hasAccuracy()) location.accuracy else 20f
         )
+        nativeRouteMap?.centerOnVehicle()
         Toast.makeText(this, "Mapa centralizado na sua posição.", Toast.LENGTH_SHORT).show()
     }
 
@@ -987,7 +951,8 @@ class MainActivity : Activity() {
         val manager = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
         val recent = currentDeviceLocation()?.takeIf { location ->
             val age = System.currentTimeMillis() - location.time
-            age in 0..60000L && location.accuracy <= 100f
+            age in 0..60000L && location.hasAccuracy() &&
+                location.accuracy.isFinite() && location.accuracy > 0f
         }
         if (recent != null) {
             loadMapAt(recent)
@@ -1008,7 +973,8 @@ class MainActivity : Activity() {
         runCatching {
             manager.requestSingleUpdate(provider, { fresh ->
                 val age = System.currentTimeMillis() - fresh.time
-                if (age in 0..120000L && fresh.accuracy <= 100f) {
+                if (age in 0..120000L && fresh.hasAccuracy() &&
+                    fresh.accuracy.isFinite() && fresh.accuracy > 0f) {
                     loadMapAt(fresh)
                 } else {
                     Toast.makeText(this, "A posição recebida ainda não é confiável. Aguarde o GPS e tente novamente.", Toast.LENGTH_LONG).show()
@@ -1676,9 +1642,12 @@ class MainActivity : Activity() {
         listener = object : android.location.LocationListener {
             override fun onLocationChanged(location: android.location.Location) {
                 val age = System.currentTimeMillis() - location.time
+                var acceptanceRadius = 50f
+                while (location.hasAccuracy() && location.accuracy > acceptanceRadius) acceptanceRadius += 50f
                 val valid = location.time >= requestedAt - 1000L &&
                     age in 0..10000L &&
-                    location.accuracy in 0f..50f &&
+                    location.hasAccuracy() && location.accuracy.isFinite() &&
+                    location.accuracy > 0f && location.accuracy <= acceptanceRadius &&
                     location.latitude.isFinite() && location.longitude.isFinite() &&
                     location.latitude in -90.0..90.0 && location.longitude in -180.0..180.0
                 if (valid) finish(location)
@@ -1723,7 +1692,7 @@ class MainActivity : Activity() {
             .put("confirmedAt", System.currentTimeMillis())
         val key = "fixed:" + stop.id
         val alreadyKnown = hasSavedFixedStopCoordinates(stop)
-        if (location != null && (replaceExistingCoordinates || !alreadyKnown) && location.accuracy in 0f..50f &&
+        if (location != null && (replaceExistingCoordinates || !alreadyKnown) && location.accuracy > 0f && location.accuracy <= gpsAcceptanceRadius(location.accuracy) &&
             location.latitude.isFinite() && location.longitude.isFinite() &&
             location.latitude in -90.0..90.0 && location.longitude in -180.0..180.0) {
             record.put("latitude", location.latitude)
@@ -1964,7 +1933,7 @@ class MainActivity : Activity() {
             override fun onLocationChanged(location: android.location.Location) {
                 val age = System.currentTimeMillis() - location.time
                 val valid = location.time >= requestedAt - 1000L && age in 0..10000L &&
-                    location.accuracy in 0f..100f && location.latitude.isFinite() && location.longitude.isFinite() &&
+                    location.hasAccuracy() && location.accuracy.isFinite() && location.accuracy > 0f && location.latitude.isFinite() && location.longitude.isFinite() &&
                     location.latitude in -90.0..90.0 && location.longitude in -180.0..180.0
                 if (valid) finish(location)
             }
@@ -2051,7 +2020,7 @@ class MainActivity : Activity() {
         }
         val userOrigin = if (useGpsAsOrigin) {
             freshGpsLocation?.takeIf { location ->
-                location.accuracy in 0f..100f && location.time >= System.currentTimeMillis() - 10000L &&
+                location.hasAccuracy() && location.accuracy.isFinite() && location.accuracy > 0f && location.time >= System.currentTimeMillis() - 10000L &&
                     location.latitude.isFinite() && location.longitude.isFinite() &&
                     location.latitude in -90.0..90.0 && location.longitude in -180.0..180.0
             }?.let { it.latitude to it.longitude }
@@ -2992,8 +2961,37 @@ class MainActivity : Activity() {
         }
 
         // Ações de navegação foram movidas para a barra inferior fixa.
+        refreshNativeMapMarkers(visibleRouteEntries)
+    }
 
-
+    private fun refreshNativeMapMarkers(entries: List<Pair<Int, Any>>) {
+        loadSavedStopCoordinates()
+        val markers = entries.mapNotNull { entry ->
+            when (val item = entry.second) {
+                is FixedStop -> {
+                    val key = "fixed:" + item.id
+                    val point = stopCoordinates[key]
+                        ?: stopCoordinates[sharedCoordinateKey(item.address, item.number, item.cep)]
+                        ?: stopCoordinates[legacySharedCoordinateKey(item.address, item.number, item.cep)]
+                    point?.let {
+                        MapStopMarker(key, listOf(item.address, item.number).filter { part -> part.isNotBlank() }.joinToString(", "), it.first, it.second)
+                    }
+                }
+                is List<*> -> {
+                    val group = item.filterIsInstance<Delivery>()
+                    val first = group.firstOrNull() ?: return@mapNotNull null
+                    val key = stopKey(group)
+                    val point = stopCoordinates[key]
+                        ?: stopCoordinates[sharedCoordinateKey(first.address, first.number, first.cep)]
+                        ?: stopCoordinates[legacySharedCoordinateKey(first.address, first.number, first.cep)]
+                    point?.let {
+                        MapStopMarker(key, listOf(first.address, first.number).filter { part -> part.isNotBlank() }.joinToString(", "), it.first, it.second)
+                    }
+                }
+                else -> null
+            }
+        }
+        nativeRouteMap?.setStops(markers)
     }
 
     private fun showActiveRouteSelector() {
@@ -3635,11 +3633,15 @@ class MainActivity : Activity() {
     }
 
     private fun saveGpsSample(routeId: String, loc: android.location.Location) {
-        if (loc.accuracy > 100f) return
+        if (!loc.hasAccuracy() || !loc.accuracy.isFinite() || loc.accuracy <= 0f ||
+            !loc.latitude.isFinite() || !loc.longitude.isFinite() ||
+            loc.latitude !in -90.0..90.0 || loc.longitude !in -180.0..180.0) return
         val samples = JSONArray(prefs.getString("gps_observations", "[]"))
         val last = if (samples.length() > 0) samples.optJSONObject(samples.length() - 1) else null
         if (last != null && last.optString("routeId") == routeId && System.currentTimeMillis() - last.optLong("time") < 3000L) return
-        samples.put(JSONObject().put("routeId", routeId).put("lat", loc.latitude).put("lon", loc.longitude).put("accuracy", loc.accuracy).put("time", loc.time))
+        val acceptanceRadius = gpsAcceptanceRadius(loc.accuracy)
+        samples.put(JSONObject().put("routeId", routeId).put("lat", loc.latitude).put("lon", loc.longitude)
+            .put("accuracy", loc.accuracy).put("acceptanceRadius", acceptanceRadius).put("time", loc.time))
         while (samples.length() > 5000) samples.remove(0)
         prefs.edit().putString("gps_observations", samples.toString()).apply()
     }
@@ -3672,7 +3674,7 @@ class MainActivity : Activity() {
         // Só aprende uma coordenada nova quando há um GPS recente e preciso.
         // Um ponto já marcado/aprendido nunca é substituído pela posição de outra visita.
         val confirmationFix = if ((alreadyKnownPoint == null || replaceExistingCoordinates) && freshLocation != null &&
-            freshLocation.accuracy in 0f..50f &&
+            freshLocation.accuracy > 0f && freshLocation.accuracy <= gpsAcceptanceRadius(freshLocation.accuracy) &&
             freshLocation.latitude.isFinite() && freshLocation.longitude.isFinite() &&
             freshLocation.latitude in -90.0..90.0 && freshLocation.longitude in -180.0..180.0
         ) freshLocation.latitude to freshLocation.longitude else null

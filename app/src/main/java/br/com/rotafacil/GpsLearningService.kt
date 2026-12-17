@@ -65,14 +65,24 @@ class GpsLearningService : Service(), LocationListener {
     }
 
     override fun onLocationChanged(location: Location) {
-        if (routeId.isBlank() || location.accuracy > 100f || System.currentTimeMillis() - location.time !in 0..15000L) return
+        if (routeId.isBlank() ||
+            !location.latitude.isFinite() || !location.longitude.isFinite() ||
+            location.latitude !in -90.0..90.0 || location.longitude !in -180.0..180.0 ||
+            !location.hasAccuracy() || !location.accuracy.isFinite() || location.accuracy <= 0f ||
+            System.currentTimeMillis() - location.time !in 0..15000L) return
         val prefs = getSharedPreferences("rota_facil_data", MODE_PRIVATE)
+        // A tolerância começa em 50 m e cresce em degraus de 50 m quando o
+        // aparelho só consegue entregar uma posição menos precisa. Nunca
+        // falsificamos a precisão: o valor real continua salvo na observação.
+        var acceptanceRadius = 50f
+        while (location.accuracy > acceptanceRadius) acceptanceRadius += 50f
         val samples = JSONArray(prefs.getString("gps_observations", "[]"))
         val last = if (samples.length() > 0) samples.optJSONObject(samples.length() - 1) else null
         if (last != null && last.optString("routeId") == routeId &&
             System.currentTimeMillis() - last.optLong("time") < 2500L) return
         samples.put(JSONObject().put("routeId", routeId).put("lat", location.latitude)
             .put("lon", location.longitude).put("accuracy", location.accuracy)
+            .put("acceptanceRadius", acceptanceRadius)
             .put("speed", location.speed).put("bearing", location.bearing)
             .put("time", location.time))
         while (samples.length() > 10000) samples.remove(0)
