@@ -415,7 +415,27 @@ class MainActivity : Activity() {
             else -> if (darkTheme) cardColor else Color.rgb(238, 242, 247)
         }
         return FrameLayout(this).apply {
-            background = rounded(softBackground, 12)
+            // Superfície elevada com leve degradê, contorno e resposta ao toque.
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(
+                    if (darkTheme) Color.rgb(
+                        (android.graphics.Color.red(softBackground) + 9).coerceAtMost(255),
+                        (android.graphics.Color.green(softBackground) + 9).coerceAtMost(255),
+                        (android.graphics.Color.blue(softBackground) + 9).coerceAtMost(255)
+                    ) else Color.rgb(
+                        (android.graphics.Color.red(softBackground) + 8).coerceAtMost(255),
+                        (android.graphics.Color.green(softBackground) + 8).coerceAtMost(255),
+                        (android.graphics.Color.blue(softBackground) + 8).coerceAtMost(255)
+                    ),
+                    softBackground
+                )
+            ).apply {
+                cornerRadius = dp(11).toFloat()
+                setStroke(dp(1), if (darkTheme) Color.argb(90, 145, 170, 205) else Color.argb(150, 255, 255, 255))
+            }
+            elevation = dp(3).toFloat()
+            translationZ = dp(1).toFloat()
             contentDescription = when (kind) {
                 "navigate" -> "Navegar"
                 "delete" -> "Excluir"
@@ -426,8 +446,8 @@ class MainActivity : Activity() {
             isClickable = true
             isFocusable = true
             foreground = android.graphics.drawable.RippleDrawable(
-                android.content.res.ColorStateList.valueOf(if (darkTheme) Color.argb(45, 255, 255, 255) else Color.argb(35, 20, 50, 80)),
-                null, rounded(Color.WHITE, 12)
+                android.content.res.ColorStateList.valueOf(if (darkTheme) Color.argb(55, 255, 255, 255) else Color.argb(45, 20, 50, 80)),
+                null, rounded(Color.WHITE, 11)
             )
             addView(ImageView(this@MainActivity).apply {
                 setImageDrawable(ConsistentActionIconDrawable(kind, iconColor))
