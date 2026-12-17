@@ -18,3 +18,6 @@ Aplicativo Android independente para importar listas diárias de entregas e orga
 
 ## Compilar
 Execute `gradle assembleDebug`. O APK será gerado em `app/build/outputs/apk/debug/app-debug.apk`.
+
+
+Visual refinement: action buttons now use semantic soft colors, rounded touch surfaces and clearer card elevation. GPS and route behavior are unchanged.
