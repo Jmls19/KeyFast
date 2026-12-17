@@ -3633,11 +3633,15 @@ class MainActivity : Activity() {
     }
 
     private fun saveGpsSample(routeId: String, loc: android.location.Location) {
-        if (loc.accuracy > 100f) return
+        if (!loc.hasAccuracy() || !loc.accuracy.isFinite() || loc.accuracy <= 0f ||
+            !loc.latitude.isFinite() || !loc.longitude.isFinite() ||
+            loc.latitude !in -90.0..90.0 || loc.longitude !in -180.0..180.0) return
         val samples = JSONArray(prefs.getString("gps_observations", "[]"))
         val last = if (samples.length() > 0) samples.optJSONObject(samples.length() - 1) else null
         if (last != null && last.optString("routeId") == routeId && System.currentTimeMillis() - last.optLong("time") < 3000L) return
-        samples.put(JSONObject().put("routeId", routeId).put("lat", loc.latitude).put("lon", loc.longitude).put("accuracy", loc.accuracy).put("time", loc.time))
+        val acceptanceRadius = gpsAcceptanceRadius(loc.accuracy)
+        samples.put(JSONObject().put("routeId", routeId).put("lat", loc.latitude).put("lon", loc.longitude)
+            .put("accuracy", loc.accuracy).put("acceptanceRadius", acceptanceRadius).put("time", loc.time))
         while (samples.length() > 5000) samples.remove(0)
         prefs.edit().putString("gps_observations", samples.toString()).apply()
     }
