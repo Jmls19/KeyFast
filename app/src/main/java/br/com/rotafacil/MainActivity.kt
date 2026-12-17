@@ -342,7 +342,8 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        // Respeita a orientação escolhida pelo usuário: retrato ou paisagem.
+        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         PDFBoxResourceLoader.init(applicationContext)
         appendNextLoad = prefs.getBoolean("append_next_load", false)
         importRouteId = prefs.getString("append_target_route_id", null)
@@ -488,11 +489,27 @@ class MainActivity : Activity() {
             clipToOutline = true
         }
         val externalNavigationMode = prefs.getBoolean("external_navigation_mode", false)
-        val split = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(4), dp(3), dp(4), dp(3)); setBackgroundColor(navy) }
-        if (!externalNavigationMode) split.addView(createLiveMapView(), LinearLayout.LayoutParams(0, -1, 1f))
-        val scroll = ScrollView(this).apply { isFillViewport = true; clipToPadding = true; setBackgroundColor(screenColor); addView(content) }
-        if (externalNavigationMode) split.addView(scroll, LinearLayout.LayoutParams(-1, -1, 1f))
-        else split.addView(scroll, LinearLayout.LayoutParams(0, -1, 1f))
+        val isLandscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val split = LinearLayout(this).apply {
+            orientation = if (isLandscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            setPadding(dp(4), dp(3), dp(4), dp(3))
+            setBackgroundColor(navy)
+        }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = true
+            setBackgroundColor(screenColor)
+            addView(content)
+        }
+        if (isLandscape && !externalNavigationMode) {
+            // Em paisagem, mapa/navegador ocupa cerca de 70% e os cartões 30%.
+            split.addView(createLiveMapView(), LinearLayout.LayoutParams(0, -1, 0.70f))
+            split.addView(scroll, LinearLayout.LayoutParams(0, -1, 0.30f))
+        } else {
+            // Em retrato, preserva a interface tradicional em largura total.
+            // O mapa lateral não é exibido para não comprimir os endereços.
+            split.addView(scroll, LinearLayout.LayoutParams(-1, -1))
+        }
         root.addView(split, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(createBottomNavigation(), LinearLayout.LayoutParams(-1, dp(52)))
         setContentView(root)
