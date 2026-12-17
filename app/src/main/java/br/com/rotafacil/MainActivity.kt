@@ -1676,9 +1676,13 @@ class MainActivity : Activity() {
         listener = object : android.location.LocationListener {
             override fun onLocationChanged(location: android.location.Location) {
                 val age = System.currentTimeMillis() - location.time
+                var acceptanceRadius = prefs.getFloat("gps_acceptance_radius", 50f)
+                while (location.hasAccuracy() && location.accuracy > acceptanceRadius) acceptanceRadius += 50f
+                prefs.edit().putFloat("gps_acceptance_radius", acceptanceRadius).apply()
                 val valid = location.time >= requestedAt - 1000L &&
                     age in 0..10000L &&
-                    location.accuracy in 0f..50f &&
+                    location.hasAccuracy() && location.accuracy.isFinite() &&
+                    location.accuracy > 0f && location.accuracy <= acceptanceRadius &&
                     location.latitude.isFinite() && location.longitude.isFinite() &&
                     location.latitude in -90.0..90.0 && location.longitude in -180.0..180.0
                 if (valid) finish(location)
@@ -1723,7 +1727,7 @@ class MainActivity : Activity() {
             .put("confirmedAt", System.currentTimeMillis())
         val key = "fixed:" + stop.id
         val alreadyKnown = hasSavedFixedStopCoordinates(stop)
-        if (location != null && (replaceExistingCoordinates || !alreadyKnown) && location.accuracy in 0f..50f &&
+        if (location != null && (replaceExistingCoordinates || !alreadyKnown) && location.accuracy > 0f && location.accuracy <= prefs.getFloat("gps_acceptance_radius", 50f) &&
             location.latitude.isFinite() && location.longitude.isFinite() &&
             location.latitude in -90.0..90.0 && location.longitude in -180.0..180.0) {
             record.put("latitude", location.latitude)
@@ -3672,7 +3676,7 @@ class MainActivity : Activity() {
         // Só aprende uma coordenada nova quando há um GPS recente e preciso.
         // Um ponto já marcado/aprendido nunca é substituído pela posição de outra visita.
         val confirmationFix = if ((alreadyKnownPoint == null || replaceExistingCoordinates) && freshLocation != null &&
-            freshLocation.accuracy in 0f..50f &&
+            freshLocation.accuracy > 0f && freshLocation.accuracy <= prefs.getFloat("gps_acceptance_radius", 50f) &&
             freshLocation.latitude.isFinite() && freshLocation.longitude.isFinite() &&
             freshLocation.latitude in -90.0..90.0 && freshLocation.longitude in -180.0..180.0
         ) freshLocation.latitude to freshLocation.longitude else null
