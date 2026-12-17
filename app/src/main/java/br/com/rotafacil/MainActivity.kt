@@ -487,10 +487,12 @@ class MainActivity : Activity() {
             background = rounded(screenColor, 14)
             clipToOutline = true
         }
+        val externalNavigationMode = prefs.getBoolean("external_navigation_mode", false)
         val split = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(4), dp(3), dp(4), dp(3)); setBackgroundColor(navy) }
-        split.addView(createLiveMapView(), LinearLayout.LayoutParams(0, -1, 1f))
+        if (!externalNavigationMode) split.addView(createLiveMapView(), LinearLayout.LayoutParams(0, -1, 1f))
         val scroll = ScrollView(this).apply { isFillViewport = true; clipToPadding = true; setBackgroundColor(screenColor); addView(content) }
-        split.addView(scroll, LinearLayout.LayoutParams(0, -1, 1f))
+        if (externalNavigationMode) split.addView(scroll, LinearLayout.LayoutParams(-1, -1, 1f))
+        else split.addView(scroll, LinearLayout.LayoutParams(0, -1, 1f))
         root.addView(split, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(createBottomNavigation(), LinearLayout.LayoutParams(-1, dp(52)))
         setContentView(root)
@@ -712,18 +714,81 @@ class MainActivity : Activity() {
 
     private fun showDestinationOnLiveMap(lat: Double, lon: Double, title: String) {
         if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) return
-        runOnUiThread { nativeRouteMap?.showDestination(lat, lon, title) }
+        if (prefs.getBoolean("external_navigation_mode", false)) launchExternalNavigation(lat, lon)
+        else runOnUiThread { nativeRouteMap?.showDestination(lat, lon, title) }
     }
 
     private fun beginMapCoordinateCapture(key: String, address: String, number: String, cep: String) {
+        selectedMapStopKey = key
+        pendingMapCapture = Triple(key, listOf(address, number).filter { it.isNotBlank() }.joinToString(", "), cep)
+        if (prefs.getBoolean("external_navigation_mode", false)) {
+            val location = currentDeviceLocation()?.takeIf {
+                val age = System.currentTimeMillis() - it.time
+                age in 0..60000L && it.hasAccuracy() && it.accuracy.isFinite() && it.accuracy > 0f
+            }
+            if (location == null) {
+                Toast.makeText(this, "Aguardando uma posição GPS válida para marcar este ponto.", Toast.LENGTH_LONG).show()
+                return
+            }
+            AlertDialog.Builder(dialogContext())
+                .setTitle("Marcar coordenada pelo GPS")
+                .setMessage("Usar sua posição atual para \${pendingMapCapture?.second}?\nPrecisão informada: ±\${location.accuracy.toInt()} m")
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Salvar") { _, _ ->
+                    pendingMapCapture?.let { saveMapCapturedCoordinate(it, location.latitude, location.longitude) }
+                }.show()
+            return
+        }
         if (nativeRouteMap?.isReady != true) {
             Toast.makeText(this, "Aguarde o mapa carregar para marcar a coordenada.", Toast.LENGTH_SHORT).show()
             return
         }
-        selectedMapStopKey = key
-        pendingMapCapture = Triple(key, listOf(address, number).filter { it.isNotBlank() }.joinToString(", "), cep)
         nativeRouteMap?.setCaptureMode(true)
         Toast.makeText(this, "Toque no local exato do endereço no mapa.", Toast.LENGTH_LONG).show()
+    }
+
+    private fun showExternalNavigationChooser() {
+        val available = listOf("Google Maps" to "com.google.android.apps.maps", "Waze" to "com.waze")
+            .filter { (_, packageName) -> packageManager.getLaunchIntentForPackage(packageName) != null }
+        if (available.isEmpty()) {
+            AlertDialog.Builder(dialogContext()).setTitle("Nenhum navegador encontrado")
+                .setMessage("Instale o Google Maps ou o Waze para usar a navegação externa.")
+                .setPositiveButton("OK", null).show()
+            return
+        }
+        AlertDialog.Builder(dialogContext()).setTitle("Escolher aplicativo de navegação")
+            .setItems(available.map { it.first }.toTypedArray()) { _, which ->
+                val packageName = available[which].second
+                prefs.edit().putString("external_navigation_package", packageName)
+                    .putBoolean("external_navigation_mode", true).apply()
+                render()
+                packageManager.getLaunchIntentForPackage(packageName)?.let { launch ->
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+                    runCatching { startActivity(launch) }.onFailure {
+                        Toast.makeText(this, "Se o Android não abrir em tela dividida, use o seletor de janelas recentes.", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }.setNegativeButton("Cancelar", null).show()
+    }
+
+    private fun launchExternalNavigation(latitude: Double, longitude: Double) {
+        val packageName = prefs.getString("external_navigation_package", null)
+        if (packageName.isNullOrBlank()) {
+            showExternalNavigationChooser()
+            return
+        }
+        val uri = when (packageName) {
+            "com.google.android.apps.maps" -> Uri.parse("google.navigation:q=$latitude,$longitude&mode=d")
+            "com.waze" -> Uri.parse("https://waze.com/ul?ll=$latitude,$longitude&navigate=yes")
+            else -> Uri.parse("geo:$latitude,$longitude")
+        }
+        val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+            setPackage(packageName)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+        }
+        runCatching { startActivity(intent) }.onFailure {
+            Toast.makeText(this, "Não consegui abrir o navegador escolhido. Verifique se ele está instalado.", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun saveMapCapturedCoordinate(pending: Triple<String, String, String>, lat: Double, lon: Double) {
@@ -2811,6 +2876,12 @@ class MainActivity : Activity() {
             addView(modernButton(selected?.let { "Rota " + it.name + "  ▾" } ?: "Selecionar rota  ▾", {
                 showActiveRouteSelector()
             }), LinearLayout.LayoutParams(-2, dp(34)).apply { rightMargin = dp(3) })
+            addView(modernButton(if (prefs.getBoolean("external_navigation_mode", false)) "Mapa" else "Navegador", {
+                if (prefs.getBoolean("external_navigation_mode", false)) {
+                    prefs.edit().putBoolean("external_navigation_mode", false).apply()
+                    render()
+                } else showExternalNavigationChooser()
+            }), LinearLayout.LayoutParams(-2, dp(34)).apply { leftMargin = dp(3) })
 
         }, LinearLayout.LayoutParams(-1, dp(44)).apply { bottomMargin = dp(3) })
 
