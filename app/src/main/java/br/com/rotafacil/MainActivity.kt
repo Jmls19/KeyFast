@@ -58,9 +58,9 @@ data class RouteSegment(
 data class RoutePlan(val id: String, val name: String, val startStreet: String, val startCep: String, val startNumber: String, val endStreet: String, val endCep: String, val endNumber: String)
 data class FixedStop(val id: String, val routeId: String, val name: String, val address: String, val number: String, val cep: String, val startTime: String, val endTime: String)
 
-internal class ConsistentActionIconDrawable(private val kind: String) : android.graphics.drawable.Drawable() {
+internal class ConsistentActionIconDrawable(private val kind: String, iconColor: Int = android.graphics.Color.WHITE) : android.graphics.drawable.Drawable() {
     private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-        color = android.graphics.Color.WHITE
+        color = iconColor
         style = android.graphics.Paint.Style.STROKE
         strokeWidth = 2.5f
         strokeCap = android.graphics.Paint.Cap.ROUND
@@ -399,9 +399,23 @@ class MainActivity : Activity() {
             setPadding(0, dp(4), 0, dp(4))
         }
 
-    private fun actionIconButton(kind: String, backgroundColor: Int, action: () -> Unit): FrameLayout =
-        FrameLayout(this).apply {
-            background = rounded(backgroundColor, 10)
+    private fun actionIconButton(kind: String, backgroundColor: Int, action: () -> Unit): FrameLayout {
+        val iconColor = when (kind) {
+            "navigate" -> Color.rgb(28, 112, 196)
+            "delete" -> Color.rgb(190, 55, 62)
+            "confirm" -> Color.rgb(22, 145, 78)
+            "edit" -> Color.rgb(177, 119, 24)
+            else -> navy
+        }
+        val softBackground = when (kind) {
+            "navigate" -> if (darkTheme) Color.rgb(25, 55, 83) else Color.rgb(229, 241, 253)
+            "delete" -> if (darkTheme) Color.rgb(75, 36, 43) else Color.rgb(253, 235, 236)
+            "confirm" -> if (darkTheme) Color.rgb(25, 68, 53) else Color.rgb(230, 247, 237)
+            "edit" -> if (darkTheme) Color.rgb(73, 58, 31) else Color.rgb(250, 243, 224)
+            else -> if (darkTheme) cardColor else Color.rgb(238, 242, 247)
+        }
+        return FrameLayout(this).apply {
+            background = rounded(softBackground, 12)
             contentDescription = when (kind) {
                 "navigate" -> "Navegar"
                 "delete" -> "Excluir"
@@ -411,13 +425,18 @@ class MainActivity : Activity() {
             }
             isClickable = true
             isFocusable = true
+            foreground = android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(if (darkTheme) Color.argb(45, 255, 255, 255) else Color.argb(35, 20, 50, 80)),
+                null, rounded(Color.WHITE, 12)
+            )
             addView(ImageView(this@MainActivity).apply {
-                setImageDrawable(ConsistentActionIconDrawable(kind))
+                setImageDrawable(ConsistentActionIconDrawable(kind, iconColor))
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, FrameLayout.LayoutParams(dp(27), dp(27), Gravity.CENTER))
+            }, FrameLayout.LayoutParams(dp(23), dp(23), Gravity.CENTER))
             setOnClickListener { action() }
         }
+    }
 
     private fun button(value: String, action: () -> Unit, primary: Boolean = false): Button =
         Button(this).apply {
@@ -2810,7 +2829,8 @@ class MainActivity : Activity() {
                             orientation = LinearLayout.HORIZONTAL
                             gravity = Gravity.CENTER_VERTICAL
                             setPadding(dp(5), dp(2), dp(4), dp(2))
-                            background = rounded(if (darkTheme) cardColor else Color.rgb(255, 249, 232), 12)
+                            background = rounded(cardColor, 15)
+                            elevation = dp(2).toFloat()
                         }
                         card.addView(TextView(this).apply {
                             text = (index + 1).toString()
@@ -2875,8 +2895,8 @@ class MainActivity : Activity() {
                             val card = LinearLayout(this).apply {
                                 orientation = LinearLayout.VERTICAL
                                 setPadding(dp(6), dp(4), dp(5), dp(4))
-                                background = rounded(cardColor, 17)
-                                elevation = dp(1).toFloat()
+                                background = rounded(cardColor, 16)
+                                elevation = dp(2).toFloat()
                             }
                             // Endereço ocupa toda a primeira linha; os demais dados e ações permanecem abaixo.
                             val addressRow = LinearLayout(this).apply {
