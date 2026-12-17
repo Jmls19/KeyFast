@@ -2954,8 +2954,37 @@ class MainActivity : Activity() {
         }
 
         // Ações de navegação foram movidas para a barra inferior fixa.
+        refreshNativeMapMarkers(visibleRouteEntries)
+    }
 
-
+    private fun refreshNativeMapMarkers(entries: List<Pair<Int, Any>>) {
+        loadSavedStopCoordinates()
+        val markers = entries.mapNotNull { entry ->
+            when (val item = entry.second) {
+                is FixedStop -> {
+                    val key = "fixed:" + item.id
+                    val point = stopCoordinates[key]
+                        ?: stopCoordinates[sharedCoordinateKey(item.address, item.number, item.cep)]
+                        ?: stopCoordinates[legacySharedCoordinateKey(item.address, item.number, item.cep)]
+                    point?.let {
+                        MapStopMarker(key, listOf(item.address, item.number).filter { part -> part.isNotBlank() }.joinToString(", "), it.first, it.second)
+                    }
+                }
+                is List<*> -> {
+                    val group = item.filterIsInstance<Delivery>()
+                    val first = group.firstOrNull() ?: return@mapNotNull null
+                    val key = stopKey(group)
+                    val point = stopCoordinates[key]
+                        ?: stopCoordinates[sharedCoordinateKey(first.address, first.number, first.cep)]
+                        ?: stopCoordinates[legacySharedCoordinateKey(first.address, first.number, first.cep)]
+                    point?.let {
+                        MapStopMarker(key, listOf(first.address, first.number).filter { part -> part.isNotBlank() }.joinToString(", "), it.first, it.second)
+                    }
+                }
+                else -> null
+            }
+        }
+        nativeRouteMap?.setStops(markers)
     }
 
     private fun showActiveRouteSelector() {
