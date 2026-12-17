@@ -74,9 +74,8 @@ class GpsLearningService : Service(), LocationListener {
         // A tolerância começa em 50 m e cresce em degraus de 50 m quando o
         // aparelho só consegue entregar uma posição menos precisa. Nunca
         // falsificamos a precisão: o valor real continua salvo na observação.
-        var acceptanceRadius = prefs.getFloat("gps_acceptance_radius", 50f)
+        var acceptanceRadius = 50f
         while (location.accuracy > acceptanceRadius) acceptanceRadius += 50f
-        prefs.edit().putFloat("gps_acceptance_radius", acceptanceRadius).apply()
         val samples = JSONArray(prefs.getString("gps_observations", "[]"))
         val last = if (samples.length() > 0) samples.optJSONObject(samples.length() - 1) else null
         if (last != null && last.optString("routeId") == routeId &&
