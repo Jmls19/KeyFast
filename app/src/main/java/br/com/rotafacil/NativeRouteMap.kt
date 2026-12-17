@@ -327,7 +327,7 @@ class NativeRouteMap(
                     val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
                     if (status !in 200..299) {
                         throw IllegalStateException("Servidor de rotas respondeu HTTP $status" +
-                            if (body.isNotBlank()) ": \${body.take(180)}" else "")
+                            if (body.isNotBlank()) ": ${body.take(180)}" else "")
                     }
                     val json = JSONObject(body)
                     val serviceCode = json.optString("code")
@@ -383,7 +383,7 @@ class NativeRouteMap(
                 } else if (shouldFitCamera) {
                     Toast.makeText(
                         container.context,
-                        "Não foi possível traçar o trajeto: \${result.second}",
+                        "Não foi possível traçar o trajeto: ${result.second}",
                         Toast.LENGTH_LONG
                     ).show()
                 }
