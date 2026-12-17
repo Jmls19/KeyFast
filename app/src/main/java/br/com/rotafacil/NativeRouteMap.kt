@@ -166,7 +166,7 @@ class NativeRouteMap(
         } else {
             vehicleMarker?.position = point
         }
-        if (bearing != null && bearing.isFinite()) vehicleMarker?.rotation = bearing
+        if (bearing != null && bearing.isFinite()) vehicleMarker?.setRotation(bearing)
         updateStreetName(point)
         if (followMode && !captureMode) {
             // Modo navegação permanente: veículo centralizado, zoom próximo e
