@@ -724,7 +724,7 @@ class MainActivity : Activity() {
         if (prefs.getBoolean("external_navigation_mode", false)) {
             val location = currentDeviceLocation()?.takeIf {
                 val age = System.currentTimeMillis() - it.time
-                age in 0..60000L && it.hasAccuracy() && it.accuracy.isFinite() && it.accuracy > 0f
+                age in 0..60000L && it.hasAccuracy() && it.accuracy.isFinite() && it.accuracy in 1f..100f
             }
             if (location == null) {
                 Toast.makeText(this, "Aguardando uma posição GPS válida para marcar este ponto.", Toast.LENGTH_LONG).show()
@@ -732,7 +732,7 @@ class MainActivity : Activity() {
             }
             AlertDialog.Builder(dialogContext())
                 .setTitle("Marcar coordenada pelo GPS")
-                .setMessage("Usar sua posição atual para \${pendingMapCapture?.second}?\nPrecisão informada: ±\${location.accuracy.toInt()} m")
+                .setMessage("Usar sua posição atual para ${pendingMapCapture?.second}?\nPrecisão informada: ±${location.accuracy.toInt()} m")
                 .setNegativeButton("Cancelar", null)
                 .setPositiveButton("Salvar") { _, _ ->
                     pendingMapCapture?.let { saveMapCapturedCoordinate(it, location.latitude, location.longitude) }
