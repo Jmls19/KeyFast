@@ -98,6 +98,31 @@ class NativeRouteMap(
             (58 * context.resources.displayMetrics.density).toInt(),
             Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
         ).apply { bottomMargin = (58 * context.resources.displayMetrics.density).toInt() })
+
+        // Botão manual para recentralizar o mapa na posição GPS do veículo.
+        val recenterButton = android.widget.TextView(context).apply {
+            text = "◎"
+            textSize = 28f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(25, 118, 255))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(Color.WHITE)
+                setStroke((1.5f * context.resources.displayMetrics.density).toInt(), Color.rgb(210, 220, 232))
+            }
+            elevation = 10f * context.resources.displayMetrics.density
+            contentDescription = "Centralizar minha posição"
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { centerOnVehicle() }
+        }
+        val recenterSize = (48 * context.resources.displayMetrics.density).toInt()
+        container.addView(recenterButton, FrameLayout.LayoutParams(
+            recenterSize, recenterSize, Gravity.END or Gravity.BOTTOM
+        ).apply {
+            rightMargin = (14 * context.resources.displayMetrics.density).toInt()
+            bottomMargin = (58 * context.resources.displayMetrics.density).toInt()
+        })
         streetNameView = android.widget.TextView(context).apply {
             text = "Aguardando localização"
             textSize = 12f
