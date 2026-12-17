@@ -311,7 +311,7 @@ class NativeRouteMap(
             val result = runCatching {
                 val url = URL(
                     "https://router.project-osrm.org/route/v1/driving/" +
-                        "undefined,undefined;undefined,undefined" +
+                        "${start.longitude},${start.latitude};${end.longitude},${end.latitude}" +
                         "?overview=full&geometries=geojson&steps=false"
                 )
                 val connection = (url.openConnection() as HttpURLConnection).apply {
