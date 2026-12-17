@@ -55,6 +55,11 @@ class NativeRouteMap(
     private var map: MapLibreMap? = null
     private var vehicleMarker: Marker? = null
     private val vehicleIcon by lazy { createVehicleLocationIcon() }
+    private lateinit var vehicleArrow: android.widget.TextView
+    private lateinit var streetNameView: android.widget.TextView
+    private var lastStreetLookup: LatLng? = null
+    private var streetLookupAt = 0L
+    @Volatile private var streetLookupRunning = false
     private var destinationMarker: Marker? = null
     private var stopMarkers = mutableMapOf<String, Marker>()
     private var pendingStops: List<MapStopMarker> = emptyList()
@@ -80,23 +85,35 @@ class NativeRouteMap(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT
         ))
-        val recenter = Button(context).apply {
-            text = "◎ Minha posição"
-            textSize = 12f
-            isAllCaps = false
-            setTextColor(Color.rgb(23, 36, 59))
-            setBackgroundColor(Color.WHITE)
-            elevation = 5f
-            setOnClickListener { centerOnVehicle() }
+        vehicleArrow = android.widget.TextView(context).apply {
+            text = "▲"
+            textSize = 34f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(25, 118, 255))
+            setShadowLayer(4f, 0f, 1f, Color.WHITE)
+            elevation = 8f
         }
-        container.addView(recenter, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP or Gravity.END
-        ).apply {
-            topMargin = (10 * context.resources.displayMetrics.density).toInt()
-            marginEnd = (10 * context.resources.displayMetrics.density).toInt()
-        })
+        container.addView(vehicleArrow, FrameLayout.LayoutParams(
+            (52 * context.resources.displayMetrics.density).toInt(),
+            (58 * context.resources.displayMetrics.density).toInt(),
+            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        ).apply { bottomMargin = (58 * context.resources.displayMetrics.density).toInt() })
+        streetNameView = android.widget.TextView(context).apply {
+            text = "Aguardando localização"
+            textSize = 12f
+            maxLines = 1
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setPadding(12, 7, 12, 7)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Color.argb(220, 20, 31, 46))
+                cornerRadius = 24f
+            }
+        }
+        container.addView(streetNameView, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM
+        ).apply { leftMargin = 10; rightMargin = 10; bottomMargin = 7 })
 
         mapView.getMapAsync { readyMap ->
             map = readyMap
@@ -132,14 +149,8 @@ class NativeRouteMap(
         vehiclePosition = point
         if (!isReady) return
         val currentMap = map ?: return
-        if (vehicleMarker == null) {
-            vehicleMarker = currentMap.addMarker(
-                MarkerOptions().position(point).title("Sua posição").icon(vehicleIcon)
-            )
-        } else {
-            vehicleMarker?.position = point
-        }
-        vehicleMarker?.snippet = if (accuracy.isFinite() && accuracy > 0f) "Precisão aproximada: ±${accuracy.toInt()} m" else "Precisão indisponível"
+        if (bearing != null && bearing.isFinite()) vehicleArrow.rotation = bearing
+        updateStreetName(point)
         if (followMode && !captureMode) {
             // Modo navegação permanente: veículo centralizado, zoom próximo e
             // mapa orientado pelo rumo real somente quando há movimento confiável.
@@ -290,6 +301,26 @@ class NativeRouteMap(
                     Toast.makeText(container.context, "Não foi possível obter o trajeto viário agora. Verifique a conexão e tente Navegar novamente.", Toast.LENGTH_LONG).show()
                 }
             }
+        }
+    }
+
+    private fun updateStreetName(point: LatLng) {
+        val previous = lastStreetLookup
+        val now = System.currentTimeMillis()
+        if (streetLookupRunning || (previous != null && distanceMeters(previous, point) < 45.0 && now - streetLookupAt < 45000L)) return
+        streetLookupRunning = true
+        lastStreetLookup = point
+        streetLookupAt = now
+        thread(name = "rota-facil-reverse-geocode") {
+            val name = runCatching {
+                val url = URL("https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=" + point.latitude + "&lon=" + point.longitude + "&zoom=18&addressdetails=1")
+                val connection = (url.openConnection() as HttpURLConnection).apply { connectTimeout = 5000; readTimeout = 5000; setRequestProperty("User-Agent", "RotaFacilAndroid/1.0") }
+                try {
+                    val address = JSONObject(connection.inputStream.bufferedReader().use { it.readText() }).optJSONObject("address") ?: JSONObject()
+                    address.optString("road").ifBlank { address.optString("pedestrian").ifBlank { address.optString("residential") } }
+                } finally { connection.disconnect() }
+            }.getOrDefault("")
+            mainHandler.post { streetLookupRunning = false; if (name.isNotBlank() && ::streetNameView.isInitialized) streetNameView.text = name }
         }
     }
 
