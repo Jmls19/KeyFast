@@ -474,8 +474,9 @@ class MainActivity : Activity() {
         window.statusBarColor = if (darkTheme) Color.rgb(8,12,22) else navy
         window.navigationBarColor = if (darkTheme) Color.rgb(8,12,22) else navy
         window.decorView.systemUiVisibility = 0
+        val isLandscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
         root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+            orientation = if (isLandscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
             setBackgroundColor(navy)
             setOnApplyWindowInsetsListener { view, insets ->
                 view.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop, insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
@@ -488,10 +489,8 @@ class MainActivity : Activity() {
             background = rounded(screenColor, 14)
             clipToOutline = true
         }
-        val externalNavigationMode = prefs.getBoolean("external_navigation_mode", false)
-        val isLandscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
         val split = LinearLayout(this).apply {
-            orientation = if (isLandscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            orientation = LinearLayout.VERTICAL
             setPadding(dp(4), dp(3), dp(4), dp(3))
             setBackgroundColor(navy)
         }
@@ -501,17 +500,28 @@ class MainActivity : Activity() {
             setBackgroundColor(screenColor)
             addView(content)
         }
-        if (isLandscape && !externalNavigationMode) {
-            // Em paisagem, mapa/navegador ocupa cerca de 70% e os cartões 30%.
-            split.addView(createLiveMapView(), LinearLayout.LayoutParams(0, -1, 0.70f))
-            split.addView(scroll, LinearLayout.LayoutParams(0, -1, 0.30f))
+        split.addView(scroll, LinearLayout.LayoutParams(-1, -1))
+        if (isLandscape) {
+            // Reserva 30% à esquerda para a janela flutuante do Waze/Maps.
+            // O painel do Rota Fácil ocupa os 70% à direita, incluindo o rodapé.
+            root.addView(FrameLayout(this).apply {
+                setBackgroundColor(navy)
+                isClickable = false
+                isFocusable = false
+            }, LinearLayout.LayoutParams(0, -1, 0.30f))
+            val appPanel = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundColor(navy)
+                addView(split, LinearLayout.LayoutParams(-1, 0, 1f))
+                addView(createBottomNavigation(), LinearLayout.LayoutParams(-1, dp(52)))
+            }
+            root.addView(appPanel, LinearLayout.LayoutParams(0, -1, 0.70f))
         } else {
-            // Em retrato, preserva a interface tradicional em largura total.
-            // O mapa lateral não é exibido para não comprimir os endereços.
-            split.addView(scroll, LinearLayout.LayoutParams(-1, -1))
+            // Em retrato, mantém a interface tradicional em largura total.
+            root.orientation = LinearLayout.VERTICAL
+            root.addView(split, LinearLayout.LayoutParams(-1, 0, 1f))
+            root.addView(createBottomNavigation(), LinearLayout.LayoutParams(-1, dp(52)))
         }
-        root.addView(split, LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(createBottomNavigation(), LinearLayout.LayoutParams(-1, dp(52)))
         setContentView(root)
         homePage()
     }
