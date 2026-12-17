@@ -1,9 +1,9 @@
 name: Rota Fácil Android CI
 on:
   pull_request:
-    branches: [ "main" ]
+    branches: [ "main", "fix/**", "feat/**" ]
   push:
-    branches: [ "main", "fix/**", "feature/**" ]
+    branches: [ "main", "fix/**", "feature/**", "feat/**" ]
   workflow_dispatch:
 permissions:
   contents: read
