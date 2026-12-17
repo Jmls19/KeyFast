@@ -496,8 +496,8 @@ class MainActivity : Activity() {
                 location.latitude,
                 location.longitude,
                 if (location.hasAccuracy()) location.accuracy else 20f,
-                if (location.hasBearing()) location.bearing else null,
-                if (location.hasSpeed()) location.speed else null
+                if (android.os.Build.VERSION.SDK_INT >= 26 && location.hasBearing()) location.bearing else null,
+                if (android.os.Build.VERSION.SDK_INT >= 26 && location.hasSpeed()) location.speed else null
             )
         }
     }
