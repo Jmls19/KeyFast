@@ -224,9 +224,18 @@ class NativeRouteMap(
                 val currentMap = map ?: return@post
                 routeLine?.let { currentMap.removePolyline(it) }
                 routeLine = if (points.size >= 2) {
+                    val boundsBuilder = org.maplibre.android.geometry.LatLngBounds.Builder()
+                    points.forEach { boundsBuilder.include(it) }
+                    val bounds = boundsBuilder.build()
                     currentMap.addPolyline(
                         PolylineOptions().addAll(points).color(Color.rgb(23, 105, 210)).width(5f)
-                    )
+                    ).also {
+                        mapView.post {
+                            if (sequence == routeRequestSequence) {
+                                currentMap.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, 42))
+                            }
+                        }
+                    }
                 } else null
             }
         }
