@@ -190,25 +190,58 @@ class NativeRouteMap(
     }
 
     private fun createVehicleLocationIcon(): org.maplibre.android.annotations.Icon {
-        val size = 96
+        val size = 112
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        // Seta azul com contorno branco, ancorada na coordenada GPS real.
         val path = android.graphics.Path().apply {
-            moveTo(48f, 8f)
-            lineTo(84f, 82f)
-            lineTo(48f, 66f)
-            lineTo(12f, 82f)
+            // Silhueta de seta compacta, com a ponta indicando o rumo.
+            moveTo(56f, 7f)
+            lineTo(94f, 91f)
+            lineTo(56f, 73f)
+            lineTo(18f, 91f)
             close()
         }
-        paint.color = Color.WHITE
-        canvas.drawPath(android.graphics.Path(path).apply {
-            val matrix = android.graphics.Matrix().apply { setScale(1.08f, 1.08f, 48f, 48f) }
-            transform(matrix)
-        }, paint)
-        paint.color = Color.rgb(25, 118, 255)
-        canvas.drawPath(path, paint)
+        val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            alpha = 105
+            setShadowLayer(9f, 0f, 5f, Color.argb(150, 0, 0, 0))
+        }
+        canvas.drawPath(android.graphics.Path(path).apply { offset(0f, 3f) }, shadow)
+
+        // Pequena lateral escura cria profundidade sem perder legibilidade.
+        val side = android.graphics.Path(path).apply { offset(0f, 5f) }
+        val sidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(7, 57, 133) }
+        canvas.drawPath(side, sidePaint)
+
+        val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeWidth = 7f
+            strokeJoin = Paint.Join.ROUND
+        }
+        canvas.drawPath(path, outline)
+
+        val face = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = android.graphics.LinearGradient(
+                30f, 12f, 82f, 92f,
+                intArrayOf(Color.rgb(111, 190, 255), Color.rgb(25, 118, 255), Color.rgb(10, 76, 190)),
+                floatArrayOf(0f, 0.52f, 1f),
+                android.graphics.Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawPath(path, face)
+
+        // Reflexo discreto na face superior para um acabamento tridimensional.
+        val highlight = android.graphics.Path().apply {
+            moveTo(56f, 16f)
+            lineTo(80f, 69f)
+            lineTo(58f, 59f)
+            close()
+        }
+        val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(95, 255, 255, 255)
+        }
+        canvas.drawPath(highlight, highlightPaint)
         return IconFactory.getInstance(container.context).fromBitmap(bitmap)
     }
 
