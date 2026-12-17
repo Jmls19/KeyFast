@@ -2,6 +2,10 @@ package br.com.rotafacil
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.widget.Toast
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -13,6 +17,7 @@ import org.json.JSONObject
 import org.maplibre.android.MapLibre
 import org.maplibre.android.annotations.Marker
 import org.maplibre.android.annotations.MarkerOptions
+import org.maplibre.android.annotations.IconFactory
 import org.maplibre.android.annotations.Polyline
 import org.maplibre.android.annotations.PolylineOptions
 import org.maplibre.android.camera.CameraUpdateFactory
@@ -49,6 +54,7 @@ class NativeRouteMap(
     private val mainHandler = Handler(Looper.getMainLooper())
     private var map: MapLibreMap? = null
     private var vehicleMarker: Marker? = null
+    private val vehicleIcon by lazy { createVehicleLocationIcon() }
     private var destinationMarker: Marker? = null
     private var stopMarkers = mutableMapOf<String, Marker>()
     private var pendingStops: List<MapStopMarker> = emptyList()
@@ -127,18 +133,41 @@ class NativeRouteMap(
         if (!isReady) return
         val currentMap = map ?: return
         if (vehicleMarker == null) {
-            vehicleMarker = currentMap.addMarker(MarkerOptions().position(point).title("Sua posição"))
+            vehicleMarker = currentMap.addMarker(
+                MarkerOptions().position(point).title("Sua posição").icon(vehicleIcon)
+            )
         } else {
             vehicleMarker?.position = point
         }
+        vehicleMarker?.snippet = if (accuracy.isFinite() && accuracy > 0f) "Precisão aproximada: ±${accuracy.toInt()} m" else "Precisão indisponível"
         if (followMode && !captureMode) {
-            currentMap.animateCamera(CameraUpdateFactory.newLatLng(point))
+            // Mantém o ponto azul no centro, como em um navegador GPS.
+            currentMap.animateCamera(
+                CameraUpdateFactory.newLatLngZoom(point, maxOf(currentMap.cameraPosition.zoom, 16.5))
+            )
         }
         val previousStart = lastRouteStart
         if (destinationPosition != null &&
             (previousStart == null || distanceMeters(previousStart, point) >= 100.0)) {
             requestRoute(point, destinationPosition!!)
         }
+    }
+
+    private fun createVehicleLocationIcon(): org.maplibre.android.annotations.Icon {
+        val size = 72
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        // Halo azul suave, aro branco e núcleo azul: o símbolo clássico de posição GPS.
+        paint.color = Color.argb(55, 0, 122, 255)
+        canvas.drawCircle(36f, 36f, 33f, paint)
+        paint.color = Color.WHITE
+        canvas.drawCircle(36f, 36f, 19f, paint)
+        paint.color = Color.rgb(25, 118, 255)
+        canvas.drawCircle(36f, 36f, 15f, paint)
+        paint.color = Color.WHITE
+        canvas.drawCircle(36f, 36f, 4f, paint)
+        return IconFactory.getInstance(container.context).fromBitmap(bitmap)
     }
 
     fun centerOnVehicle() {
@@ -168,6 +197,7 @@ class NativeRouteMap(
         if (!isReady) return
         val currentMap = map ?: return
         fitNextRoute = true
+        followMode = true
         destinationMarker?.let { currentMap.removeMarker(it) }
         destinationMarker = currentMap.addMarker(MarkerOptions().position(point).title(title))
         val start = vehiclePosition
@@ -232,23 +262,25 @@ class NativeRouteMap(
             mainHandler.post {
                 if (sequence != routeRequestSequence || map == null) return@post
                 val currentMap = map ?: return@post
-                routeLine?.let { currentMap.removePolyline(it) }
-                routeLine = if (points.size >= 2) {
+                if (points.size >= 2) {
                     val boundsBuilder = org.maplibre.android.geometry.LatLngBounds.Builder()
                     points.forEach { boundsBuilder.include(it) }
                     val bounds = boundsBuilder.build()
-                    currentMap.addPolyline(
-                        PolylineOptions().addAll(points).color(Color.rgb(23, 105, 210)).width(5f)
-                    ).also {
-                        if (shouldFitCamera) {
-                            mapView.post {
-                                if (sequence == routeRequestSequence) {
-                                    currentMap.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, 42))
-                                }
+                    val newLine = currentMap.addPolyline(
+                        PolylineOptions().addAll(points).color(Color.rgb(23, 105, 210)).width(6f)
+                    )
+                    routeLine?.let { currentMap.removePolyline(it) }
+                    routeLine = newLine
+                    if (shouldFitCamera) {
+                        mapView.post {
+                            if (sequence == routeRequestSequence) {
+                                currentMap.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, 56))
                             }
                         }
                     }
-                } else null
+                } else if (shouldFitCamera) {
+                    Toast.makeText(container.context, "Não foi possível obter o trajeto viário agora. Verifique a conexão e tente Navegar novamente.", Toast.LENGTH_LONG).show()
+                }
             }
         }
     }
