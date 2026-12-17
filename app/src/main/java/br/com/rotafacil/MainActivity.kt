@@ -16,7 +16,6 @@ import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.view.Gravity
 import android.view.View
-import org.maplibre.android.MapLibre
 import android.widget.*
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
@@ -945,7 +944,8 @@ class MainActivity : Activity() {
         val manager = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
         val recent = currentDeviceLocation()?.takeIf { location ->
             val age = System.currentTimeMillis() - location.time
-            age in 0..60000L && location.accuracy <= 100f
+            age in 0..60000L && location.hasAccuracy() &&
+                location.accuracy.isFinite() && location.accuracy > 0f
         }
         if (recent != null) {
             loadMapAt(recent)
@@ -966,7 +966,8 @@ class MainActivity : Activity() {
         runCatching {
             manager.requestSingleUpdate(provider, { fresh ->
                 val age = System.currentTimeMillis() - fresh.time
-                if (age in 0..120000L && fresh.accuracy <= 100f) {
+                if (age in 0..120000L && fresh.hasAccuracy() &&
+                    fresh.accuracy.isFinite() && fresh.accuracy > 0f) {
                     loadMapAt(fresh)
                 } else {
                     Toast.makeText(this, "A posição recebida ainda não é confiável. Aguarde o GPS e tente novamente.", Toast.LENGTH_LONG).show()
