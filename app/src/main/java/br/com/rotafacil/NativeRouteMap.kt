@@ -143,6 +143,10 @@ class NativeRouteMap(
 
     fun centerOnVehicle() {
         followMode = true
+        if (!isReady) {
+            onRequestLocation()
+            return
+        }
         val point = vehiclePosition
         if (point != null) {
             map?.animateCamera(CameraUpdateFactory.newLatLngZoom(point, 16.0))
