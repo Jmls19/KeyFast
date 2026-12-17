@@ -99,14 +99,14 @@ class NativeRouteMap(
                     .target(LatLng(-22.281, -42.531))
                     .zoom(13.0)
                     .build()
-                readyMap.setOnMapClickListener { point ->
+                readyMap.addOnMapClickListener { point ->
                     if (captureMode) {
                         captureMode = false
                         onMapTap(point.latitude, point.longitude)
                         true
                     } else false
                 }
-                readyMap.setOnCameraMoveStartedListener { reason ->
+                readyMap.addOnCameraMoveStartedListener { reason ->
                     if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
                         followMode = false
                     }
