@@ -495,7 +495,9 @@ class MainActivity : Activity() {
             nativeRouteMap?.updateVehicle(
                 location.latitude,
                 location.longitude,
-                if (location.hasAccuracy()) location.accuracy else 20f
+                if (location.hasAccuracy()) location.accuracy else 20f,
+                if (location.hasBearing()) location.bearing else null,
+                if (location.hasSpeed()) location.speed else null
             )
         }
     }
@@ -569,6 +571,8 @@ class MainActivity : Activity() {
                 longitude = lon
                 this.accuracy = accuracy.toFloat()
                 this.time = time
+                if (sample.has("bearing")) bearing = sample.optDouble("bearing", 0.0).toFloat()
+                if (sample.has("speed")) speed = sample.optDouble("speed", 0.0).toFloat()
             }
             candidates.add(location)
         }
@@ -717,7 +721,8 @@ class MainActivity : Activity() {
         persistStopCoordinates()
         pendingMapCapture = null
         Toast.makeText(this, "Coordenada salva no banco geográfico do Rota Fácil.", Toast.LENGTH_LONG).show()
-        if (selectedMapStopKey == key) showDestinationOnLiveMap(lat, lon, pending.second)
+        // Salvar/ajustar uma coordenada não inicia navegação; somente o botão
+        // Navegar do cartão pode fixar um destino e desenhar o percurso.
     }
 
     private fun navigateToNextStop() {
