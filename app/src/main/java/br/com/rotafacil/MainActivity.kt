@@ -2854,6 +2854,16 @@ class MainActivity : Activity() {
                         actions.addView(actionIconButton("edit", Color.rgb(190, 125, 20)) {
                             beginMapCoordinateCapture("fixed:" + stop.id, stop.address, stop.number, stop.cep)
                         }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { leftMargin = dp(2); rightMargin = dp(2) })
+                        actions.addView(actionIconButton("delete", Color.rgb(190, 45, 45)) {
+                            AlertDialog.Builder(dialogContext())
+                                .setMessage("Excluir este ponto de coleta da lista de pontos cadastrados? A coordenada geográfica será preservada.")
+                                .setNegativeButton("Cancelar", null)
+                                .setPositiveButton("Excluir") { _, _ ->
+                                    fixedStops.removeAll { it.id == stop.id }
+                                    saveData()
+                                    render()
+                                }.show()
+                        }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { leftMargin = dp(2); rightMargin = dp(2) })
                         card.addView(actions)
                         card.minimumHeight = dp(60)
                         content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
@@ -3132,6 +3142,17 @@ class MainActivity : Activity() {
                                 if (selectedRoute != null) confirmFixedStop(stop, selectedRoute, true)
                             }, LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
                         }
+                        actions.addView(actionIconButton("delete", Color.rgb(190, 45, 45)) {
+                            AlertDialog.Builder(dialogContext())
+                                .setMessage("Excluir este ponto de coleta da lista de pontos cadastrados? A coordenada geográfica será preservada.")
+                                .setNegativeButton("Cancelar", null)
+                                .setPositiveButton("Excluir") { _, _ ->
+                                    fixedStops.removeAll { it.id == stop.id }
+                                    saveData()
+                                    dialog.dismiss()
+                                    render()
+                                }.show()
+                        }, LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
                         card.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
                         body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
                     }
