@@ -573,6 +573,7 @@ class MainActivity : Activity() {
             }
             addView(tile, LinearLayout.LayoutParams(0, -1, 1f))
         }
+        item("⌘", "Rotas") { routesPageDialog() }
         item("▣", "Cargas") { showLoadMenu() }
         val pendingStops = deliveries.filter { !it.completed }
             .groupBy { listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|") }.size +
@@ -2999,14 +3000,15 @@ class MainActivity : Activity() {
                     render()
                 } else showExternalNavigationChooser()
             }), LinearLayout.LayoutParams(-2, dp(34)).apply { leftMargin = dp(3) })
+            addView(modernButton("↻ Atualizar lista", {
+                if (!hasLocationPermission()) requestMapLocationPermission()
+                else { selected?.let { prefs.edit().putBoolean("route_gps_origin_" + it.id, true).apply() }; refreshStopDistances() }
+            }, true).apply { textSize = 10f; minHeight = dp(32); setPadding(dp(5), 0, dp(5), 0) },
+                LinearLayout.LayoutParams(-2, dp(34)).apply { leftMargin = dp(3) })
 
         }, LinearLayout.LayoutParams(-1, dp(44)).apply { bottomMargin = dp(3) })
 
         liveLocationTextView = null
-        fixedHeader.addView(modernButton("↻ Atualizar lista", {
-            if (!hasLocationPermission()) requestMapLocationPermission()
-            else { selected?.let { prefs.edit().putBoolean("route_gps_origin_" + it.id, true).apply() }; refreshStopDistances() }
-        }, true).apply { textSize = 11f; minHeight = dp(32) }, LinearLayout.LayoutParams(-1, dp(34)).apply { bottomMargin = dp(2) })
         updateLiveMap(selectedRouteId)
         val pending = deliveries.filter { !it.completed }
         val grouped = pending.groupBy {
