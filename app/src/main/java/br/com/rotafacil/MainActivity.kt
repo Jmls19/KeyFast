@@ -1833,7 +1833,17 @@ class MainActivity : Activity() {
             finish(null)
             return
         }
-        handler.postDelayed({ finish(null) }, 15000L)
+        handler.postDelayed({
+            val lastUsable = currentDeviceLocation()?.takeIf { last ->
+                val age = System.currentTimeMillis() - last.time
+                age in 0..600000L && last.hasAccuracy() && last.accuracy.isFinite() &&
+                    last.accuracy > 0f && last.latitude.isFinite() && last.longitude.isFinite() &&
+                    last.latitude in -90.0..90.0 && last.longitude in -180.0..180.0
+            }?.also { last ->
+                last.extras = (last.extras ?: Bundle()).apply { putBoolean("rota_approximate_fix", true) }
+            }
+            finish(lastUsable)
+        }, 15000L)
     }
 
     private fun confirmFixedStopWithQuantity(stop: FixedStop, route: RoutePlan, collectedObjects: Int, location: android.location.Location?, replaceExistingCoordinates: Boolean = false) {
