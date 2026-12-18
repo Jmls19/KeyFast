@@ -1024,7 +1024,11 @@ class MainActivity : Activity() {
         persistStopCoordinates()
         val manualKeys = prefs.getStringSet("manual_coordinate_keys", emptySet())?.toMutableSet() ?: mutableSetOf()
         manualKeys.add(key)
-        prefs.edit().putStringSet("manual_coordinate_keys", manualKeys).remove("pending_google_coordinate_key").apply()
+        val approximateKeys = prefs.getStringSet("approximate_coordinate_keys", emptySet())?.toMutableSet() ?: mutableSetOf()
+        approximateKeys.remove(key)
+        prefs.edit().putStringSet("manual_coordinate_keys", manualKeys)
+            .putStringSet("approximate_coordinate_keys", approximateKeys)
+            .remove("pending_google_coordinate_key").apply()
         Toast.makeText(this, "Coordenadas gravadas no ponto selecionado.", Toast.LENGTH_LONG).show()
         render()
     }
@@ -1874,6 +1878,9 @@ class MainActivity : Activity() {
                 .put("longitude", location.longitude)
                 .put("accuracy", location.accuracy)
             stopCoordinates[key] = location.latitude to location.longitude
+            val approximateKeys = prefs.getStringSet("approximate_coordinate_keys", emptySet())?.toMutableSet() ?: mutableSetOf()
+            if (location.extras?.getBoolean("rota_approximate_fix", false) == true) approximateKeys.add(key) else approximateKeys.remove(key)
+            prefs.edit().putStringSet("approximate_coordinate_keys", approximateKeys).apply()
         }
         if (!alreadyConfirmedToday) history.put(record)
         val coordinates = JSONObject()
@@ -1885,13 +1892,12 @@ class MainActivity : Activity() {
         activeRoute = route
         selectedRouteId = route.id
         if (location != null) showDistribution(route, location) else render()
-        Toast.makeText(this,
-            "Visita ao ponto de coleta confirmada." +
-                if (location == null) " Sem GPS novo; coordenadas mantidas."
-                else if (alreadyKnown && !replaceExistingCoordinates) " Coordenadas cadastradas preservadas."
-                else if (replaceExistingCoordinates && alreadyKnown) " Coordenadas substituídas por solicitação."
-                else " Novas coordenadas salvas.",
-            Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "Visita Confirmada", Toast.LENGTH_SHORT).show()
+        if (!alreadyKnown && location != null && stopCoordinates.containsKey(key)) {
+            Handler(Looper.getMainLooper()).postDelayed({
+                Toast.makeText(this, "Nova Coordenada Recebida", Toast.LENGTH_LONG).show()
+            }, 1100L)
+        }
     }
 
     private var pendingNewDailyPointId: String = ""
@@ -3915,6 +3921,15 @@ class MainActivity : Activity() {
         if (learnedPoint != null) {
             stopCoordinates[key] = learnedPoint
             stopCoordinates[sharedKey] = learnedPoint
+            val approximateKeys = prefs.getStringSet("approximate_coordinate_keys", emptySet())?.toMutableSet() ?: mutableSetOf()
+            if (freshLocation?.extras?.getBoolean("rota_approximate_fix", false) == true) {
+                approximateKeys.add(key)
+                approximateKeys.add(sharedKey)
+            } else {
+                approximateKeys.remove(key)
+                approximateKeys.remove(sharedKey)
+            }
+            prefs.edit().putStringSet("approximate_coordinate_keys", approximateKeys).apply()
             persistStopCoordinates()
         }
         val today = java.text.SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(java.util.Date())
