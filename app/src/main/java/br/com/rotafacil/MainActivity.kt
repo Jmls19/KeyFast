@@ -1894,7 +1894,9 @@ class MainActivity : Activity() {
             .put("confirmedAt", System.currentTimeMillis())
         val key = "fixed:" + stop.id
         val alreadyKnown = hasSavedFixedStopCoordinates(stop)
-        if (location != null && (replaceExistingCoordinates || !alreadyKnown) && location.accuracy > 0f && location.accuracy <= gpsAcceptanceRadius(location.accuracy) &&
+        val manualKeys = prefs.getStringSet("manual_coordinate_keys", emptySet()) ?: emptySet()
+        val hasManualCoordinate = key in manualKeys
+        if (location != null && ((replaceExistingCoordinates && !hasManualCoordinate) || !alreadyKnown) && location.accuracy > 0f && location.accuracy <= gpsAcceptanceRadius(location.accuracy) &&
             location.latitude.isFinite() && location.longitude.isFinite() &&
             location.latitude in -90.0..90.0 && location.longitude in -180.0..180.0) {
             record.put("latitude", location.latitude)
@@ -3932,14 +3934,17 @@ class MainActivity : Activity() {
             ?: stopCoordinates[oldAddressKey]
             ?: stopCoordinates["shared:" + oldAddressKey]
             ?: stopCoordinates[legacyKey]
-        // Só aprende uma coordenada nova quando há um GPS recente e preciso.
+        val manualKeys = prefs.getStringSet("manual_coordinate_keys", emptySet()) ?: emptySet()
+        val hasManualCoordinate = listOf(key, sharedKey, oldAddressKey, "shared:" + oldAddressKey, legacyKey)
+            .any { it in manualKeys }
+        // A marcação manual só pode ser substituída por outra marcação manual.
         // Um ponto já marcado/aprendido nunca é substituído pela posição de outra visita.
-        val confirmationFix = if ((alreadyKnownPoint == null || replaceExistingCoordinates) && freshLocation != null &&
+        val confirmationFix = if ((alreadyKnownPoint == null || (replaceExistingCoordinates && !hasManualCoordinate)) && freshLocation != null &&
             freshLocation.accuracy > 0f && freshLocation.accuracy <= gpsAcceptanceRadius(freshLocation.accuracy) &&
             freshLocation.latitude.isFinite() && freshLocation.longitude.isFinite() &&
             freshLocation.latitude in -90.0..90.0 && freshLocation.longitude in -180.0..180.0
         ) freshLocation.latitude to freshLocation.longitude else null
-        val learnedPoint = if (freshLocation != null) { if (replaceExistingCoordinates) confirmationFix else alreadyKnownPoint ?: confirmationFix } else null
+        val learnedPoint = if (freshLocation != null) { if (replaceExistingCoordinates && !hasManualCoordinate) confirmationFix else alreadyKnownPoint ?: confirmationFix } else null
         if (learnedPoint != null) {
             stopCoordinates[key] = learnedPoint
             stopCoordinates[sharedKey] = learnedPoint
