@@ -1242,6 +1242,7 @@ class MainActivity : Activity() {
         val fixedHistory = readHistory("fixed_stop_confirmations")
         val casualHistory = readHistory("casual_collection_confirmations")
         val closingHistory = readHistory("daily_closings")
+        val quickHistory = readHistory("quick_operation_history")
         val deliveriesForRoute = (0 until deliveryHistory.length()).mapNotNull { deliveryHistory.optJSONObject(it) }
             .filter { it.optString("routeId") == routeId && it.optLong("confirmedAt") > 0L }
         val fixedForRoute = (0 until fixedHistory.length()).mapNotNull { fixedHistory.optJSONObject(it) }
@@ -1250,6 +1251,8 @@ class MainActivity : Activity() {
             .filter { it.optString("routeId") == routeId && it.optLong("confirmedAt") > 0L }
         val closingsForRoute = (0 until closingHistory.length()).mapNotNull { closingHistory.optJSONObject(it) }
             .filter { it.optString("routeId") == routeId && it.optLong("closedAt") > 0L }
+        val quickForRoute = (0 until quickHistory.length()).mapNotNull { quickHistory.optJSONObject(it) }
+            .filter { it.optString("routeId") == routeId && it.optLong("confirmedAt") > 0L }
 
         fun dayKey(time: Long) = java.text.SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(Date(time))
         fun duration(minutes: Long): String {
@@ -1315,6 +1318,7 @@ class MainActivity : Activity() {
                         .putString("delivery_confirmations", filteredHistory("delivery_confirmations", "confirmedAt"))
                         .putString("fixed_stop_confirmations", filteredHistory("fixed_stop_confirmations", "confirmedAt"))
                         .putString("casual_collection_confirmations", filteredHistory("casual_collection_confirmations", "confirmedAt"))
+                        .putString("quick_operation_history", filteredHistory("quick_operation_history", "confirmedAt"))
                         .putString("daily_closings", filteredHistory("daily_closings", "closedAt"))
                         .putString("gps_observations", filteredHistory("gps_observations", "time"))
                         .apply()
@@ -1347,6 +1351,7 @@ class MainActivity : Activity() {
                         .putString("delivery_confirmations", withoutRoute("delivery_confirmations"))
                         .putString("fixed_stop_confirmations", withoutRoute("fixed_stop_confirmations"))
                         .putString("casual_collection_confirmations", withoutRoute("casual_collection_confirmations"))
+                        .putString("quick_operation_history", withoutRoute("quick_operation_history"))
                         .putString("daily_closings", withoutRoute("daily_closings"))
                         .putString("gps_observations", withoutRoute("gps_observations"))
                         .putString("stats_periods", keptPeriods.toString())
@@ -1386,6 +1391,9 @@ class MainActivity : Activity() {
             val fixed = fixedForRoute.filter { it.optLong("confirmedAt") >= cutoff }
             val casual = casualForRoute.filter { it.optLong("confirmedAt") >= cutoff }
             val closings = closingsForRoute.filter { it.optLong("closedAt") >= cutoff }
+            val quick = quickForRoute.filter { it.optLong("confirmedAt") >= cutoff }
+            fun quickTotal(name: String) = quick.filter { it.optString("operation") == name }.sumOf { it.optInt("quantity", 0).coerceAtLeast(0) }
+            val uniqueQuickStops = quick.map { it.optString("stopKey") }.filter { it.isNotBlank() }.distinct().size
             fun closingTotal(key: String) = closings.sumOf { it.optInt(key, 0).coerceAtLeast(0) }
             val delivered = deliveries.count { it.optString("outcome", "delivered") != "not_delivered" }
             val notDelivered = deliveries.size - delivered
@@ -1441,12 +1449,15 @@ class MainActivity : Activity() {
         val deliveryHistory = JSONArray(prefs.getString("delivery_confirmations", "[]"))
         val fixedHistory = JSONArray(prefs.getString("fixed_stop_confirmations", "[]"))
         val casualHistory = JSONArray(prefs.getString("casual_collection_confirmations", "[]"))
+        val quickHistory = JSONArray(prefs.getString("quick_operation_history", "[]"))
         val gpsHistory = JSONArray(prefs.getString("gps_observations", "[]"))
         val d = (0 until deliveryHistory.length()).mapNotNull { deliveryHistory.optJSONObject(it) }
             .filter { it.optString("routeId") == routeId && it.optLong("confirmedAt") >= cutoff }
         val f = (0 until fixedHistory.length()).mapNotNull { fixedHistory.optJSONObject(it) }
             .filter { it.optString("routeId") == routeId && it.optLong("confirmedAt") >= cutoff }
         val casual = (0 until casualHistory.length()).mapNotNull { casualHistory.optJSONObject(it) }
+            .filter { it.optString("routeId") == routeId && it.optLong("confirmedAt") >= cutoff }
+        val quick = (0 until quickHistory.length()).mapNotNull { quickHistory.optJSONObject(it) }
             .filter { it.optString("routeId") == routeId && it.optLong("confirmedAt") >= cutoff }
         val g = (0 until gpsHistory.length()).mapNotNull { gpsHistory.optJSONObject(it) }
             .filter { it.optString("routeId") == routeId && it.optLong("time") >= cutoff }
@@ -1472,7 +1483,11 @@ class MainActivity : Activity() {
             }
             "ROTA FÁCIL - RELATÓRIO DE ESTATÍSTICAS\nRota: " + routeName + "\nPeríodo: " + periodName +
                 "\n\nObjetos entregues: " + delivered + "\nObjetos não entregues: " + notDelivered +
-                "\nObjetos em pontos de coleta: " + collected + "\nColetas avulsas: " + casualCollected + "\nVisitas de entrega: " +
+                "\nObjetos em pontos de coleta: " + collected + "\nColetas avulsas: " + casualCollected +
+                "\nMalotes entregues: " + quick.filter { it.optString("operation") == "Malote entregue" }.sumOf { it.optInt("quantity", 0) } +
+                "\nMalotes recebidos: " + quick.filter { it.optString("operation") == "Malote recebido" }.sumOf { it.optInt("quantity", 0) } +
+                "\nLogística reversa: " + quick.filter { it.optString("operation") == "Logística Reversa (recebimento de objetos)" }.sumOf { it.optInt("quantity", 0) } +
+                "\nObjetos simples: " + quick.filter { it.optString("operation") == "Objeto simples" }.sumOf { it.optInt("quantity", 0) } + "\nVisitas de entrega: " +
                 d.map { it.optString("stopKey") + "|" + it.optLong("confirmedAt") }.distinct().size +
                 "\nVisitas a pontos de coleta: " + f.size + "\nAmostras GPS: " + g.size +
                 "\n\nDETALHAMENTO\n" + detail
@@ -1485,6 +1500,10 @@ class MainActivity : Activity() {
                 appendLine("Objetos não entregues;" + notDelivered)
                 appendLine("Objetos em pontos de coleta;" + collected)
                 appendLine("Coletas avulsas;" + casualCollected)
+                appendLine("Malotes entregues;" + quick.filter { it.optString("operation") == "Malote entregue" }.sumOf { it.optInt("quantity", 0) })
+                appendLine("Malotes recebidos;" + quick.filter { it.optString("operation") == "Malote recebido" }.sumOf { it.optInt("quantity", 0) })
+                appendLine("Logística reversa;" + quick.filter { it.optString("operation") == "Logística Reversa (recebimento de objetos)" }.sumOf { it.optInt("quantity", 0) })
+                appendLine("Objetos simples;" + quick.filter { it.optString("operation") == "Objeto simples" }.sumOf { it.optInt("quantity", 0) })
                 appendLine("Visitas de entrega;" + d.map { it.optString("stopKey") + "|" + it.optLong("confirmedAt") }.distinct().size)
                 appendLine("Visitas a pontos de coleta;" + f.size)
                 appendLine("Amostras GPS;" + g.size)
@@ -1503,6 +1522,10 @@ class MainActivity : Activity() {
                 casual.forEach { row ->
                     appendLine(date.format(Date(row.optLong("confirmedAt"))) + ";Coleta avulsa;—;" +
                         row.optInt("collectedObjects", 0) + ";dia finalizado")
+                }
+                quick.forEach { row ->
+                    appendLine(date.format(Date(row.optLong("confirmedAt"))) + ";" + row.optString("operation") + ";" +
+                        row.optString("address").replace(";", ",") + ";" + row.optInt("quantity", 0) + ";registrado")
                 }
             }
         }
