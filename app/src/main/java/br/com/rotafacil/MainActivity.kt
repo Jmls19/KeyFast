@@ -3071,20 +3071,9 @@ class MainActivity : Activity() {
                         details.addView(label("A partir de ${stop.startTime}", 10f, secondaryTextColor).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
                         card.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
                         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+                        // Ordem padronizada: azul, vermelho, laranja e verde.
                         actions.addView(actionIconButton("navigate", navy) { navigateToFixedStop(stop) },
                             LinearLayout.LayoutParams(dp(30), dp(30)).apply { leftMargin = dp(2); rightMargin = dp(2) })
-                        actions.addView(actionIconButton("confirm", Color.rgb(16, 164, 55)) {
-                            val route = selected
-                            if (route == null) Toast.makeText(this, "Selecione um roteiro.", Toast.LENGTH_SHORT).show()
-                            else confirmFixedStop(stop, route, false)
-                        }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { leftMargin = dp(2); rightMargin = dp(2) })
-                        actions.addView(actionIconButton("edit", Color.rgb(190, 125, 20)) {
-                            launchGoogleMapsPicker(
-                                listOf(stop.address, stop.number).filter { it.isNotBlank() }.joinToString(", "),
-                                stopCoordinates["fixed:" + stop.id],
-                                "fixed:" + stop.id
-                            )
-                        }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { leftMargin = dp(2); rightMargin = dp(2) })
                         actions.addView(actionIconButton("delete", Color.rgb(190, 45, 45)) {
                             AlertDialog.Builder(dialogContext())
                                 .setMessage("Retirar este ponto da lista de hoje? O cadastro permanente e as coordenadas serão preservados.")
@@ -3094,6 +3083,18 @@ class MainActivity : Activity() {
                                     render()
                                 }.show()
                         }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { leftMargin = dp(2); rightMargin = dp(2) })
+                        actions.addView(actionIconButton("edit", Color.rgb(190, 125, 20)) {
+                            launchGoogleMapsPicker(
+                                listOf(stop.address, stop.number).filter { it.isNotBlank() }.joinToString(", "),
+                                stopCoordinates["fixed:" + stop.id],
+                                "fixed:" + stop.id
+                            )
+                        }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { leftMargin = dp(2); rightMargin = dp(2) })
+                        actions.addView(actionIconButton("confirm", Color.rgb(16, 164, 55)) {
+                            val route = selected
+                            if (route == null) Toast.makeText(this, "Selecione um roteiro.", Toast.LENGTH_SHORT).show()
+                            else confirmFixedStop(stop, route, false)
+                        }, LinearLayout.LayoutParams(dp(34), dp(34)).apply { leftMargin = dp(2); rightMargin = dp(2) })
                         card.addView(actions)
                         card.minimumHeight = dp(60)
                         content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
