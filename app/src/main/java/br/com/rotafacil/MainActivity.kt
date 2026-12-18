@@ -1855,7 +1855,8 @@ class MainActivity : Activity() {
         val number = EditText(this).apply { hint = "Número"; setText(existing?.number ?: "") }
         val cep = EditText(this).apply { hint = "CEP"; setText(existing?.cep ?: ""); inputType = 2 }
         var selectedStartTime = existing?.startTime?.takeIf { Regex("^([01]\\d|2[0-3]):[0-5]\\d$").matches(it) } ?: "12:00"
-        val timeButton = modernButton("⏱  Liberado a partir de $selectedStartTime", {
+        lateinit var timeButton: TextView
+        timeButton = modernButton("⏱  Liberado a partir de $selectedStartTime", {
             val parts = selectedStartTime.split(":")
             android.app.TimePickerDialog(this, { _, hour, minute ->
                 selectedStartTime = String.format(Locale.ROOT, "%02d:%02d", hour, minute)
