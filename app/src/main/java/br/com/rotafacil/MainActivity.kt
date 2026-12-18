@@ -562,6 +562,7 @@ class MainActivity : Activity() {
             }
             addView(tile, LinearLayout.LayoutParams(0, -1, 1f))
         }
+        item("▣", "Cargas") { showLoadMenu() }
         val pendingStops = deliveries.filter { !it.completed }
             .groupBy { listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|") }.size +
             fixedStops.count { it.routeId == selectedRouteId && !isFixedStopConfirmed(it) }
@@ -2932,9 +2933,6 @@ class MainActivity : Activity() {
             addView(label("Rota Fácil", 17f, Color.WHITE, true).apply {
                 setTypeface(typeface, android.graphics.Typeface.BOLD_ITALIC)
             }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(6) })
-            addView(modernButton("▣ Cargas", { showLoadMenu() }).apply {
-                textSize = 10f; minHeight = dp(29); setPadding(dp(7), 0, dp(7), 0)
-            }, LinearLayout.LayoutParams(-2, dp(30)).apply { rightMargin = dp(4) })
             addView(modernButton(selected?.let { "Rota " + it.name + "  ▾" } ?: "Selecionar rota  ▾", {
                 showActiveRouteSelector()
             }), LinearLayout.LayoutParams(-2, dp(34)).apply { rightMargin = dp(3) })
