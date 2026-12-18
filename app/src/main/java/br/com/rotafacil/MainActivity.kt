@@ -562,8 +562,6 @@ class MainActivity : Activity() {
             }
             addView(tile, LinearLayout.LayoutParams(0, -1, 1f))
         }
-        item("▣", "Cargas") { showLoadMenu() }
-        item("☷", "Lista Completa") { showAllStopsDialog(routes.firstOrNull { it.id == selectedRouteId }) }
         val pendingStops = deliveries.filter { !it.completed }
             .groupBy { listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|") }.size +
             fixedStops.count { it.routeId == selectedRouteId && !isFixedStopConfirmed(it) }
@@ -575,8 +573,7 @@ class MainActivity : Activity() {
         }
         addView(settingsTile, LinearLayout.LayoutParams(0, -1, 1f))
         val countTile = LinearLayout(this@MainActivity).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; isClickable = true; isFocusable = true
-            setOnClickListener { showAllStopsDialog(routes.firstOrNull { it.id == selectedRouteId }) }
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
             addView(TextView(this@MainActivity).apply { text="▤"; textSize=17f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false })
             addView(TextView(this@MainActivity).apply { text="Paradas $pendingStops"; textSize=9f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false; setTypeface(typeface, android.graphics.Typeface.BOLD) })
         }
@@ -2931,13 +2928,13 @@ class MainActivity : Activity() {
                 setImageResource(R.drawable.rota_facil_logo)
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 contentDescription = "Rota Fácil"
-            }, LinearLayout.LayoutParams(dp(34), dp(34)))
-            addView(LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_VERTICAL
-                addView(label("Rota Fácil", 19f, Color.WHITE, true).apply { setTypeface(typeface, android.graphics.Typeface.BOLD_ITALIC) })
-                addView(label("ENTREGAS MAIS EFICIENTES", 9f, Color.WHITE, true))
-            }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(8) })
+            }, LinearLayout.LayoutParams(dp(29), dp(29)))
+            addView(label("Rota Fácil", 17f, Color.WHITE, true).apply {
+                setTypeface(typeface, android.graphics.Typeface.BOLD_ITALIC)
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(6) })
+            addView(modernButton("▣ Cargas", { showLoadMenu() }).apply {
+                textSize = 10f; minHeight = dp(29); setPadding(dp(7), 0, dp(7), 0)
+            }, LinearLayout.LayoutParams(-2, dp(30)).apply { rightMargin = dp(4) })
             addView(modernButton(selected?.let { "Rota " + it.name + "  ▾" } ?: "Selecionar rota  ▾", {
                 showActiveRouteSelector()
             }), LinearLayout.LayoutParams(-2, dp(34)).apply { rightMargin = dp(3) })
@@ -2966,7 +2963,7 @@ class MainActivity : Activity() {
         val routeEntries = mutableListOf<Pair<Int, Any>>()
         grouped.forEach { group -> routeEntries.add((stopOrder[stopKey(group)] ?: Int.MAX_VALUE) to group) }
         fixedForRoute.forEach { stop -> routeEntries.add((stopOrder["fixed:" + stop.id] ?: Int.MAX_VALUE) to stop) }
-        val visibleRouteEntries = routeEntries.sortedBy { it.first }.take(5)
+        val visibleRouteEntries = routeEntries.sortedBy { it.first }
         if (visibleRouteEntries.isEmpty()) {
             val empty = surface()
             empty.gravity = Gravity.CENTER
