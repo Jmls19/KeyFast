@@ -3165,6 +3165,7 @@ class MainActivity : Activity() {
                                 orientation = LinearLayout.HORIZONTAL
                                 gravity = Gravity.CENTER
                             }
+                            // Ordem padronizada: azul, vermelho, laranja e verde.
                             actions.addView(actionIconButton("navigate", navy) { navigateToStop(items) },
                                 LinearLayout.LayoutParams(dp(30), dp(30)).apply { leftMargin = dp(2); rightMargin = dp(2) })
                             actions.addView(actionIconButton("delete", Color.rgb(190, 45, 45)) {
@@ -3174,11 +3175,6 @@ class MainActivity : Activity() {
                                         saveData(); render()
                                     }.show()
                             }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { leftMargin = dp(2); rightMargin = dp(2) })
-                            actions.addView(actionIconButton("confirm", Color.rgb(16, 164, 55)) {
-                                val route = selected
-                                if (route == null) Toast.makeText(this, "Selecione uma rota.", Toast.LENGTH_SHORT).show()
-                                else confirmStop(items, route, false)
-                            }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { leftMargin = dp(2); rightMargin = dp(2) })
                             actions.addView(actionIconButton("edit", Color.rgb(190, 125, 20)) {
                                 launchGoogleMapsPicker(
                                     listOf(first.address, first.number).filter { it.isNotBlank() }.joinToString(", "),
@@ -3186,6 +3182,11 @@ class MainActivity : Activity() {
                                     deliveryKey
                                 )
                             }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { leftMargin = dp(2); rightMargin = dp(2) })
+                            actions.addView(actionIconButton("confirm", Color.rgb(16, 164, 55)) {
+                                val route = selected
+                                if (route == null) Toast.makeText(this, "Selecione uma rota.", Toast.LENGTH_SHORT).show()
+                                else confirmStop(items, route, false)
+                            }, LinearLayout.LayoutParams(dp(34), dp(34)).apply { leftMargin = dp(2); rightMargin = dp(2) })
 
                             val infoAndActions = LinearLayout(this).apply {
                                 orientation = LinearLayout.HORIZONTAL
