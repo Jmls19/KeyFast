@@ -1787,9 +1787,33 @@ class MainActivity : Activity() {
     }
 
     private fun confirmFixedStop(stop: FixedStop, route: RoutePlan, replaceExistingCoordinates: Boolean = false) {
-        requestFreshGpsForConfirmation(route) { freshLocation ->
-            confirmFixedStopWithQuantity(stop, route, 0, freshLocation, replaceExistingCoordinates)
+        val quantityInput = EditText(this).apply {
+            hint = "Quantidade de objetos coletados"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setText("0")
+            selectAll()
         }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(quantityInput, LinearLayout.LayoutParams(-1, -2))
+        }
+        AlertDialog.Builder(dialogContext())
+            .setTitle("Quantidade coletada")
+            .setMessage(stop.name)
+            .setView(container)
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Confirmar coleta") { _, _ ->
+                val quantity = quantityInput.text.toString().toIntOrNull()
+                if (quantity == null || quantity < 0) {
+                    Toast.makeText(this, "Informe uma quantidade válida.", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                requestFreshGpsForConfirmation(route) { freshLocation ->
+                    confirmFixedStopWithQuantity(stop, route, quantity, freshLocation, replaceExistingCoordinates)
+                }
+            }
+            .show()
     }
 
     // Solicita uma amostra nova no instante da confirmação. Não usa lastKnownLocation
@@ -1892,6 +1916,7 @@ class MainActivity : Activity() {
             .put("address", stop.address)
             .put("number", stop.number)
             .put("cep", stop.cep)
+            .put("collectedObjects", collectedObjects.coerceAtLeast(0))
             .put("confirmedAt", System.currentTimeMillis())
         val key = "fixed:" + stop.id
         val alreadyKnown = hasSavedFixedStopCoordinates(stop)
