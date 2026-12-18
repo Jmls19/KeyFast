@@ -3418,8 +3418,18 @@ class MainActivity : Activity() {
     private fun confirmStop(items: List<Delivery>, route: RoutePlan, replaceExistingCoordinates: Boolean = false) {
         if (items.isEmpty()) return
         requestFreshGpsForConfirmation(route) { freshLocation ->
-            items.forEach { item -> confirmDelivery(item, route, true, freshLocation, replaceExistingCoordinates) }
+            val needsCoordinate = items.any { !hasSavedDeliveryCoordinates(it) }
+            val validFix = freshLocation != null && freshLocation.hasAccuracy() &&
+                freshLocation.accuracy.isFinite() && freshLocation.accuracy > 0f &&
+                freshLocation.latitude.isFinite() && freshLocation.longitude.isFinite()
+            items.forEach { item -> confirmDelivery(item, route, true, freshLocation, replaceExistingCoordinates, false) }
             render()
+            Toast.makeText(this, "Visita Confirmada", Toast.LENGTH_SHORT).show()
+            if (needsCoordinate && validFix) {
+                Handler(Looper.getMainLooper()).postDelayed({
+                    Toast.makeText(this, "Nova Coordenada Recebida", Toast.LENGTH_LONG).show()
+                }, 1100L)
+            }
         }
     }
 
@@ -3878,7 +3888,7 @@ class MainActivity : Activity() {
         render()
     }
 
-    private fun confirmDelivery(item: Delivery, route: RoutePlan, delivered: Boolean = true, freshLocation: android.location.Location?, replaceExistingCoordinates: Boolean = false) {
+    private fun confirmDelivery(item: Delivery, route: RoutePlan, delivered: Boolean = true, freshLocation: android.location.Location?, replaceExistingCoordinates: Boolean = false, showMessages: Boolean = true) {
         // A confirmação aprende a posição GPS somente quando ainda não existe
         // coordenada marcada para este endereço; referências conhecidas são imutáveis.
         val confirmations = JSONArray(prefs.getString("delivery_confirmations", "[]"))
@@ -3948,11 +3958,13 @@ class MainActivity : Activity() {
         activeRoute = route
         selectedRouteId = route.id
         render()
-        Toast.makeText(this, "Visita Confirmada", Toast.LENGTH_SHORT).show()
-        if (alreadyKnownPoint == null && confirmationFix != null) {
-            Handler(Looper.getMainLooper()).postDelayed({
-                Toast.makeText(this, "Nova Coordenada Recebida", Toast.LENGTH_LONG).show()
-            }, 1100L)
+        if (showMessages) {
+            Toast.makeText(this, "Visita Confirmada", Toast.LENGTH_SHORT).show()
+            if (alreadyKnownPoint == null && confirmationFix != null) {
+                Handler(Looper.getMainLooper()).postDelayed({
+                    Toast.makeText(this, "Nova Coordenada Recebida", Toast.LENGTH_LONG).show()
+                }, 1100L)
+            }
         }
     }
 
