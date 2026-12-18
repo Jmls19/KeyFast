@@ -395,6 +395,15 @@ class MainActivity : Activity() {
         runCatching { unregisterReceiver(floatingActionReceiver) }
         runCatching { unregisterReceiver(liveGpsReceiver) }
         liveGpsHandler.removeCallbacksAndMessages(null)
+
+        fixedHeader.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(3), dp(2), dp(3), dp(2))
+            addView(modernButton("COLETAS", { showQuickOperationMenu(true) }, false), LinearLayout.LayoutParams(0, dp(32), 1f).apply { rightMargin = dp(4) })
+            addView(modernButton("ENTREGA", { showQuickOperationMenu(false) }, true), LinearLayout.LayoutParams(0, dp(32), 1f).apply { leftMargin = dp(4) })
+        }, LinearLayout.LayoutParams(-1, dp(36)).apply { bottomMargin = dp(2) })
+
         liveLocationTextView = null
         nativeRouteMap?.onDestroy()
         nativeRouteMap = null
@@ -578,6 +587,13 @@ class MainActivity : Activity() {
         val pendingStops = deliveries.filter { !it.completed }
             .groupBy { listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|") }.size +
             fixedStops.count { it.routeId == selectedRouteId && !isFixedStopConfirmed(it) && !isFixedStopExcludedToday(it) }
+        val statsTile = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; isClickable = true; isFocusable = true
+            setOnClickListener { showReportsDialog() }
+            addView(TextView(this@MainActivity).apply { text="▥"; textSize=17f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false })
+            addView(TextView(this@MainActivity).apply { text="Estatísticas"; textSize=9f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false; setTypeface(typeface, android.graphics.Typeface.BOLD) })
+        }
+        addView(statsTile, LinearLayout.LayoutParams(0, -1, 1f))
         val settingsTile = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; isClickable = true; isFocusable = true
             setOnClickListener { showSettingsDialog() }
@@ -1583,7 +1599,7 @@ class MainActivity : Activity() {
         val locationEnabled=prefs.getBoolean("location_enabled",true)
         showStyledMenu("Configurações",listOf(
             "Localização: "+if(locationEnabled) "Ligada" else "Desligada",
-            "Comando de Voz",
+            "Cadastrar base",\n            "Comando de Voz",
             "Tema: "+if(darkTheme) "Escuro" else "Claro"
         )) { which ->
             when(which) {
@@ -1605,6 +1621,128 @@ class MainActivity : Activity() {
     private fun requestLocationPermissionForSetting() {
         if(!hasLocationPermission()) requestPermissions(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION,android.Manifest.permission.ACCESS_COARSE_LOCATION),735)
         else { prefs.edit().putBoolean("location_enabled",true).apply(); showSettingsDialog() }
+    }
+
+
+    private fun showQuickOperationMenu(collection: Boolean) {
+        val choices = if (collection) listOf("Malote recebido", "Logística Reversa (recebimento de objetos)")
+            else listOf("Malote entregue", "Objeto simples")
+        showStyledMenu(if (collection) "COLETAS" else "ENTREGA", choices) { index ->
+            val operation = choices[index]
+            chooseQuickOperationAddress(operation)
+        }
+    }
+
+    private fun chooseQuickOperationAddress(operation: String) {
+        val routeId = selectedRouteId.orEmpty()
+        if (routeId.isBlank()) {
+            Toast.makeText(this, "Selecione uma rota primeiro.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        AlertDialog.Builder(dialogContext())
+            .setTitle(operation)
+            .setItems(arrayOf("Atendimento em endereço listado", "Atendimento em endereço não listado")) { _, choice ->
+                if (choice == 0) chooseListedQuickOperationAddress(operation, routeId)
+                else enterUnlistedQuickOperationAddress(operation, routeId)
+            }.setNegativeButton("Cancelar", null).show()
+    }
+
+    private fun chooseListedQuickOperationAddress(operation: String, routeId: String) {
+        val entries = mutableListOf<Pair<String, String>>()
+        deliveries.groupBy { deliveryAddressKey(it.address, it.number, it.cep) }.forEach { (key, group) ->
+            val first = group.first()
+            entries.add((listOf(first.address, first.number, first.cep).filter { it.isNotBlank() }.joinToString(", ")) to key)
+        }
+        fixedStops.filter { it.routeId == routeId }.forEach { stop ->
+            entries.add((listOf(stop.address, stop.number, stop.cep).filter { it.isNotBlank() }.joinToString(", ")) to ("fixed:" + stop.id))
+        }
+        if (entries.isEmpty()) {
+            Toast.makeText(this, "Não há endereços cadastrados nesta rota.", Toast.LENGTH_LONG).show()
+            return
+        }
+        AlertDialog.Builder(dialogContext()).setTitle("Selecione o endereço")
+            .setItems(entries.map { it.first }.toTypedArray()) { _, which ->
+                requestQuickOperationQuantity(operation, routeId, entries[which].first, entries[which].second, true)
+            }.setNegativeButton("Cancelar", null).show()
+    }
+
+    private fun enterUnlistedQuickOperationAddress(operation: String, routeId: String) {
+        val address = EditText(this).apply { hint = "Endereço e número" }
+        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0); addView(address) }
+        AlertDialog.Builder(dialogContext()).setTitle("Novo endereço")
+            .setView(form).setNegativeButton("Cancelar", null)
+            .setPositiveButton("Continuar", null).create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val value = address.text.toString().trim()
+                        if (value.isBlank()) { address.error = "Informe o endereço."; return@setOnClickListener }
+                        dialog.dismiss()
+                        val key = "casual:" + value.lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
+                        requestQuickOperationQuantity(operation, routeId, value, key, false)
+                    }
+                }
+            }.show()
+    }
+
+    private fun requestQuickOperationQuantity(operation: String, routeId: String, address: String, stopKey: String, listed: Boolean) {
+        val quantity = EditText(this).apply {
+            hint = "Quantidade"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setText("1")
+        }
+        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0); addView(label(address, 13f, secondaryTextColor)); addView(quantity) }
+        AlertDialog.Builder(dialogContext()).setTitle(operation).setView(form)
+            .setNegativeButton("Cancelar", null).setPositiveButton("Registrar", null).create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val amount = quantity.text.toString().toIntOrNull()
+                        if (amount == null || amount < 0) { quantity.error = "Informe uma quantidade válida."; return@setOnClickListener }
+                        val now = System.currentTimeMillis()
+                        val location = currentDeviceLocation()?.takeIf { now - it.time in 0..60000L && it.hasAccuracy() && it.accuracy <= 100f }
+                        val history = JSONArray(prefs.getString("quick_operation_history", "[]"))
+                        val row = JSONObject().put("routeId", routeId)
+                            .put("routeName", routes.firstOrNull { it.id == routeId }?.name ?: "Rota")
+                            .put("operation", operation).put("quantity", amount)
+                            .put("address", address).put("stopKey", stopKey)
+                            .put("listedAddress", listed).put("confirmedAt", now)
+                        if (location != null) row.put("latitude", location.latitude).put("longitude", location.longitude).put("accuracy", location.accuracy)
+                        history.put(row)
+                        prefs.edit().putString("quick_operation_history", history.toString()).apply()
+                        dialog.dismiss()
+                        Toast.makeText(this, "$operation registrado.", Toast.LENGTH_LONG).show()
+                        render()
+                    }
+                }
+            }.show()
+    }
+
+    private fun showBaseSettings() {
+        val name = EditText(this).apply { hint = "Nome da base"; setText(prefs.getString("base_name", "")) }
+        val address = EditText(this).apply { hint = "Endereço da base"; setText(prefs.getString("base_address", "")) }
+        val lat = EditText(this).apply { hint = "Latitude"; inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED; setText(if (prefs.contains("base_lat")) prefs.getFloat("base_lat", 0f).toString() else "") }
+        val lon = EditText(this).apply { hint = "Longitude"; inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED; setText(if (prefs.contains("base_lon")) prefs.getFloat("base_lon", 0f).toString() else "") }
+        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), 0); addView(name); addView(address); addView(lat); addView(lon) }
+        AlertDialog.Builder(dialogContext()).setTitle("Cadastrar base")
+            .setMessage("A coordenada marcada no mapa será usada como referência principal para saída e retorno.")
+            .setView(form).setNeutralButton("Marcar no mapa") { _, _ ->
+                pendingMapCapture = Triple("base", listOf(address.text.toString(), name.text.toString()).filter { it.isNotBlank() }.joinToString(", "), "")
+                if (nativeRouteMap?.isReady == true) {
+                    nativeRouteMap?.setCaptureMode(true)
+                    Toast.makeText(this, "Toque na localização da base no mapa.", Toast.LENGTH_LONG).show()
+                } else Toast.makeText(this, "Abra o mapa em modo paisagem para marcar a base.", Toast.LENGTH_LONG).show()
+                showBaseSettings()
+            }.setNegativeButton("Cancelar", null).setPositiveButton("Salvar") { _, _ ->
+                val latitude = lat.text.toString().toDoubleOrNull()
+                val longitude = lon.text.toString().toDoubleOrNull()
+                if (latitude == null || longitude == null || latitude !in -90.0..90.0 || longitude !in -180.0..180.0) {
+                    Toast.makeText(this, "Informe coordenadas válidas usando o mapa ou os campos.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                prefs.edit().putString("base_name", name.text.toString().trim())
+                    .putString("base_address", address.text.toString().trim())
+                    .putFloat("base_lat", latitude.toFloat()).putFloat("base_lon", longitude.toFloat()).apply()
+                Toast.makeText(this, "Base cadastrada.", Toast.LENGTH_LONG).show()
+            }.show()
     }
 
     private fun clearCurrentLoad() {
