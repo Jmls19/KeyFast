@@ -1416,13 +1416,21 @@ class MainActivity : Activity() {
                 casual.size.toString() + " fechamento(s) de dia")
             metric("Eficiência", String.format(Locale("pt", "BR"), "%.1f%%", efficiency),
                 delivered.toString() + " entregues de " + deliveries.size + " confirmados • " + notDelivered + " não entregues")
+            val totalJourneyMeters = closings.sumOf { it.optDouble("distanceMeters", 0.0).takeIf { value -> value.isFinite() && value > 0.0 } ?: 0.0 }
+            val distanceDays = closings.count { it.optDouble("distanceMeters", 0.0) > 0.0 }
+            val allVisitKeys = (deliveries + fixed + casual + quick).map { row ->
+                row.optString("stopKey").ifBlank { row.optString("address") + "|" + row.optString("number") }
+            }.filter { it.isNotBlank() }.distinct().size
+            metric("Quilometragem registrada", if (totalJourneyMeters > 0.0) String.format(Locale("pt", "BR"), "%.1f km", totalJourneyMeters / 1000.0) else "—",
+                if (distanceDays > 0) "$distanceDays jornada(s) com GPS válido • trajeto medido pelas amostras contínuas" else "Será calculada após concluir uma jornada com GPS ativo")
+            metric("Atendimentos únicos", allVisitKeys.toString(), "Endereços distintos, sem duplicar operações no mesmo ponto")
+            metric("Malotes entregues", quickTotal("Malote entregue").toString(), "Quantidade registrada nas ações rápidas")
+            metric("Malotes recebidos", quickTotal("Malote recebido").toString(), "Quantidade registrada nas ações rápidas")
+            metric("Logística reversa", quickTotal("Logística Reversa (recebimento de objetos)").toString(), "Objetos registrados nas ações rápidas")
+            metric("Objetos simples", quickTotal("Objeto simples").toString(), "Objetos registrados nas ações rápidas")
+            metric("Pontos com operações rápidas", uniqueQuickStops.toString(), "Endereços distintos com malotes ou operações avulsas")
             metric("Tempo médio de rota", duration(averageRoute),
                 if (routeDurations.isNotEmpty()) routeDurations.size.toString() + " dia(s) com pelo menos duas confirmações" else "Sem confirmações suficientes para calcular")
-            metric("Malotes entregues", closingTotal("mailbagsDelivered").toString(), "Registrados no fechamento do dia")
-            metric("Malotes coletados", closingTotal("mailbagsCollected").toString(), "Registrados no fechamento do dia")
-            metric("Pontos de Malotes", closingTotal("mailbagPoints").toString(), "Registrados no fechamento do dia")
-            metric("Coletas avulsas no fechamento", closingTotal("casualCollections").toString(), "Registradas no fechamento do dia")
-            metric("Pontos de coletas avulsas", closingTotal("casualCollectionPoints").toString(), "Registrados no fechamento do dia")
             } catch (error: Exception) {
                 android.util.Log.e("RotaFacil", "Falha ao montar estatísticas", error)
                 report.removeAllViews()
@@ -1451,6 +1459,10 @@ class MainActivity : Activity() {
         val casualHistory = JSONArray(prefs.getString("casual_collection_confirmations", "[]"))
         val quickHistory = JSONArray(prefs.getString("quick_operation_history", "[]"))
         val gpsHistory = JSONArray(prefs.getString("gps_observations", "[]"))
+        val closingHistory = JSONArray(prefs.getString("daily_closings", "[]"))
+        val journeyClosings = (0 until closingHistory.length()).mapNotNull { closingHistory.optJSONObject(it) }
+            .filter { it.optString("routeId") == routeId && it.optLong("closedAt") >= cutoff }
+        val totalJourneyMeters = journeyClosings.sumOf { it.optDouble("distanceMeters", 0.0).takeIf { value -> value.isFinite() && value > 0.0 } ?: 0.0 }
         val d = (0 until deliveryHistory.length()).mapNotNull { deliveryHistory.optJSONObject(it) }
             .filter { it.optString("routeId") == routeId && it.optLong("confirmedAt") >= cutoff }
         val f = (0 until fixedHistory.length()).mapNotNull { fixedHistory.optJSONObject(it) }
@@ -1487,7 +1499,10 @@ class MainActivity : Activity() {
                 "\nMalotes entregues: " + quick.filter { it.optString("operation") == "Malote entregue" }.sumOf { it.optInt("quantity", 0) } +
                 "\nMalotes recebidos: " + quick.filter { it.optString("operation") == "Malote recebido" }.sumOf { it.optInt("quantity", 0) } +
                 "\nLogística reversa: " + quick.filter { it.optString("operation") == "Logística Reversa (recebimento de objetos)" }.sumOf { it.optInt("quantity", 0) } +
-                "\nObjetos simples: " + quick.filter { it.optString("operation") == "Objeto simples" }.sumOf { it.optInt("quantity", 0) } + "\nVisitas de entrega: " +
+                "\nObjetos simples: " + quick.filter { it.optString("operation") == "Objeto simples" }.sumOf { it.optInt("quantity", 0) } +
+                "\nQuilometragem registrada: " + String.format(Locale("pt", "BR"), "%.1f km", totalJourneyMeters / 1000.0) +
+                "\nAtendimentos únicos: " + (d + f + casual + quick).map { it.optString("stopKey") }.filter { it.isNotBlank() }.distinct().size +
+                "\nVisitas de entrega: " +
                 d.map { it.optString("stopKey") + "|" + it.optLong("confirmedAt") }.distinct().size +
                 "\nVisitas a pontos de coleta: " + f.size + "\nAmostras GPS: " + g.size +
                 "\n\nDETALHAMENTO\n" + detail
@@ -1504,6 +1519,8 @@ class MainActivity : Activity() {
                 appendLine("Malotes recebidos;" + quick.filter { it.optString("operation") == "Malote recebido" }.sumOf { it.optInt("quantity", 0) })
                 appendLine("Logística reversa;" + quick.filter { it.optString("operation") == "Logística Reversa (recebimento de objetos)" }.sumOf { it.optInt("quantity", 0) })
                 appendLine("Objetos simples;" + quick.filter { it.optString("operation") == "Objeto simples" }.sumOf { it.optInt("quantity", 0) })
+                appendLine("Quilometragem registrada (km);" + String.format(Locale("pt", "BR"), "%.1f", totalJourneyMeters / 1000.0))
+                appendLine("Atendimentos únicos;" + (d + f + casual + quick).map { it.optString("stopKey") }.filter { it.isNotBlank() }.distinct().size)
                 appendLine("Visitas de entrega;" + d.map { it.optString("stopKey") + "|" + it.optLong("confirmedAt") }.distinct().size)
                 appendLine("Visitas a pontos de coleta;" + f.size)
                 appendLine("Amostras GPS;" + g.size)
@@ -1824,14 +1841,32 @@ class MainActivity : Activity() {
         val fixedToday = JSONArray(prefs.getString("fixed_stop_confirmations", "[]"))
         val fixedCount = (0 until fixedToday.length()).mapNotNull { fixedToday.optJSONObject(it) }
             .count { it.optString("routeId") == routeId && it.optString("dayKey") == fixedStopDayKey() }
+        val journeyKey = "journey_started_" + routeId + "_" + fixedStopDayKey()
+        val journeyStartedAt = prefs.getLong(journeyKey, 0L)
+        val gpsHistory = JSONArray(prefs.getString("gps_observations", "[]"))
+        val journeySamples = (0 until gpsHistory.length()).mapNotNull { gpsHistory.optJSONObject(it) }
+            .filter { it.optString("routeId") == routeId && it.optLong("time") in journeyStartedAt..now }
+            .map { row ->
+                JourneyGpsSample(row.optDouble("lat", Double.NaN), row.optDouble("lon", Double.NaN),
+                    row.optDouble("accuracy", Double.NaN), row.optLong("time"))
+            }
+        val journeyMeters = if (journeyStartedAt > 0L) JourneyDistance.calculateMeters(journeySamples) else 0.0
+        val baseConfigured = prefs.contains("base_lat") && prefs.contains("base_lon")
         val history = JSONArray(prefs.getString("daily_closings", "[]"))
-        history.put(JSONObject().put("routeId", routeId).put("routeName", routeName)
+        val closing = JSONObject().put("routeId", routeId).put("routeName", routeName)
             .put("dayKey", fixedStopDayKey()).put("loadId", currentDailyLoadId())
-            .put("closedAt", now).put("quickOperationCount", todayQuick.size)
+            .put("closedAt", now).put("journeyStartedAt", journeyStartedAt)
+            .put("distanceMeters", journeyMeters).put("gpsSampleCount", journeySamples.size)
+            .put("baseConfigured", baseConfigured).put("quickOperationCount", todayQuick.size)
             .put("fixedCollectionVisits", fixedCount)
             .put("mailbagsDelivered", todayQuick.filter { it.optString("operation") == "Malote entregue" }.sumOf { it.optInt("quantity", 0).coerceAtLeast(0) })
-            .put("mailbagsCollected", todayQuick.filter { it.optString("operation") == "Malote recebido" }.sumOf { it.optInt("quantity", 0).coerceAtLeast(0) }))
-        prefs.edit().putString("daily_closings", history.toString()).apply()
+            .put("mailbagsCollected", todayQuick.filter { it.optString("operation") == "Malote recebido" }.sumOf { it.optInt("quantity", 0).coerceAtLeast(0) })
+            .put("mailbagPoints", todayQuick.filter { it.optString("operation") == "Malote entregue" || it.optString("operation") == "Malote recebido" }.map { it.optString("stopKey") }.filter { it.isNotBlank() }.distinct().size)
+            .put("casualCollections", todayQuick.filter { it.optString("operation") == "Logística Reversa (recebimento de objetos)" }.sumOf { it.optInt("quantity", 0).coerceAtLeast(0) })
+            .put("casualCollectionPoints", todayQuick.filter { it.optString("listedAddress") == "false" }.map { it.optString("stopKey") }.filter { it.isNotBlank() }.distinct().size)
+        history.put(closing)
+        prefs.edit().putString("daily_closings", history.toString()).remove(journeyKey).apply()
+        stopGpsLearning()
         deliveries.clear()
         stopOrder.clear()
         startNewDailyLoad()
@@ -4135,6 +4170,10 @@ class MainActivity : Activity() {
         val loc = runCatching { manager.getProviders(true).mapNotNull { p -> runCatching { manager.getLastKnownLocation(p) }.getOrNull() }.maxByOrNull { it.time } }.getOrNull()
         if (loc == null) { Toast.makeText(this, "GPS sem posição recente. Ative a localização e tente novamente.", Toast.LENGTH_LONG).show(); return }
         activeRoute = route
+        val journeyKey = "journey_started_" + route.id + "_" + fixedStopDayKey()
+        if (prefs.getLong(journeyKey, 0L) <= 0L) {
+            prefs.edit().putLong(journeyKey, System.currentTimeMillis()).apply()
+        }
         saveGpsSample(route.id, loc)
         val serviceIntent = Intent(this, GpsLearningService::class.java).putExtra("route_id", route.id)
         if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(serviceIntent) else startService(serviceIntent)
