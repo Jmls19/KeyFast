@@ -124,6 +124,7 @@ class MainActivity : Activity() {
     private fun dialogContext(): android.content.Context = android.view.ContextThemeWrapper(this, if (darkTheme) android.R.style.Theme_Material else android.R.style.Theme_Material_Light)
     private lateinit var root: LinearLayout
     private lateinit var content: LinearLayout
+    private lateinit var fixedHeader: LinearLayout
     private var nativeRouteMap: NativeRouteMap? = null
     private var mapLocationListener: android.location.LocationListener? = null
     private var pendingCoordinateCallback: ((Double, Double) -> Unit)? = null
@@ -494,24 +495,33 @@ class MainActivity : Activity() {
             setPadding(dp(4), dp(3), dp(4), dp(3))
             setBackgroundColor(navy)
         }
+        fixedHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(4), dp(2), dp(4), dp(2))
+            setBackgroundColor(screenColor)
+        }
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = true
             setBackgroundColor(screenColor)
             addView(content)
         }
+        val rightPane = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(screenColor)
+            addView(fixedHeader, LinearLayout.LayoutParams(-1, -2))
+            addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(createBottomNavigation(), LinearLayout.LayoutParams(-1, dp(52)))
+        }
         if (isLandscape) {
-            // Em paisagem, reserva 30% à esquerda para o mapa/quadro de referência,
-            // que fica sob a janela flutuante do navegador. Os cartões ocupam 70%
-            // à direita, começando exatamente no limite dessa área reservada.
+            // A coluna esquerda é exclusiva do mapa/navegador: nenhuma função do app
+            // é desenhada sobre ela. Cabeçalho, cartões e navegação ficam à direita.
             split.addView(createLiveMapView(), LinearLayout.LayoutParams(0, -1, 0.30f))
-            split.addView(scroll, LinearLayout.LayoutParams(0, -1, 0.70f))
+            split.addView(rightPane, LinearLayout.LayoutParams(0, -1, 0.70f))
         } else {
-            // Em retrato, preserva a interface tradicional em largura total.
-            split.addView(scroll, LinearLayout.LayoutParams(-1, -1))
+            split.addView(rightPane, LinearLayout.LayoutParams(-1, -1))
         }
         root.addView(split, LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(createBottomNavigation(), LinearLayout.LayoutParams(-1, dp(52)))
         setContentView(root)
         homePage()
     }
@@ -552,10 +562,25 @@ class MainActivity : Activity() {
             }
             addView(tile, LinearLayout.LayoutParams(0, -1, 1f))
         }
-        item("⌖", "Rotas") { routesPageDialog() }
         item("▣", "Cargas") { showLoadMenu() }
         item("☷", "Lista Completa") { showAllStopsDialog(routes.firstOrNull { it.id == selectedRouteId }) }
-        item("⚙", "Configurações") { showSettingsDialog() }
+        val pendingStops = deliveries.filter { !it.completed }
+            .groupBy { listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|") }.size +
+            fixedStops.count { it.routeId == selectedRouteId && !isFixedStopConfirmed(it) }
+        val settingsTile = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; isClickable = true; isFocusable = true
+            setOnClickListener { showSettingsDialog() }
+            addView(TextView(this@MainActivity).apply { text="⚙"; textSize=17f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false })
+            addView(TextView(this@MainActivity).apply { text="Configurações"; textSize=9f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false; setTypeface(typeface, android.graphics.Typeface.BOLD) })
+        }
+        addView(settingsTile, LinearLayout.LayoutParams(0, -1, 1f))
+        val countTile = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; isClickable = true; isFocusable = true
+            setOnClickListener { showAllStopsDialog(routes.firstOrNull { it.id == selectedRouteId }) }
+            addView(TextView(this@MainActivity).apply { text="▤"; textSize=17f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false })
+            addView(TextView(this@MainActivity).apply { text="Paradas $pendingStops"; textSize=9f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false; setTypeface(typeface, android.graphics.Typeface.BOLD) })
+        }
+        addView(countTile, LinearLayout.LayoutParams(0, -1, 1f))
     }
     private fun currentDeviceLocation(): android.location.Location? {
         if (android.os.Build.VERSION.SDK_INT >= 23 &&
@@ -2897,7 +2922,7 @@ class MainActivity : Activity() {
         if (selectedRouteId == null && selected != null) selectedRouteId = selected.id
 
         content.setPadding(dp(4), dp(2), dp(4), dp(4))
-        content.addView(LinearLayout(this).apply {
+        fixedHeader.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(5), dp(2), dp(5), dp(2))
@@ -2926,25 +2951,17 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(-1, dp(44)).apply { bottomMargin = dp(3) })
 
         liveLocationTextView = null
-        content.addView(modernButton("↻ Atualizar lista", {
+        fixedHeader.addView(modernButton("↻ Atualizar lista", {
             if (!hasLocationPermission()) requestMapLocationPermission()
             else { selected?.let { prefs.edit().putBoolean("route_gps_origin_" + it.id, true).apply() }; refreshStopDistances() }
-        }, true).apply { textSize = 11f; minHeight = dp(34) }, LinearLayout.LayoutParams(-1, dp(36)).apply { bottomMargin = dp(3) })
+        }, true).apply { textSize = 11f; minHeight = dp(32) }, LinearLayout.LayoutParams(-1, dp(34)).apply { bottomMargin = dp(2) })
         updateLiveMap(selectedRouteId)
         val pending = deliveries.filter { !it.completed }
         val grouped = pending.groupBy {
             listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|")
         }.values.sortedBy { group -> stopOrder[stopKey(group)] ?: Int.MAX_VALUE }
         val fixedForRoute = fixedStops.filter { it.routeId == selected?.id && !isFixedStopConfirmed(it) }.sortedBy { stopOrder["fixed:" + it.id] ?: Int.MAX_VALUE }
-        val stopHeader = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(3), dp(8), dp(3))
-            background = rounded(navy, 14)
-        }
-        stopHeader.addView(label("⊕  Próximas Paradas", 14f, Color.WHITE, true).apply { setPadding(0, 0, 0, 0) }, LinearLayout.LayoutParams(0, -2, 1f))
-        stopHeader.addView(label("${minOf(5, grouped.size + fixedForRoute.size)} de ${grouped.size + fixedForRoute.size}", 11f, Color.WHITE, true))
-        content.addView(stopHeader, LinearLayout.LayoutParams(-1, dp(32)).apply { bottomMargin = dp(3) })
+
 
         val routeEntries = mutableListOf<Pair<Int, Any>>()
         grouped.forEach { group -> routeEntries.add((stopOrder[stopKey(group)] ?: Int.MAX_VALUE) to group) }
