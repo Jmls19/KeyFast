@@ -565,7 +565,7 @@ class MainActivity : Activity() {
         item("▣", "Cargas") { showLoadMenu() }
         val pendingStops = deliveries.filter { !it.completed }
             .groupBy { listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|") }.size +
-            fixedStops.count { it.routeId == selectedRouteId && !isFixedStopConfirmed(it) }
+            fixedStops.count { it.routeId == selectedRouteId && !isFixedStopConfirmed(it) && !isFixedStopExcludedToday(it) }
         val settingsTile = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; isClickable = true; isFocusable = true
             setOnClickListener { showSettingsDialog() }
@@ -1752,6 +1752,18 @@ class MainActivity : Activity() {
                 entry.optString("routeId") == stop.routeId &&
                 entry.optString("loadId") == loadId
         }
+    }
+
+    private fun isFixedStopExcludedToday(stop: FixedStop): Boolean {
+        val excluded = prefs.getStringSet("excluded_fixed_stop_ids_" + currentDailyLoadId(), emptySet()) ?: emptySet()
+        return stop.id in excluded
+    }
+
+    private fun excludeFixedStopFromToday(stop: FixedStop) {
+        val key = "excluded_fixed_stop_ids_" + currentDailyLoadId()
+        val excluded = prefs.getStringSet(key, emptySet())?.toMutableSet() ?: mutableSetOf()
+        excluded.add(stop.id)
+        prefs.edit().putStringSet(key, excluded).apply()
     }
 
     private fun hasSavedFixedStopCoordinates(stop: FixedStop): Boolean {
@@ -2987,7 +2999,7 @@ class MainActivity : Activity() {
         val grouped = pending.groupBy {
             listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|")
         }.values.sortedBy { group -> stopOrder[stopKey(group)] ?: Int.MAX_VALUE }
-        val fixedForRoute = fixedStops.filter { it.routeId == selected?.id && !isFixedStopConfirmed(it) }.sortedBy { stopOrder["fixed:" + it.id] ?: Int.MAX_VALUE }
+        val fixedForRoute = fixedStops.filter { it.routeId == selected?.id && !isFixedStopConfirmed(it) && !isFixedStopExcludedToday(it) }.sortedBy { stopOrder["fixed:" + it.id] ?: Int.MAX_VALUE }
 
 
         val routeEntries = mutableListOf<Pair<Int, Any>>()
@@ -3060,11 +3072,10 @@ class MainActivity : Activity() {
                         }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { leftMargin = dp(2); rightMargin = dp(2) })
                         actions.addView(actionIconButton("delete", Color.rgb(190, 45, 45)) {
                             AlertDialog.Builder(dialogContext())
-                                .setMessage("Excluir este ponto de coleta da lista de pontos cadastrados? A coordenada geográfica será preservada.")
+                                .setMessage("Retirar este ponto da lista de hoje? O cadastro permanente e as coordenadas serão preservados.")
                                 .setNegativeButton("Cancelar", null)
-                                .setPositiveButton("Excluir") { _, _ ->
-                                    fixedStops.removeAll { it.id == stop.id }
-                                    saveData()
+                                .setPositiveButton("Retirar") { _, _ ->
+                                    excludeFixedStopFromToday(stop)
                                     render()
                                 }.show()
                         }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { leftMargin = dp(2); rightMargin = dp(2) })
