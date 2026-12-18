@@ -3743,7 +3743,7 @@ class MainActivity : Activity() {
         }
 
         addResultButton(
-            if (isCollection) "Confirmar coleta" else "Confirmar visita",
+            "Confirmar",
             Color.rgb(22, 145, 78)
         ) {
             if (isCollection) confirmFixedStop(fixedStop!!, route, false)
@@ -3751,7 +3751,7 @@ class MainActivity : Activity() {
         }
 
         addResultButton(
-            if (isCollection) "Coleta não realizada" else "Não entregue",
+            if (isCollection) "Sem Coleta" else "Não entregue",
             Color.rgb(190, 55, 62)
         ) {
             val reasons = if (isCollection)
@@ -3784,9 +3784,6 @@ class MainActivity : Activity() {
                 }.show()
         }
 
-        addResultButton("Adiar tentativa", if (darkTheme) Color.rgb(75, 83, 96) else Color.rgb(105, 116, 130)) {
-            Toast.makeText(this, "Tentativa adiada. A parada permanece na lista.", Toast.LENGTH_SHORT).show()
-        }
         dialog.show()
     }
 
