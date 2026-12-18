@@ -396,14 +396,6 @@ class MainActivity : Activity() {
         runCatching { unregisterReceiver(liveGpsReceiver) }
         liveGpsHandler.removeCallbacksAndMessages(null)
 
-        fixedHeader.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(dp(3), dp(2), dp(3), dp(2))
-            addView(modernButton("COLETAS", { showQuickOperationMenu(true) }, false), LinearLayout.LayoutParams(0, dp(32), 1f).apply { rightMargin = dp(4) })
-            addView(modernButton("ENTREGA", { showQuickOperationMenu(false) }, true), LinearLayout.LayoutParams(0, dp(32), 1f).apply { leftMargin = dp(4) })
-        }, LinearLayout.LayoutParams(-1, dp(36)).apply { bottomMargin = dp(2) })
-
         liveLocationTextView = null
         nativeRouteMap?.onDestroy()
         nativeRouteMap = null
@@ -3170,6 +3162,14 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams(-2, dp(34)).apply { leftMargin = dp(3) })
 
         }, LinearLayout.LayoutParams(-1, dp(44)).apply { bottomMargin = dp(3) })
+
+        fixedHeader.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(3), dp(2), dp(3), dp(2))
+            addView(modernButton("COLETAS", { showQuickOperationMenu(true) }, false), LinearLayout.LayoutParams(0, dp(32), 1f).apply { rightMargin = dp(4) })
+            addView(modernButton("ENTREGA", { showQuickOperationMenu(false) }, true), LinearLayout.LayoutParams(0, dp(32), 1f).apply { leftMargin = dp(4) })
+        }, LinearLayout.LayoutParams(-1, dp(36)).apply { bottomMargin = dp(2) })
 
         liveLocationTextView = null
         updateLiveMap(selectedRouteId)
