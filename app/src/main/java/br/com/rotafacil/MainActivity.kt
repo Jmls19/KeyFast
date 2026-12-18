@@ -870,6 +870,12 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Coordenadas inválidas.", Toast.LENGTH_LONG).show()
             return
         }
+        if (pending.first == "base") {
+            prefs.edit().putFloat("base_lat", lat.toFloat()).putFloat("base_lon", lon.toFloat()).apply()
+            pendingMapCapture = null
+            Toast.makeText(this, "Coordenada da base salva.", Toast.LENGTH_LONG).show()
+            return
+        }
         loadSavedStopCoordinates()
         val key = pending.first
         stopCoordinates[key] = lat to lon
@@ -1596,8 +1602,9 @@ class MainActivity : Activity() {
         )) { which ->
             when(which) {
                 0 -> if(locationEnabled && !hasLocationPermission()) requestLocationPermissionForSetting() else toggleLocationMode()
-                1 -> Toast.makeText(this,"Comando de voz será implementado futuramente.",Toast.LENGTH_LONG).show()
-                2 -> { prefs.edit().putBoolean("dark_theme",!darkTheme).apply(); render(); showSettingsDialog() }
+                1 -> showBaseSettings()
+                2 -> Toast.makeText(this,"Comando de voz será implementado futuramente.",Toast.LENGTH_LONG).show()
+                3 -> { prefs.edit().putBoolean("dark_theme",!darkTheme).apply(); render(); showSettingsDialog() }
             }
         }
     }
