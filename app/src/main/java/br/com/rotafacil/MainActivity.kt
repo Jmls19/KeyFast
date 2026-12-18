@@ -1813,33 +1813,31 @@ class MainActivity : Activity() {
     }
 
     private fun finishCurrentRoute() {
-        val fields = listOf("Malotes entregues", "Malotes coletados", "Pontos de Malotes", "Coletas avulsas", "Pontos de coletas avulsas")
-        val keys = listOf("mailbagsDelivered", "mailbagsCollected", "mailbagPoints", "casualCollections", "casualCollectionPoints")
-        val inputs = fields.map { title -> EditText(this).apply { hint = title; inputType = android.text.InputType.TYPE_CLASS_NUMBER; setText("0") } }
-        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
-        fields.forEachIndexed { index, title -> form.addView(label(title, 13f, secondaryTextColor, true)); form.addView(inputs[index], LinearLayout.LayoutParams(-1, dp(48))) }
-        val dialog = AlertDialog.Builder(dialogContext()).setTitle("Fechamento do dia")
-            .setView(ScrollView(this).apply { addView(form) }).setNegativeButton("Cancelar", null)
-            .setPositiveButton("Salvar e finalizar o dia", null).create()
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val values = inputs.map { it.text.toString().trim().toIntOrNull() }
-                val invalid = values.indexOfFirst { it == null || it < 0 }
-                if (invalid >= 0) { inputs[invalid].error = "Informe uma quantidade válida."; return@setOnClickListener }
-                val routeId = selectedRouteId.orEmpty()
-                val routeName = routes.firstOrNull { it.id == routeId }?.name ?: "Rota"
-                val history = JSONArray(prefs.getString("daily_closings", "[]"))
-                val row = JSONObject().put("routeId", routeId).put("routeName", routeName)
-                    .put("dayKey", fixedStopDayKey()).put("loadId", currentDailyLoadId()).put("closedAt", System.currentTimeMillis())
-                keys.forEachIndexed { index, key -> row.put(key, values[index] ?: 0) }
-                history.put(row)
-                prefs.edit().putString("daily_closings", history.toString()).apply()
-                deliveries.clear(); stopOrder.clear()
-                startNewDailyLoad(); prefs.edit().remove("loaded_route_id").apply(); saveData()
-                dialog.dismiss(); render(); Toast.makeText(this, "Dia finalizado e fechamento registrado.", Toast.LENGTH_LONG).show()
-            }
-        }
-        dialog.show()
+        val routeId = selectedRouteId.orEmpty()
+        val routeName = routes.firstOrNull { it.id == routeId }?.name ?: "Rota"
+        val now = System.currentTimeMillis()
+        val quick = JSONArray(prefs.getString("quick_operation_history", "[]"))
+        val todayQuick = (0 until quick.length()).mapNotNull { quick.optJSONObject(it) }
+            .filter { it.optString("routeId") == routeId && it.optLong("confirmedAt") > 0L &&
+                java.text.SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(Date(it.optLong("confirmedAt"))) == fixedStopDayKey() }
+        val fixedToday = JSONArray(prefs.getString("fixed_stop_confirmations", "[]"))
+        val fixedCount = (0 until fixedToday.length()).mapNotNull { fixedToday.optJSONObject(it) }
+            .count { it.optString("routeId") == routeId && it.optString("dayKey") == fixedStopDayKey() }
+        val history = JSONArray(prefs.getString("daily_closings", "[]"))
+        history.put(JSONObject().put("routeId", routeId).put("routeName", routeName)
+            .put("dayKey", fixedStopDayKey()).put("loadId", currentDailyLoadId())
+            .put("closedAt", now).put("quickOperationCount", todayQuick.size)
+            .put("fixedCollectionVisits", fixedCount)
+            .put("mailbagsDelivered", todayQuick.filter { it.optString("operation") == "Malote entregue" }.sumOf { it.optInt("quantity", 0).coerceAtLeast(0) })
+            .put("mailbagsCollected", todayQuick.filter { it.optString("operation") == "Malote recebido" }.sumOf { it.optInt("quantity", 0).coerceAtLeast(0) }))
+        prefs.edit().putString("daily_closings", history.toString()).apply()
+        deliveries.clear()
+        stopOrder.clear()
+        startNewDailyLoad()
+        prefs.edit().remove("loaded_route_id").apply()
+        saveData()
+        render()
+        Toast.makeText(this, "Rota concluída. Registros consolidados automaticamente.", Toast.LENGTH_LONG).show()
     }
 
     private fun maybePromptDailyClosing(route: RoutePlan) {
