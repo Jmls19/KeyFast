@@ -1417,8 +1417,8 @@ class MainActivity : Activity() {
                 casual.size.toString() + " fechamento(s) de dia")
             metric("Eficiência", String.format(Locale("pt", "BR"), "%.1f%%", efficiency),
                 delivered.toString() + " entregues de " + deliveries.size + " confirmados • " + notDelivered + " não entregues")
-            val totalJourneyMeters = closings.sumOf { it.optDouble("distanceMeters", 0.0).takeIf { value -> value.isFinite() && value > 0.0 } ?: 0.0 }
-            val distanceDays = closings.count { it.optDouble("distanceMeters", 0.0) > 0.0 }
+            val totalJourneyMeters = closings.filter { it.optBoolean("distanceComplete", false) }.sumOf { it.optDouble("distanceMeters", 0.0).takeIf { value -> value.isFinite() && value > 0.0 } ?: 0.0 }
+            val distanceDays = closings.count { it.optBoolean("distanceComplete", false) && it.optDouble("distanceMeters", 0.0) > 0.0 }
             val allVisitKeys = (deliveries + fixed + casual + quick).map { row ->
                 row.optString("stopKey").ifBlank { row.optString("address") + "|" + row.optString("number") }
             }.filter { it.isNotBlank() }.distinct().size
@@ -1463,7 +1463,7 @@ class MainActivity : Activity() {
         val closingHistory = JSONArray(prefs.getString("daily_closings", "[]"))
         val journeyClosings = (0 until closingHistory.length()).mapNotNull { closingHistory.optJSONObject(it) }
             .filter { it.optString("routeId") == routeId && it.optLong("closedAt") >= cutoff }
-        val totalJourneyMeters = journeyClosings.sumOf { it.optDouble("distanceMeters", 0.0).takeIf { value -> value.isFinite() && value > 0.0 } ?: 0.0 }
+        val totalJourneyMeters = journeyClosings.filter { it.optBoolean("distanceComplete", false) }.sumOf { it.optDouble("distanceMeters", 0.0).takeIf { value -> value.isFinite() && value > 0.0 } ?: 0.0 }
         val d = (0 until deliveryHistory.length()).mapNotNull { deliveryHistory.optJSONObject(it) }
             .filter { it.optString("routeId") == routeId && it.optLong("confirmedAt") >= cutoff }
         val f = (0 until fixedHistory.length()).mapNotNull { fixedHistory.optJSONObject(it) }
@@ -1858,7 +1858,7 @@ class MainActivity : Activity() {
             .put("dayKey", fixedStopDayKey()).put("loadId", currentDailyLoadId())
             .put("closedAt", now).put("journeyStartedAt", journeyStartedAt)
             .put("distanceMeters", journeyMeters).put("gpsSampleCount", journeySamples.size)
-            .put("baseConfigured", baseConfigured).put("quickOperationCount", todayQuick.size)
+            .put("baseConfigured", baseConfigured).put("distanceComplete", baseConfigured).put("quickOperationCount", todayQuick.size)
             .put("fixedCollectionVisits", fixedCount)
             .put("mailbagsDelivered", todayQuick.filter { it.optString("operation") == "Malote entregue" }.sumOf { it.optInt("quantity", 0).coerceAtLeast(0) })
             .put("mailbagsCollected", todayQuick.filter { it.optString("operation") == "Malote recebido" }.sumOf { it.optInt("quantity", 0).coerceAtLeast(0) })
