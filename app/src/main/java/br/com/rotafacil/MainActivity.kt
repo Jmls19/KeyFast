@@ -122,6 +122,17 @@ class MainActivity : Activity() {
     private val primaryTextColor: Int get() = if (darkTheme) Color.rgb(245, 247, 252) else ink
     private val secondaryTextColor: Int get() = if (darkTheme) Color.rgb(169, 183, 205) else muted
     private fun dialogContext(): android.content.Context = android.view.ContextThemeWrapper(this, if (darkTheme) android.R.style.Theme_Material else android.R.style.Theme_Material_Light)
+
+    private fun anchorDialogToAppColumn(dialog: android.app.Dialog) {
+        val window = dialog.window ?: return
+        if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) {
+            window.setGravity(Gravity.RIGHT or Gravity.CENTER_VERTICAL)
+            window.setLayout((resources.displayMetrics.widthPixels * 0.70f).toInt(), -2)
+        } else {
+            window.setGravity(Gravity.CENTER)
+            window.setLayout((resources.displayMetrics.widthPixels * 0.92f).toInt(), -2)
+        }
+    }
     private lateinit var root: LinearLayout
     private lateinit var content: LinearLayout
     private lateinit var fixedHeader: LinearLayout
@@ -1564,7 +1575,7 @@ class MainActivity : Activity() {
         dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
         dialog.show()
         dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
-        dialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.90f).toInt(), -2)
+        anchorDialogToAppColumn(dialog)
     }
 
     private fun showSettingsDialog() {
@@ -3242,7 +3253,7 @@ class MainActivity : Activity() {
         box.addView(ScrollView(this).apply{addView(list)},LinearLayout.LayoutParams(-1,0,1f))
         box.addView(modernButton("Fechar",{dialog.dismiss()}),LinearLayout.LayoutParams(-1,dp(42)))
         dialog.setContentView(box);dialog.show();dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
-        dialog.window?.setLayout((resources.displayMetrics.widthPixels*.88f).toInt(),(resources.displayMetrics.heightPixels*.72f).toInt())
+        anchorDialogToAppColumn(dialog)
     }
 
     private fun showLoadMenu() {
