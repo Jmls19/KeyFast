@@ -3071,7 +3071,7 @@ class MainActivity : Activity() {
                         details.addView(label("A partir de ${stop.startTime}", 10f, secondaryTextColor).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
                         card.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
                         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-                        // Ordem padronizada: azul, vermelho, laranja e verde.
+                        // Cartões mantêm somente navegar, excluir e coordenadas.
                         actions.addView(actionIconButton("navigate", navy) { navigateToFixedStop(stop) },
                             LinearLayout.LayoutParams(dp(30), dp(30)).apply { leftMargin = dp(2); rightMargin = dp(2) })
                         actions.addView(actionIconButton("delete", Color.rgb(190, 45, 45)) {
@@ -3090,12 +3090,8 @@ class MainActivity : Activity() {
                                 "fixed:" + stop.id
                             )
                         }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { leftMargin = dp(2); rightMargin = dp(2) })
-                        actions.addView(actionIconButton("confirm", Color.rgb(16, 164, 55)) {
-                            val route = selected
-                            if (route == null) Toast.makeText(this, "Selecione um roteiro.", Toast.LENGTH_SHORT).show()
-                            else confirmFixedStop(stop, route, false)
-                        }, LinearLayout.LayoutParams(dp(34), dp(34)).apply { leftMargin = dp(2); rightMargin = dp(2) })
                         card.addView(actions)
+                        card.setOnClickListener { showStopResultDialog(emptyList(), selected, stop) }
                         card.minimumHeight = dp(60)
                         content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
                     }
@@ -3165,7 +3161,7 @@ class MainActivity : Activity() {
                                 orientation = LinearLayout.HORIZONTAL
                                 gravity = Gravity.CENTER
                             }
-                            // Ordem padronizada: azul, vermelho, laranja e verde.
+                            // Cartões mantêm somente navegar, excluir e coordenadas.
                             actions.addView(actionIconButton("navigate", navy) { navigateToStop(items) },
                                 LinearLayout.LayoutParams(dp(30), dp(30)).apply { leftMargin = dp(2); rightMargin = dp(2) })
                             actions.addView(actionIconButton("delete", Color.rgb(190, 45, 45)) {
@@ -3182,11 +3178,6 @@ class MainActivity : Activity() {
                                     deliveryKey
                                 )
                             }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { leftMargin = dp(2); rightMargin = dp(2) })
-                            actions.addView(actionIconButton("confirm", Color.rgb(16, 164, 55)) {
-                                val route = selected
-                                if (route == null) Toast.makeText(this, "Selecione uma rota.", Toast.LENGTH_SHORT).show()
-                                else confirmStop(items, route, false)
-                            }, LinearLayout.LayoutParams(dp(34), dp(34)).apply { leftMargin = dp(2); rightMargin = dp(2) })
 
                             val infoAndActions = LinearLayout(this).apply {
                                 orientation = LinearLayout.HORIZONTAL
@@ -3198,6 +3189,7 @@ class MainActivity : Activity() {
                             }, LinearLayout.LayoutParams(dp(1), dp(32)).apply { rightMargin = dp(3) })
                             infoAndActions.addView(actions)
                             card.addView(infoAndActions)
+                            card.setOnClickListener { showStopResultDialog(items, selected, null) }
                             card.minimumHeight = dp(60)
                             content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
                         }
@@ -3447,6 +3439,64 @@ class MainActivity : Activity() {
         }
         populateList()
         dialog.show()
+    }
+
+    private fun showStopResultDialog(items: List<Delivery>, route: RoutePlan?, fixedStop: FixedStop?) {
+        if (route == null) {
+            Toast.makeText(this, "Selecione uma rota.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val isCollection = fixedStop != null
+        val address = if (isCollection) {
+            listOf(fixedStop!!.address, fixedStop.number).filter { it.isNotBlank() }.joinToString(", ")
+        } else {
+            items.firstOrNull()?.let { listOf(it.address, it.number).filter { part -> part.isNotBlank() }.joinToString(", ") }.orEmpty()
+        }
+        val choices = if (isCollection)
+            arrayOf("Coleta realizada", "Coleta não realizada", "Adiar tentativa")
+        else
+            arrayOf("Entrega realizada", "Não entregue", "Adiar tentativa")
+        AlertDialog.Builder(dialogContext())
+            .setTitle("Registrar resultado")
+            .setMessage(address)
+            .setItems(choices) { _, which ->
+                when (which) {
+                    0 -> if (isCollection) confirmFixedStop(fixedStop!!, route, false) else confirmStop(items, route, false)
+                    1 -> {
+                        val reasons = if (isCollection)
+                            arrayOf("Ponto fechado", "Responsável ausente", "Coleta recusada", "Outro motivo")
+                        else
+                            arrayOf("Destinatário ausente", "Endereço não localizado", "Recusa do recebimento", "Estabelecimento fechado", "Outro motivo")
+                        AlertDialog.Builder(dialogContext())
+                            .setTitle(if (isCollection) "Motivo da coleta não realizada" else "Motivo da não entrega")
+                            .setItems(reasons) { _, reasonIndex ->
+                                val reason = reasons[reasonIndex]
+                                if (isCollection) {
+                                    val history = JSONArray(prefs.getString("fixed_stop_occurrences", "[]"))
+                                    history.put(JSONObject()
+                                        .put("fixedStopId", fixedStop!!.id)
+                                        .put("routeId", route.id)
+                                        .put("address", address)
+                                        .put("outcome", "not_collected")
+                                        .put("reason", reason)
+                                        .put("occurredAt", System.currentTimeMillis())
+                                        .put("dayKey", fixedStopDayKey()))
+                                    prefs.edit().putString("fixed_stop_occurrences", history.toString()).apply()
+                                    excludeFixedStopFromToday(fixedStop)
+                                    render()
+                                    Toast.makeText(this, "Coleta não realizada registrada", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    items.forEach { item -> confirmDelivery(item, route, false, null, false, false, reason) }
+                                    render()
+                                    Toast.makeText(this, "Não entregue registrado", Toast.LENGTH_SHORT).show()
+                                }
+                            }.show()
+                    }
+                    2 -> Toast.makeText(this, "Tentativa adiada. A parada permanece na lista.", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
     }
 
     private fun confirmStop(items: List<Delivery>, route: RoutePlan, replaceExistingCoordinates: Boolean = false) {
@@ -3922,7 +3972,7 @@ class MainActivity : Activity() {
         render()
     }
 
-    private fun confirmDelivery(item: Delivery, route: RoutePlan, delivered: Boolean = true, freshLocation: android.location.Location?, replaceExistingCoordinates: Boolean = false, showMessages: Boolean = true) {
+    private fun confirmDelivery(item: Delivery, route: RoutePlan, delivered: Boolean = true, freshLocation: android.location.Location?, replaceExistingCoordinates: Boolean = false, showMessages: Boolean = true, outcomeReason: String = "") {
         // A confirmação aprende a posição GPS somente quando ainda não existe
         // coordenada marcada para este endereço; referências conhecidas são imutáveis.
         val confirmations = JSONArray(prefs.getString("delivery_confirmations", "[]"))
@@ -3985,6 +4035,7 @@ class MainActivity : Activity() {
             .put("cep", item.cep)
             .put("confirmedAt", System.currentTimeMillis())
             .put("outcome", if (delivered) "delivered" else "not_delivered")
+            .put("reason", outcomeReason)
             .put("coordinatesReplacedByUser", replaceExistingCoordinates && alreadyKnownPoint != null && confirmationFix != null)
             .put("referenceStart", route.startStreet + ", " + route.startNumber + ", " + route.startCep)
             .put("referenceEnd", route.endStreet + ", " + route.endNumber + ", " + route.endCep)
