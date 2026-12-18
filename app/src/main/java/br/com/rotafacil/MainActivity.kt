@@ -1842,7 +1842,7 @@ class MainActivity : Activity() {
         val fixedToday = JSONArray(prefs.getString("fixed_stop_confirmations", "[]"))
         val fixedCount = (0 until fixedToday.length()).mapNotNull { fixedToday.optJSONObject(it) }
             .count { it.optString("routeId") == routeId && it.optString("dayKey") == fixedStopDayKey() }
-        val journeyKey = "journey_started_" + routeId + "_" + fixedStopDayKey()
+        val journeyKey = "journey_started_" + routeId
         val journeyStartedAt = prefs.getLong(journeyKey, 0L)
         val gpsHistory = JSONArray(prefs.getString("gps_observations", "[]"))
         val journeySamples = (0 until gpsHistory.length()).mapNotNull { gpsHistory.optJSONObject(it) }
@@ -4198,7 +4198,7 @@ class MainActivity : Activity() {
         val loc = runCatching { manager.getProviders(true).mapNotNull { p -> runCatching { manager.getLastKnownLocation(p) }.getOrNull() }.maxByOrNull { it.time } }.getOrNull()
         if (loc == null) { Toast.makeText(this, "GPS sem posição recente. Ative a localização e tente novamente.", Toast.LENGTH_LONG).show(); return }
         activeRoute = route
-        val journeyKey = "journey_started_" + route.id + "_" + fixedStopDayKey()
+        val journeyKey = "journey_started_" + route.id
         if (prefs.getLong(journeyKey, 0L) <= 0L) {
             prefs.edit().putLong(journeyKey, System.currentTimeMillis()).apply()
         }
