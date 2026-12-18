@@ -193,6 +193,7 @@ class MainActivity : Activity() {
             if (routeId != selectedRouteId) return
             updateLiveGpsHeader(routeId)
             updateLiveMap(routeId)
+            maybeFinishJourneyAtBase(routeId)
         }
     }
     @Volatile private var distanceLookupRunning = false
@@ -1865,7 +1866,8 @@ class MainActivity : Activity() {
             .put("casualCollections", todayQuick.filter { it.optString("operation") == "Logística Reversa (recebimento de objetos)" }.sumOf { it.optInt("quantity", 0).coerceAtLeast(0) })
             .put("casualCollectionPoints", todayQuick.filter { it.optString("listedAddress") == "false" }.map { it.optString("stopKey") }.filter { it.isNotBlank() }.distinct().size)
         history.put(closing)
-        prefs.edit().putString("daily_closings", history.toString()).remove(journeyKey).apply()
+        prefs.edit().putString("daily_closings", history.toString()).remove(journeyKey)
+            .remove("awaiting_base_return_route_id").apply()
         stopGpsLearning()
         deliveries.clear()
         stopOrder.clear()
@@ -1884,8 +1886,34 @@ class MainActivity : Activity() {
         val key = "daily_closing_prompted_" + route.id + "_" + loadId
         if (prefs.getBoolean(key, false)) return
         prefs.edit().putBoolean(key, true).apply()
-        content.post { finishCurrentRoute() }
+        val baseConfigured = prefs.contains("base_lat") && prefs.contains("base_lon")
+        if (baseConfigured) {
+            prefs.edit().putString("awaiting_base_return_route_id", route.id).apply()
+            Toast.makeText(this, "Todas as visitas concluídas. Retorne à base para encerrar a jornada e registrar a quilometragem completa.", Toast.LENGTH_LONG).show()
+            maybeFinishJourneyAtBase(route.id)
+        } else {
+            content.post { finishCurrentRoute() }
+        }
     }
+
+    private fun maybeFinishJourneyAtBase(routeId: String) {
+        if (prefs.getString("awaiting_base_return_route_id", null) != routeId) return
+        val route = routes.firstOrNull { it.id == routeId } ?: return
+        if (deliveries.any { !it.completed } || fixedStops.any { it.routeId == routeId && !isFixedStopConfirmed(it) }) return
+        val latitude = if (prefs.contains("base_lat")) prefs.getFloat("base_lat", 0f).toDouble() else return
+        val longitude = if (prefs.contains("base_lon")) prefs.getFloat("base_lon", 0f).toDouble() else return
+        val location = latestLiveGpsLocation(routeId) ?: return
+        val distance = android.location.Location("base").apply {
+            this.latitude = latitude
+            this.longitude = longitude
+        }.distanceTo(location)
+        val allowedRadius = maxOf(100f, (if (location.hasAccuracy()) location.accuracy * 2f else 100f).coerceAtMost(250f))
+        if (distance <= allowedRadius) {
+            prefs.edit().remove("awaiting_base_return_route_id").apply()
+            content.post { finishCurrentRoute() }
+        }
+    }
+
     private fun manageFixedStops(routeId: String? = selectedRouteId) {
         showStyledMenu("Pontos de coleta", listOf("Adicionar", "Editar", "Excluir")) { action ->
             if (action == 0) {
