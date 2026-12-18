@@ -227,7 +227,7 @@ class FloatingWindowService : Service() {
                 val address = abbreviateStreet(fixed.optString("address"))
                 val number = fixed.optString("number").ifBlank { "S/N" }
                 details.addView(label(fixed.optString("name").ifBlank { "Ponto de coleta" }, 11f, Color.WHITE, true).apply { maxLines = 1 })
-                details.addView(label("$address, $number", 10f, Color.rgb(190, 211, 232)).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+                details.addView(label("$address, $number • a partir de ${fixed.optString("startTime", "12:00")}", 10f, Color.rgb(190, 211, 232)).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
                 card.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
                 val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
                 buttons.addView(actionButton("confirm", green, "Confirmar coleta") {
