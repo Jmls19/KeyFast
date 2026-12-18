@@ -1647,7 +1647,7 @@ class MainActivity : Activity() {
                     Toast.makeText(this, "Não há pontos de coleta cadastrados.", Toast.LENGTH_SHORT).show()
                     return@showStyledMenu
                 }
-                val entries = current.map { "${it.name} • a partir das 12h" }.toTypedArray()
+                val entries = current.map { "${it.name} • a partir das ${it.startTime}" }.toTypedArray()
                 AlertDialog.Builder(dialogContext())
                     .setTitle(if (action == 1) "Editar ponto de coleta" else "Excluir ponto de coleta")
                     .setItems(entries) { _, which ->
@@ -1854,15 +1854,31 @@ class MainActivity : Activity() {
         val address = EditText(this).apply { hint = "Logradouro"; setText(existing?.address ?: "") }
         val number = EditText(this).apply { hint = "Número"; setText(existing?.number ?: "") }
         val cep = EditText(this).apply { hint = "CEP"; setText(existing?.cep ?: ""); inputType = 2 }
-        val mapButton = modernButton("⌖  Escolher no Google Maps", { launchGoogleMapsPicker("Ponto de coleta", existing?.let { stopCoordinates["fixed:" + it.id] }, "fixed:" + (existing?.id ?: pendingNewDailyPointId)) }, true)
-        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(6), dp(18), 0); addView(name); addView(address); addView(number); addView(cep); addView(mapButton); addView(label("DISPONÍVEL PARA ATENDIMENTO A PARTIR DAS 12H", 11f, blue, true)) }
+        var selectedStartTime = existing?.startTime?.takeIf { Regex("^([01]\\d|2[0-3]):[0-5]\\d$").matches(it) } ?: "12:00"
+        val timeButton = modernButton("⏱  Liberado a partir de $selectedStartTime", {
+            val parts = selectedStartTime.split(":")
+            android.app.TimePickerDialog(this, { _, hour, minute ->
+                selectedStartTime = String.format(Locale.ROOT, "%02d:%02d", hour, minute)
+                timeButton.text = "⏱  Liberado a partir de $selectedStartTime"
+            }, parts[0].toInt(), parts[1].toInt(), true).show()
+        }, true)
+        val mapButton = modernButton("⌖  Escolher no Google Maps", { launchGoogleMapsPicker("Ponto de coleta", existing?.let { stopCoordinates["fixed:" + it.id] }, "fixed:" + (existing?.id ?: pendingNewDailyPointId)) }, false)
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(6), dp(18), 0)
+            addView(name); addView(address); addView(number); addView(cep)
+            addView(label("HORÁRIO DE LIBERAÇÃO", 11f, blue, true))
+            addView(timeButton, LinearLayout.LayoutParams(-1, dp(44)).apply { bottomMargin = dp(6) })
+            addView(label("O horário também orienta o melhor momento de passar pelo corredor viário e atender as entregas próximas.", 11f, secondaryTextColor))
+            addView(mapButton)
+        }
         AlertDialog.Builder(dialogContext()).setTitle(if (existing == null) "Novo ponto de coleta" else "Editar ponto de coleta").setView(form)
             .setNegativeButton("Cancelar", null).setPositiveButton("Salvar") { _, _ ->
                 if (routeId.isNullOrBlank()) { Toast.makeText(this, "Selecione uma rota para cadastrar o ponto de coleta.", Toast.LENGTH_LONG).show(); return@setPositiveButton }
                 if (name.text.isBlank() || address.text.isBlank() || number.text.isBlank()) {
                     Toast.makeText(this, "Informe nome, endereço e número.", Toast.LENGTH_LONG).show(); return@setPositiveButton
                 }
-                val item = FixedStop(existing?.id ?: pendingNewDailyPointId, routeId.orEmpty(), name.text.toString().trim(), address.text.toString().trim(), number.text.toString().trim(), cep.text.toString().trim(), "12:00", "23:59")
+                val item = FixedStop(existing?.id ?: pendingNewDailyPointId, routeId.orEmpty(), name.text.toString().trim(), address.text.toString().trim(), number.text.toString().trim(), cep.text.toString().trim(), selectedStartTime, existing?.endTime ?: "23:59")
                 fixedStops.removeAll { it.id == item.id }; fixedStops.add(item); saveData(); render()
             }.show()
     }
@@ -2392,7 +2408,14 @@ class MainActivity : Activity() {
                     return (outsideTolerance * 0.20 * confidence).coerceAtMost(18.0)
                 }
 
-                val DAILY_STOP_EARLIEST_MINUTE = 12 * 60
+                fun fixedStopEarliestMinute(stop: FixedStop): Double {
+                    val parts = stop.startTime.split(":")
+                    val hour = parts.getOrNull(0)?.toIntOrNull()
+                    val minute = parts.getOrNull(1)?.toIntOrNull()
+                    return if (hour != null && minute != null && hour in 0..23 && minute in 0..59) {
+                        hour * 60.0 + minute
+                    } else 12 * 60.0
+                }
 
                 // Zonas locais: agrupamento geográfico inicial de 200 m.
                 fun directMeters(a: Pair<Double, Double>, b: Pair<Double, Double>): Double {
@@ -2444,9 +2467,8 @@ class MainActivity : Activity() {
                     }
                 }
 
-                // Pontos diários não criam mais micro-regiões nem puxam entregas
-                // próximas para uma janela fixa. São paradas normais do percurso,
-                // com a única restrição de atendimento a partir das 12h.
+                // Pontos de coleta mantêm o agrupamento com entregas próximas;
+                // cada um respeita seu próprio horário de liberação.
                 val regionOf = IntArray(nodes.size) { regionRoot(it) }
                 val initialRegion = nodes.indices.minByOrNull { directMeters(originPoint, nodes[it].point) }
                     ?.let { regionOf[it] }
@@ -2489,11 +2511,11 @@ class MainActivity : Activity() {
                             habitualPenalty += habitualTimePenalty(nodeIndex, clock)
                         }
                         if (fixed != null) {
-                            // Ponto diário pode ser encaixado livremente, mas nunca antes das 12h.
-                            val waitUntilNoon = (12 * 60.0 - clock).coerceAtLeast(0.0)
-                            waiting += waitUntilNoon
-                            elapsed += waitUntilNoon
-                            clock += waitUntilNoon
+                            // Aguarda somente até o horário configurado para este ponto.
+                            val waitUntilStart = (fixedStopEarliestMinute(fixed) - clock).coerceAtLeast(0.0)
+                            waiting += waitUntilStart
+                            elapsed += waitUntilStart
+                            clock += waitUntilStart
                             val serviceMinutes = cachedServiceMinutes(nodeIndex, 10.0)
                             elapsed += serviceMinutes
                             clock += serviceMinutes
@@ -2692,9 +2714,9 @@ class MainActivity : Activity() {
                         val fixed = nodes[idx].fixed
                         var score = travelMinutes + habitualTimePenalty(idx, clockEstimate + travelMinutes)
                         if (fixed != null) {
-                            // Favorece encaixar o ponto diário após o meio-dia, sem
-                            // impor horário final ou janela antiga cadastrada.
-                            score += (DAILY_STOP_EARLIEST_MINUTE.toDouble() - (clockEstimate + travelMinutes)).coerceAtLeast(0.0) * 0.75
+                            // Favorece chegar ao ponto no horário configurado, aproveitando
+                            // as entregas próximas antes de acessar o corredor.
+                            score += (fixedStopEarliestMinute(fixed) - (clockEstimate + travelMinutes)).coerceAtLeast(0.0) * 0.75
                         }
 
                         // Termina a zona atual se o custo adicional estimado ficar dentro
@@ -2726,7 +2748,7 @@ class MainActivity : Activity() {
                     clockEstimate += travelMinutes
                     val fixed = nodes[next].fixed
                     if (fixed != null) {
-                        clockEstimate = maxOf(clockEstimate, DAILY_STOP_EARLIEST_MINUTE.toDouble()) + learnedServiceMinutes(route.id, nodes[next].key, 10.0)
+                        clockEstimate = maxOf(clockEstimate, fixedStopEarliestMinute(fixed)) + learnedServiceMinutes(route.id, nodes[next].key, 10.0)
                     } else clockEstimate += learnedServiceMinutes(route.id, nodes[next].key, 5.0)
                     order.add(next)
                     remaining.remove(next)
@@ -2974,7 +2996,7 @@ class MainActivity : Activity() {
                         }
                         details.addView(fixedAddressLine)
                         details.addView(label((if (stop.cep.isNotBlank()) stop.cep + " / " else "") + stop.name, 12f, navy, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
-                        details.addView(label("A partir das 12h", 10f, secondaryTextColor).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+                        details.addView(label("A partir de ${stop.startTime}", 10f, secondaryTextColor).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
                         card.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
                         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
                         actions.addView(actionIconButton("navigate", navy) { navigateToFixedStop(stop) },
@@ -3254,7 +3276,7 @@ class MainActivity : Activity() {
                             background = rounded(if (darkTheme) cardColor else Color.rgb(255, 249, 232), 12)
                         }
                         card.addView(label("${index + 1}. PARADA DIÁRIA • ${stop.name}", 12f, navy, true))
-                        card.addView(label("A partir das 12h • ${stop.address}, ${stop.number}", 10f, ink))
+                        card.addView(label("A partir de ${stop.startTime} • ${stop.address}, ${stop.number}", 10f, ink))
                         if (stop.cep.isNotBlank()) card.addView(label("CEP ${stop.cep}", 9f, muted))
                         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
                         actions.addView(actionIconButton("navigate", navy) { navigateToFixedStop(stop) },
