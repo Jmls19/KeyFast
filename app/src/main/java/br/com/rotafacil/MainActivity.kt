@@ -3707,51 +3707,87 @@ class MainActivity : Activity() {
         } else {
             items.firstOrNull()?.let { listOf(it.address, it.number).filter { part -> part.isNotBlank() }.joinToString(", ") }.orEmpty()
         }
-        val choices = if (isCollection)
-            arrayOf("Coleta realizada", "Coleta não realizada", "Adiar tentativa")
-        else
-            arrayOf("Entrega realizada", "Não entregue", "Adiar tentativa")
-        AlertDialog.Builder(dialogContext())
-            .setTitle("Registrar resultado")
-            .setMessage(address)
-            .setItems(choices) { _, which ->
-                when (which) {
-                    0 -> if (isCollection) confirmFixedStop(fixedStop!!, route, false) else confirmStop(items, route, false)
-                    1 -> {
-                        val reasons = if (isCollection)
-                            arrayOf("Ponto fechado", "Responsável ausente", "Coleta recusada", "Outro motivo")
-                        else
-                            arrayOf("Destinatário ausente", "Endereço não localizado", "Recusa do recebimento", "Estabelecimento fechado", "Outro motivo")
-                        AlertDialog.Builder(dialogContext())
-                            .setTitle(if (isCollection) "Motivo da coleta não realizada" else "Motivo da não entrega")
-                            .setItems(reasons) { _, reasonIndex ->
-                                val reason = reasons[reasonIndex]
-                                if (isCollection) {
-                                    val history = JSONArray(prefs.getString("fixed_stop_occurrences", "[]"))
-                                    history.put(JSONObject()
-                                        .put("fixedStopId", fixedStop!!.id)
-                                        .put("routeId", route.id)
-                                        .put("address", address)
-                                        .put("outcome", "not_collected")
-                                        .put("reason", reason)
-                                        .put("occurredAt", System.currentTimeMillis())
-                                        .put("dayKey", fixedStopDayKey()))
-                                    prefs.edit().putString("fixed_stop_occurrences", history.toString()).apply()
-                                    excludeFixedStopFromToday(fixedStop)
-                                    render()
-                                    Toast.makeText(this, "Coleta não realizada registrada", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    items.forEach { item -> confirmDelivery(item, route, false, null, false, false, reason) }
-                                    render()
-                                    Toast.makeText(this, "Não entregue registrado", Toast.LENGTH_SHORT).show()
-                                }
-                            }.show()
-                    }
-                    2 -> Toast.makeText(this, "Tentativa adiada. A parada permanece na lista.", Toast.LENGTH_SHORT).show()
+
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(8))
+            addView(label(address, 15f, textColor))
+            addView(label(
+                if (isCollection) "Selecione o resultado da coleta:" else "Selecione o resultado da visita:",
+                13f, muted
+            ).apply { setPadding(0, dp(8), 0, dp(12)) })
+        }
+
+        val dialog = AlertDialog.Builder(dialogContext())
+            .setTitle(if (isCollection) "Registrar coleta" else "Registrar visita")
+            .setView(content)
+            .setNegativeButton("Fechar", null)
+            .create()
+
+        fun addResultButton(title: String, color: Int, action: () -> Unit) {
+            val resultButton = Button(this).apply {
+                text = title
+                isAllCaps = false
+                textSize = 15f
+                setTextColor(Color.WHITE)
+                setBackgroundTintList(android.content.res.ColorStateList.valueOf(color))
+                minHeight = dp(48)
+                setOnClickListener {
+                    dialog.dismiss()
+                    action()
                 }
             }
-            .setNegativeButton("Cancelar", null)
-            .show()
+            content.addView(resultButton, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(52)
+            ).apply { bottomMargin = dp(9) })
+        }
+
+        addResultButton(
+            if (isCollection) "Confirmar coleta" else "Confirmar visita",
+            Color.rgb(22, 145, 78)
+        ) {
+            if (isCollection) confirmFixedStop(fixedStop!!, route, false)
+            else confirmStop(items, route, false)
+        }
+
+        addResultButton(
+            if (isCollection) "Coleta não realizada" else "Não entregue",
+            Color.rgb(190, 55, 62)
+        ) {
+            val reasons = if (isCollection)
+                arrayOf("Ponto fechado", "Responsável ausente", "Coleta recusada", "Outro motivo")
+            else
+                arrayOf("Destinatário ausente", "Endereço não localizado", "Recusa do recebimento", "Estabelecimento fechado", "Outro motivo")
+            AlertDialog.Builder(dialogContext())
+                .setTitle(if (isCollection) "Motivo da coleta não realizada" else "Motivo da não entrega")
+                .setItems(reasons) { _, reasonIndex ->
+                    val reason = reasons[reasonIndex]
+                    if (isCollection) {
+                        val history = JSONArray(prefs.getString("fixed_stop_occurrences", "[]"))
+                        history.put(JSONObject()
+                            .put("fixedStopId", fixedStop!!.id)
+                            .put("routeId", route.id)
+                            .put("address", address)
+                            .put("outcome", "not_collected")
+                            .put("reason", reason)
+                            .put("occurredAt", System.currentTimeMillis())
+                            .put("dayKey", fixedStopDayKey()))
+                        prefs.edit().putString("fixed_stop_occurrences", history.toString()).apply()
+                        excludeFixedStopFromToday(fixedStop)
+                        render()
+                        Toast.makeText(this, "Coleta não realizada registrada", Toast.LENGTH_SHORT).show()
+                    } else {
+                        items.forEach { item -> confirmDelivery(item, route, false, null, false, false, reason) }
+                        render()
+                        Toast.makeText(this, "Não entregue registrado", Toast.LENGTH_SHORT).show()
+                    }
+                }.show()
+        }
+
+        addResultButton("Adiar tentativa", if (darkTheme) Color.rgb(75, 83, 96) else Color.rgb(105, 116, 130)) {
+            Toast.makeText(this, "Tentativa adiada. A parada permanece na lista.", Toast.LENGTH_SHORT).show()
+        }
+        dialog.show()
     }
 
     private fun confirmStop(items: List<Delivery>, route: RoutePlan, replaceExistingCoordinates: Boolean = false) {
