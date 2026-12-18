@@ -2683,7 +2683,7 @@ class MainActivity : Activity() {
                         legSegments.add(segmentsForLeg)
                     }
                     // Não há mais "passagem antecipada" por ponto diário:
-                    // ele não possui janela marcada, apenas o limite mínimo de 12h.
+                    // cada ponto respeita seu próprio horário mínimo de liberação.
                     return RoadPattern(repeated, 0)
                 }
 
