@@ -754,8 +754,22 @@ class MainActivity : Activity() {
 
     private fun showDestinationOnLiveMap(lat: Double, lon: Double, title: String) {
         if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) return
-        if (prefs.getBoolean("external_navigation_mode", false)) launchExternalNavigation(lat, lon)
-        else runOnUiThread { nativeRouteMap?.showDestination(lat, lon, title) }
+        if (prefs.getBoolean("external_navigation_mode", false)) {
+            // Apenas atualiza o ponto no navegador escolhido; não inicia a navegação.
+            val packageName = prefs.getString("external_navigation_package", null)
+            val uri = when (packageName) {
+                "com.google.android.apps.maps" -> Uri.parse("geo:$lat,$lon?q=$lat,$lon(${Uri.encode(title)})")
+                "com.waze" -> Uri.parse("https://waze.com/ul?ll=$lat,$lon")
+                else -> Uri.parse("geo:$lat,$lon?q=$lat,$lon")
+            }
+            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                if (!packageName.isNullOrBlank()) setPackage(packageName)
+                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            runCatching { startActivity(intent) }.onFailure {
+                Toast.makeText(this, "Não consegui atualizar o destino no navegador selecionado.", Toast.LENGTH_LONG).show()
+            }
+        } else runOnUiThread { nativeRouteMap?.showDestination(lat, lon, title) }
     }
 
     private fun beginMapCoordinateCapture(key: String, address: String, number: String, cep: String) {
@@ -1008,7 +1022,9 @@ class MainActivity : Activity() {
         loadSavedStopCoordinates()
         stopCoordinates[key] = lat to lon
         persistStopCoordinates()
-        prefs.edit().remove("pending_google_coordinate_key").apply()
+        val manualKeys = prefs.getStringSet("manual_coordinate_keys", emptySet())?.toMutableSet() ?: mutableSetOf()
+        manualKeys.add(key)
+        prefs.edit().putStringSet("manual_coordinate_keys", manualKeys).remove("pending_google_coordinate_key").apply()
         Toast.makeText(this, "Coordenadas gravadas no ponto selecionado.", Toast.LENGTH_LONG).show()
         render()
     }
@@ -3020,7 +3036,11 @@ class MainActivity : Activity() {
                             else confirmFixedStop(stop, route, false)
                         }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { leftMargin = dp(2); rightMargin = dp(2) })
                         actions.addView(actionIconButton("edit", Color.rgb(190, 125, 20)) {
-                            beginMapCoordinateCapture("fixed:" + stop.id, stop.address, stop.number, stop.cep)
+                            launchGoogleMapsPicker(
+                                listOf(stop.address, stop.number).filter { it.isNotBlank() }.joinToString(", "),
+                                stopCoordinates["fixed:" + stop.id],
+                                "fixed:" + stop.id
+                            )
                         }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { leftMargin = dp(2); rightMargin = dp(2) })
                         actions.addView(actionIconButton("delete", Color.rgb(190, 45, 45)) {
                             AlertDialog.Builder(dialogContext())
@@ -3117,7 +3137,11 @@ class MainActivity : Activity() {
                                 else confirmStop(items, route, false)
                             }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { leftMargin = dp(2); rightMargin = dp(2) })
                             actions.addView(actionIconButton("edit", Color.rgb(190, 125, 20)) {
-                                beginMapCoordinateCapture(deliveryKey, first.address, first.number, first.cep)
+                                launchGoogleMapsPicker(
+                                    listOf(first.address, first.number).filter { it.isNotBlank() }.joinToString(", "),
+                                    stopCoordinates[deliveryKey],
+                                    deliveryKey
+                                )
                             }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { leftMargin = dp(2); rightMargin = dp(2) })
 
                             val infoAndActions = LinearLayout(this).apply {
@@ -3914,15 +3938,12 @@ class MainActivity : Activity() {
         activeRoute = route
         selectedRouteId = route.id
         render()
-        Toast.makeText(
-            this,
-            "Entrega confirmada. " +
-                (if (replaceExistingCoordinates && alreadyKnownPoint != null && confirmationFix != null) "Coordenada substituída por solicitação."
-                else if (alreadyKnownPoint != null) "A coordenada já cadastrada foi preservada."
-                else if (confirmationFix != null) "Coordenada GPS aprendida e salva."
-                else "GPS sem precisão recente para aprender a coordenada; o endereço foi mantido."),
-            Toast.LENGTH_LONG
-        ).show()
+        Toast.makeText(this, "Visita Confirmada", Toast.LENGTH_SHORT).show()
+        if (alreadyKnownPoint == null && confirmationFix != null) {
+            Handler(Looper.getMainLooper()).postDelayed({
+                Toast.makeText(this, "Nova Coordenada Recebida", Toast.LENGTH_LONG).show()
+            }, 1100L)
+        }
     }
 
     private fun openGoogleRoute(route: RoutePlan, loc: android.location.Location) {
