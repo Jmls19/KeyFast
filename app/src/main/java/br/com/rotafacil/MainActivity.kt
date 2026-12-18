@@ -1680,12 +1680,72 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Selecione uma rota primeiro.", Toast.LENGTH_SHORT).show()
             return
         }
+        if (operation == "Objeto simples" || operation == "Logística Reversa (recebimento de objetos)") {
+            requestQuickOperationExtraAndQuantity(operation, routeId)
+            return
+        }
         AlertDialog.Builder(dialogContext())
             .setTitle(operation)
             .setItems(arrayOf("Atendimento em endereço listado", "Atendimento em endereço não listado")) { _, choice ->
                 if (choice == 0) chooseListedQuickOperationAddress(operation, routeId)
                 else enterUnlistedQuickOperationAddress(operation, routeId)
             }.setNegativeButton("Cancelar", null).show()
+    }
+
+    private fun requestQuickOperationExtraAndQuantity(operation: String, routeId: String) {
+        AlertDialog.Builder(dialogContext())
+            .setTitle(operation)
+            .setMessage("Foi uma parada extra?")
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Sim") { _, _ -> requestQuickOperationQuantityWithoutAddress(operation, routeId, true) }
+            .setNeutralButton("Não") { _, _ -> requestQuickOperationQuantityWithoutAddress(operation, routeId, false) }
+            .show()
+    }
+
+    private fun requestQuickOperationQuantityWithoutAddress(operation: String, routeId: String, extraStop: Boolean) {
+        val quantity = EditText(this).apply {
+            hint = "Quantidade de objetos"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setText("1")
+        }
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(label(if (extraStop) "Parada extra" else "Parte de um atendimento da rota", 13f, secondaryTextColor))
+            addView(quantity)
+        }
+        AlertDialog.Builder(dialogContext()).setTitle(operation).setView(form)
+            .setNegativeButton("Cancelar", null).setPositiveButton("Registrar", null).create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val amount = quantity.text.toString().toIntOrNull()
+                        if (amount == null || amount < 0) {
+                            quantity.error = "Informe uma quantidade válida."
+                            return@setOnClickListener
+                        }
+                        val now = System.currentTimeMillis()
+                        val day = java.text.SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(Date(now))
+                        val stopKey = if (extraStop) "extra:$now" else "included:$operation:$day"
+                        val location = currentDeviceLocation()?.takeIf {
+                            now - it.time in 0..60000L && it.hasAccuracy() && it.accuracy <= 100f
+                        }
+                        val history = JSONArray(prefs.getString("quick_operation_history", "[]"))
+                        val row = JSONObject().put("routeId", routeId)
+                            .put("routeName", routes.firstOrNull { it.id == routeId }?.name ?: "Rota")
+                            .put("operation", operation).put("quantity", amount)
+                            .put("address", "").put("stopKey", stopKey)
+                            .put("listedAddress", !extraStop).put("extraStop", extraStop)
+                            .put("confirmedAt", now)
+                        if (location != null) row.put("latitude", location.latitude)
+                            .put("longitude", location.longitude).put("accuracy", location.accuracy)
+                        history.put(row)
+                        prefs.edit().putString("quick_operation_history", history.toString()).apply()
+                        dialog.dismiss()
+                        Toast.makeText(this, "$operation registrado.", Toast.LENGTH_LONG).show()
+                        render()
+                    }
+                }
+            }.show()
     }
 
     private fun chooseListedQuickOperationAddress(operation: String, routeId: String) {
@@ -1864,7 +1924,7 @@ class MainActivity : Activity() {
             .put("mailbagsCollected", todayQuick.filter { it.optString("operation") == "Malote recebido" }.sumOf { it.optInt("quantity", 0).coerceAtLeast(0) })
             .put("mailbagPoints", todayQuick.filter { it.optString("operation") == "Malote entregue" || it.optString("operation") == "Malote recebido" }.map { it.optString("stopKey") }.filter { it.isNotBlank() }.distinct().size)
             .put("casualCollections", todayQuick.filter { it.optString("operation") == "Logística Reversa (recebimento de objetos)" }.sumOf { it.optInt("quantity", 0).coerceAtLeast(0) })
-            .put("casualCollectionPoints", todayQuick.filter { it.optString("listedAddress") == "false" }.map { it.optString("stopKey") }.filter { it.isNotBlank() }.distinct().size)
+            .put("casualCollectionPoints", todayQuick.filter { it.optString("operation") == "Logística Reversa (recebimento de objetos)" && (it.optBoolean("extraStop", it.optString("listedAddress") == "false")) }.map { it.optString("stopKey") }.filter { it.isNotBlank() }.distinct().size)
         history.put(closing)
         prefs.edit().putString("daily_closings", history.toString()).remove(journeyKey)
             .remove("awaiting_base_return_route_id").apply()
