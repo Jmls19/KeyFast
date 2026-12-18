@@ -1620,7 +1620,8 @@ class MainActivity : Activity() {
         val locationEnabled=prefs.getBoolean("location_enabled",true)
         showStyledMenu("Configurações",listOf(
             "Localização: "+if(locationEnabled) "Ligada" else "Desligada",
-            "Cadastrar base",\n            "Comando de Voz",
+            "Cadastrar base",
+            "Comando de Voz",
             "Tema: "+if(darkTheme) "Escuro" else "Claro"
         )) { which ->
             when(which) {
