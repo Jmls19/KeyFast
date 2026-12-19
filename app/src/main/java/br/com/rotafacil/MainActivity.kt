@@ -1198,9 +1198,6 @@ class MainActivity : Activity() {
         if(count>0)Toast.makeText(this,"Use Atualizar lista para recalcular a sequência.",Toast.LENGTH_LONG).show()
     }
 
-ow()
-        if (count > 0) Toast.makeText(this, "Coordenadas salvas. Use Atualizar lista quando quiser recalcular a sequência.", Toast.LENGTH_LONG).show()
-    }
 
     private fun loadMapAt(location: android.location.Location) {
         nativeRouteMap?.updateVehicle(
