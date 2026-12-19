@@ -3573,24 +3573,40 @@ class MainActivity : Activity() {
                                 orientation = LinearLayout.VERTICAL
                                 setPadding(dp(36), dp(2), dp(5), 0)
                             }
-                            details.addView(label("▥  " + first.cep + "  •  " + objectCountLabel(items), 11f, ink).apply {
+                            val examples = items.firstOrNull()?.code.orEmpty()
+                            val identificationRow = LinearLayout(this).apply {
+                                orientation = LinearLayout.HORIZONTAL
+                                gravity = Gravity.CENTER_VERTICAL
+                            }
+                            identificationRow.addView(label("CEP  " + first.cep, 10f, ink, true).apply {
+                                setPadding(0, 0, dp(8), 0)
+                                maxLines = 1
+                                ellipsize = android.text.TextUtils.TruncateAt.END
+                            }, LinearLayout.LayoutParams(0, -2, 0.8f))
+                            identificationRow.addView(label("CÓDIGO  " + examples, 10f, muted, true).apply {
                                 setPadding(0, 0, 0, 0)
                                 maxLines = 1
                                 ellipsize = android.text.TextUtils.TruncateAt.END
-                            })
-                            val examples = items.firstOrNull()?.code.orEmpty()
+                                gravity = Gravity.END
+                            }, LinearLayout.LayoutParams(0, -2, 1.2f))
+                            details.addView(identificationRow)
+                            val barcodeRow = LinearLayout(this).apply {
+                                orientation = LinearLayout.HORIZONTAL
+                                gravity = Gravity.CENTER_VERTICAL
+                            }
                             if (examples.isNotBlank()) {
                                 createObjectBarcodeView(examples)?.let { barcode ->
-                                    details.addView(barcode, LinearLayout.LayoutParams(-1, dp(30)).apply {
-                                        topMargin = dp(3)
+                                    barcodeRow.addView(barcode, LinearLayout.LayoutParams(0, dp(23), 1f).apply {
+                                        topMargin = dp(2)
                                     })
                                 }
-                                details.addView(label(examples, 9f, muted).apply {
-                                    setPadding(0, 0, 0, 0)
-                                    maxLines = 1
-                                    ellipsize = android.text.TextUtils.TruncateAt.END
-                                })
                             }
+                            barcodeRow.addView(label(objectCountLabel(items), 11f, ink, true).apply {
+                                gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                                setPadding(dp(8), 0, 0, 0)
+                                maxLines = 1
+                            }, LinearLayout.LayoutParams(dp(76), dp(25)))
+                            details.addView(barcodeRow)
 
                             val actions = LinearLayout(this).apply {
                                 orientation = LinearLayout.HORIZONTAL
