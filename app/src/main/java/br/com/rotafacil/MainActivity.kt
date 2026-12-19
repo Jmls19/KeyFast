@@ -1087,27 +1087,44 @@ class MainActivity : Activity() {
     }.toList()
 
     private fun parseCoordinateRows(rows: List<List<String>>): List<ImportedCoordinateRow> {
-        if(rows.isEmpty())return emptyList()
-        fun h(v:String)=normalizeCoordinateText(v).replace(" ","")
-        val headers=rows.first().map(::h)
-        fun col(vararg names:String)=headers.indexOfFirst{it in names.map(::h)}
-        val ac=col("endereco","logradouro","rua","address","street","endereco completo")
-        val nc=col("numero","num","number"); val cc=col("cep","codigo postal","zipcode","zip")
-        val lc=col("latitude","lat"); val oc=col("longitude","lon","lng","long")
-        val headed=ac>=0&&lc>=0&&oc>=0; val data=if(headed)rows.drop(1)else rows
-        val out=mutableListOf<ImportedCoordinateRow>()
-        for(cells in data){
-            fun cell(i:Int)=cells.getOrNull(i).orEmpty().trim().trim('"')
-            val ai=if(headed)ac else 0; val li=if(headed)lc else cells.size-2; val oi=if(headed)oc else cells.size-1
-            var address=cell(ai); var number=if(headed&&nc>=0)cell(nc)else""
-            val cep=if(headed&&cc>=0)cell(cc).filter(Char::isDigit)else""
-            if(number.isBlank()){
-                val m=Regex("(?i)(?:[,;]\\s*|\\s+)(\\d{1,5}[A-Z]?|S\\s*/?\\s*N|N\\s*/?\\s*A)\\s*$").find(address)
-                if(m!=null){number=m.groupValues[1].replace(Regex("\\s+"),"").uppercase(Locale.ROOT);address=address.substring(0,m.range.first).trim().trim(',', ';','-',' ')}
+        if (rows.isEmpty()) return emptyList()
+        fun h(v: String) = normalizeCoordinateText(v).replace(" ", "")
+        val headers = rows.first().map(::h)
+        fun col(vararg names: String) = headers.indexOfFirst { it in names.map(::h) }
+        val addressCol = col("endereco", "logradouro", "rua", "address", "street", "endereco completo")
+        val numberCol = col("numero", "num", "number")
+        val cepCol = col("cep", "codigo postal", "zipcode", "zip")
+        val coordinateCol = col("coordenadas", "coordenada", "coordinates", "coordinate", "gps", "localizacao")
+        val latCol = col("latitude", "lat")
+        val lonCol = col("longitude", "lon", "lng", "long")
+        val headed = addressCol >= 0 && (coordinateCol >= 0 || (latCol >= 0 && lonCol >= 0))
+        val data = if (headed) rows.drop(1) else rows
+        val out = mutableListOf<ImportedCoordinateRow>()
+        for (cells in data) {
+            fun cell(i: Int) = cells.getOrNull(i).orEmpty().trim().trim('"')
+            val addressIndex = if (headed) addressCol else 0
+            val coordinateText = if (headed && coordinateCol >= 0) cell(coordinateCol) else ""
+            var address = cell(addressIndex)
+            var number = if (headed && numberCol >= 0) cell(numberCol) else ""
+            val cep = if (headed && cepCol >= 0) cell(cepCol).filter(Char::isDigit) else ""
+            if (number.isBlank()) {
+                val m = Regex("(?i)(?:[,;]\\s*|\\s+)(\\d{1,5}[A-Z]?|S\\s*/?\\s*N|N\\s*/?\\s*A)\\s*$").find(address)
+                if (m != null) {
+                    number = m.groupValues[1].replace(Regex("\\s+"), "").uppercase(Locale.ROOT)
+                    address = address.substring(0, m.range.first).trim().trim(',', ';', '-', ' ')
+                }
             }
-            val lat=cell(li).replace(',','.').toDoubleOrNull();val lon=cell(oi).replace(',','.').toDoubleOrNull()
-            if(address.isNotBlank()&&number.isNotBlank()&&lat!=null&&lon!=null&&lat.isFinite()&&lon.isFinite()&&lat in -90.0..90.0&&lon in -180.0..180.0)
-                out.add(ImportedCoordinateRow(address,number,cep,lat,lon))
+            val pair = if (coordinateText.isNotBlank()) {
+                Regex("(-?\\d+(?:[.,]\\d+)?)\\s*[,;\\s]+\\s*(-?\\d+(?:[.,]\\d+)?)").find(coordinateText)
+            } else null
+            val latitude = if (pair != null) pair.groupValues[1].replace(',', '.').toDoubleOrNull()
+                else cell(if (headed) latCol else cells.size - 2).replace(',', '.').toDoubleOrNull()
+            val longitude = if (pair != null) pair.groupValues[2].replace(',', '.').toDoubleOrNull()
+                else cell(if (headed) lonCol else cells.size - 1).replace(',', '.').toDoubleOrNull()
+            if (address.isNotBlank() && number.isNotBlank() && latitude != null && longitude != null &&
+                latitude.isFinite() && longitude.isFinite() && latitude in -90.0..90.0 && longitude in -180.0..180.0) {
+                out.add(ImportedCoordinateRow(address, number, cep, latitude, longitude))
+            }
         }
         return out
     }
