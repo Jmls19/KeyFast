@@ -3350,7 +3350,7 @@ class MainActivity : Activity() {
         private val arrowPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             style = android.graphics.Paint.Style.STROKE
-            strokeWidth = dp(1.4).toFloat()
+            strokeWidth = 1.4f * resources.displayMetrics.density
             strokeCap = android.graphics.Paint.Cap.ROUND
             strokeJoin = android.graphics.Paint.Join.ROUND
         }
