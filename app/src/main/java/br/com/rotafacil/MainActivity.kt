@@ -3403,7 +3403,7 @@ class MainActivity : Activity() {
         private val roadPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             style = android.graphics.Paint.Style.STROKE
-            strokeWidth = dp(1.15).toFloat()
+            strokeWidth = dp(1).toFloat()
             strokeCap = android.graphics.Paint.Cap.BUTT
             pathEffect = android.graphics.DashPathEffect(floatArrayOf(dp(3).toFloat(), dp(2).toFloat()), 0f)
         }
@@ -3417,7 +3417,7 @@ class MainActivity : Activity() {
         private val accentPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             color = cyan
             textSize = dp(9).toFloat()
-            typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.MEDIUM)
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
         }
         override fun onDraw(canvas: android.graphics.Canvas) {
             super.onDraw(canvas)
