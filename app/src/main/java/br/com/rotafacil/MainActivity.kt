@@ -1916,6 +1916,8 @@ class MainActivity : Activity() {
             .put("closedAt", now).put("journeyStartedAt", journeyStartedAt)
             .put("distanceMeters", journeyMeters).put("gpsSampleCount", journeySamples.size)
             .put("baseConfigured", baseConfigured).put("distanceComplete", baseConfigured).put("quickOperationCount", todayQuick.size)
+            .put("deliveryCount", (0 until JSONArray(prefs.getString("delivery_confirmations", "[]")).length()).count { i -> JSONArray(prefs.getString("delivery_confirmations", "[]")).optJSONObject(i)?.let { it.optString("routeId") == routeId && it.optString("dayKey") == fixedStopDayKey() && it.optString("outcome") == "delivered" } == true })
+            .put("notDeliveredCount", (0 until JSONArray(prefs.getString("delivery_confirmations", "[]")).length()).count { i -> JSONArray(prefs.getString("delivery_confirmations", "[]")).optJSONObject(i)?.let { it.optString("routeId") == routeId && it.optString("dayKey") == fixedStopDayKey() && it.optString("outcome") == "not_delivered" } == true })
             .put("fixedCollectionVisits", fixedCount)
             .put("mailbagsDelivered", todayQuick.filter { it.optString("operation") == "Malote entregue" }.sumOf { it.optInt("quantity", 0).coerceAtLeast(0) })
             .put("mailbagsCollected", todayQuick.filter { it.optString("operation") == "Malote recebido" }.sumOf { it.optInt("quantity", 0).coerceAtLeast(0) })
@@ -1987,14 +1989,18 @@ class MainActivity : Activity() {
         val end = closing.optLong("closedAt", 0L)
         val durationMs = if (start > 0L && end > start) end - start else 0L
         val duration = if (durationMs > 0L) "${durationMs / 3600000L}h ${(durationMs % 3600000L) / 60000L}min" else "—"
-        val summary = "Partida: " + if (start > 0L) fmt.format(Date(start)) else "não registrada" +
-            "\nChegada: " + if (end > 0L) fmt.format(Date(end)) else "não registrada" +
-            "\nDuração: " + duration +
-            "\nQuilometragem: " + String.format(Locale("pt", "BR"), "%.1f km", closing.optDouble("distanceMeters", 0.0) / 1000.0) +
-            "\nEntregas: " + closing.optInt("deliveryCount", 0) +
-            "\nMalotes entregues: " + closing.optInt("mailbagsDelivered", 0) +
-            "\nMalotes coletados: " + closing.optInt("mailbagsCollected", 0) +
-            "\nObjetos recebidos: " + closing.optInt("casualCollections", 0)
+        val summary = buildString {
+            append("Partida: ").append(if (start > 0L) fmt.format(Date(start)) else "não registrada")
+            append("\nChegada: ").append(if (end > 0L) fmt.format(Date(end)) else "não registrada")
+            append("\nDuração: ").append(duration)
+            append("\nQuilometragem: ").append(String.format(Locale("pt", "BR"), "%.1f km", closing.optDouble("distanceMeters", 0.0) / 1000.0))
+            append("\nEntregas: ").append(closing.optInt("deliveryCount", 0))
+            append("\nNão entregues: ").append(closing.optInt("notDeliveredCount", 0))
+            append("\nVisitas a pontos de coleta: ").append(closing.optInt("fixedCollectionVisits", 0))
+            append("\nMalotes entregues: ").append(closing.optInt("mailbagsDelivered", 0))
+            append("\nMalotes coletados: ").append(closing.optInt("mailbagsCollected", 0))
+            append("\nObjetos recebidos: ").append(closing.optInt("casualCollections", 0))
+        }
         val dialog = AlertDialog.Builder(dialogContext()).setTitle("Resumo da jornada")
             .setMessage(summary).setPositiveButton("Fechar", null).create()
         dialog.setOnShowListener {
