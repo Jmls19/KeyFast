@@ -3771,7 +3771,7 @@ class MainActivity : Activity() {
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(12), dp(20), dp(8))
-            addView(label(address, 15f, textColor))
+            addView(label(address, 15f, primaryTextColor))
             addView(label(
                 if (isCollection) "Selecione o resultado da coleta:" else "Selecione o resultado da visita:",
                 13f, muted
