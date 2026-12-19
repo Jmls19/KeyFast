@@ -1014,12 +1014,12 @@ class MainActivity : Activity() {
     private fun importRouteCoordinates() {
         val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
             type = "*/*"
-            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/*", "application/gpx+xml", "application/json", "application/geo+json",
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/plain", "text/csv", "application/gpx+xml", "application/json", "application/geo+json",
                 "application/vnd.google-earth.kml+xml", "application/vnd.ms-excel",
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.oasis.opendocument.spreadsheet"))
             addCategory(Intent.CATEGORY_OPENABLE)
         }
-        startActivityForResult(Intent.createChooser(intent, "Importar coordenadas (CSV, XLS, XLSX, ODS, GPX ou KML)"), 741)
+        startActivityForResult(Intent.createChooser(intent, "Importar coordenadas (ODS, XLS, XLSX, TXT, CSV, GPX ou KML)"), 741)
     }
 
     private fun normalizeCoordinateText(value: String): String =
@@ -1085,10 +1085,45 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun splitCoordinateCsv(raw: String): List<List<String>> = raw.lineSequence().mapNotNull { line ->
-        val v=line.trim()
-        if(v.isBlank())null else { val sep=when{v.contains(';')->';';v.contains('\t')->'\t';else->','}; v.split(sep).map{it.trim().trim('"')} }
-    }.toList()
+    private fun splitCoordinateCsv(raw: String): List<List<String>> {
+        val lines = raw.removePrefix("\uFEFF").lineSequence().filter { it.isNotBlank() }.toList()
+        if (lines.isEmpty()) return emptyList()
+        fun delimiterCount(line: String, delimiter: Char): Int {
+            var quoted = false
+            var count = 0
+            var i = 0
+            while (i < line.length) {
+                val ch = line[i]
+                if (ch == '"') {
+                    if (quoted && i + 1 < line.length && line[i + 1] == '"') i++
+                    else quoted = !quoted
+                } else if (ch == delimiter && !quoted) count++
+                i++
+            }
+            return count
+        }
+        val sample = lines.first()
+        val delimiter = listOf('\t', ';', ',').maxByOrNull { delimiterCount(sample, it) }
+            ?.takeIf { delimiterCount(sample, it) > 0 } ?: '\t'
+        return lines.map { line ->
+            val cells = mutableListOf<String>()
+            val cell = StringBuilder()
+            var quoted = false
+            var i = 0
+            while (i < line.length) {
+                val ch = line[i]
+                when {
+                    ch == '"' && quoted && i + 1 < line.length && line[i + 1] == '"' -> { cell.append('"'); i++ }
+                    ch == '"' -> quoted = !quoted
+                    ch == delimiter && !quoted -> { cells.add(cell.toString().trim()); cell.setLength(0) }
+                    else -> cell.append(ch)
+                }
+                i++
+            }
+            cells.add(cell.toString().trim())
+            cells
+        }
+    }
 
     private fun parseCoordinateRows(rows: List<List<String>>): List<ImportedCoordinateRow> {
         if (rows.isEmpty()) return emptyList()
@@ -1205,18 +1240,28 @@ class MainActivity : Activity() {
         coordinateImportRouteId=null
         val path=uri.lastPathSegment.orEmpty().lowercase(Locale.ROOT);val mime=contentResolver.getType(uri).orEmpty().lowercase(Locale.ROOT)
         val ext=when{path.endsWith(".xlsx")||mime.contains("spreadsheetml")->"xlsx";path.endsWith(".xls")||mime.contains("ms-excel")->"xls";path.endsWith(".ods")||mime.contains("opendocument.spreadsheet")->"ods";else->""}
-        if(ext.isNotBlank()){
-            val result=runCatching{importAddressCoordinates(parseCoordinateRows(readSpreadsheetRows(uri,ext)),route)}
-                .getOrElse{Toast.makeText(this,"Falha ao ler planilha: "+(it.message?:"arquivo inválido"),Toast.LENGTH_LONG).show();return}
-            Toast.makeText(this, result.imported.toString()+" importada(s), "+result.alreadySaved+" preservada(s) por já existirem e "+result.unmatched+" sem correspondência.",Toast.LENGTH_LONG).show()
-            if(result.imported>0)Toast.makeText(this,"Use Atualizar lista para recalcular a sequência.",Toast.LENGTH_LONG).show()
+        val result = runCatching {
+            val rows = if (ext.isNotBlank()) readSpreadsheetRows(uri, ext)
+                else contentResolver.openInputStream(uri).use { input ->
+                    requireNotNull(input) { "Não foi possível abrir o arquivo." }
+                    splitCoordinateCsv(input.bufferedReader(Charsets.UTF_8).use { it.readText() })
+                }
+            importAddressCoordinates(parseCoordinateRows(rows), route)
+        }.getOrElse {
+            Toast.makeText(this, "Falha ao ler arquivo: " + (it.message ?: "formato inválido"), Toast.LENGTH_LONG).show()
             return
         }
-        val raw=runCatching{contentResolver.openInputStream(uri)?.bufferedReader()?.use{it.readText()}}.getOrNull()
-        if(raw.isNullOrBlank()){Toast.makeText(this,"Não consegui ler o arquivo.",Toast.LENGTH_LONG).show();return}
-        val count=parseCoordinateImport(raw,route)
-        Toast.makeText(this,if(count>0)"$count coordenada(s) importada(s)." else "Nenhuma coordenada associada. Planilhas: Endereço, Número, CEP, Latitude e Longitude.",Toast.LENGTH_LONG).show()
-        if(count>0)Toast.makeText(this,"Use Atualizar lista para recalcular a sequência.",Toast.LENGTH_LONG).show()
+        if (result.imported == 0 && result.alreadySaved == 0 && result.unmatched == 0) {
+            val raw = runCatching { contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }.getOrNull().orEmpty()
+            val legacyCount = parseCoordinateImport(raw, route)
+            if (legacyCount > 0) {
+                Toast.makeText(this, "$legacyCount coordenada(s) importada(s).", Toast.LENGTH_LONG).show()
+                return
+            }
+        }
+        Toast.makeText(this, result.imported.toString() + " importada(s), " + result.alreadySaved +
+            " preservada(s) por já existirem e " + result.unmatched + " sem correspondência.", Toast.LENGTH_LONG).show()
+        if (result.imported > 0) Toast.makeText(this, "Use Atualizar lista para recalcular a sequência.", Toast.LENGTH_LONG).show()
     }
 
 
