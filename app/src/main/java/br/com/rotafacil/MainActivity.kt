@@ -1046,6 +1046,13 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Coordenadas inválidas.", Toast.LENGTH_LONG).show()
             return
         }
+        if (key == "base") {
+            prefs.edit().putFloat("base_lat", lat.toFloat()).putFloat("base_lon", lon.toFloat())
+                .remove("pending_google_coordinate_key").apply()
+            Toast.makeText(this, "Localização da base salva pelo Google Maps.", Toast.LENGTH_LONG).show()
+            showBaseSettings()
+            return
+        }
         loadSavedStopCoordinates()
         stopCoordinates[key] = lat to lon
         persistStopCoordinates()
@@ -1824,14 +1831,13 @@ class MainActivity : Activity() {
         val lon = EditText(this).apply { hint = "Longitude"; inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED; setText(if (prefs.contains("base_lon")) prefs.getFloat("base_lon", 0f).toString() else "") }
         val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), 0); addView(name); addView(address); addView(lat); addView(lon) }
         AlertDialog.Builder(dialogContext()).setTitle("Cadastrar base")
-            .setMessage("A coordenada marcada no mapa será usada como referência principal para saída e retorno.")
-            .setView(form).setNeutralButton("Marcar no mapa") { _, _ ->
-                pendingMapCapture = Triple("base", listOf(address.text.toString(), name.text.toString()).filter { it.isNotBlank() }.joinToString(", "), "")
-                if (nativeRouteMap?.isReady == true) {
-                    nativeRouteMap?.setCaptureMode(true)
-                    Toast.makeText(this, "Toque na localização da base no mapa.", Toast.LENGTH_LONG).show()
-                } else Toast.makeText(this, "Abra o mapa em modo paisagem para marcar a base.", Toast.LENGTH_LONG).show()
-                showBaseSettings()
+            .setMessage("Marque a localização exata da base pelo Google Maps e compartilhe o pino com o Rota Fácil. A coordenada será usada para registrar saída e retorno.")
+            .setView(form).setNeutralButton("Marcar pelo Maps") { _, _ ->
+                val title = listOf(name.text.toString().trim(), address.text.toString().trim()).filter { it.isNotBlank() }.joinToString(" — ").ifBlank { "Base" }
+                val initial = if (prefs.contains("base_lat") && prefs.contains("base_lon"))
+                    prefs.getFloat("base_lat", 0f).toDouble() to prefs.getFloat("base_lon", 0f).toDouble()
+                else null
+                launchGoogleMapsPicker(title, initial, "base")
             }.setNegativeButton("Cancelar", null).setPositiveButton("Salvar") { _, _ ->
                 val latitude = lat.text.toString().toDoubleOrNull()
                 val longitude = lon.text.toString().toDoubleOrNull()
