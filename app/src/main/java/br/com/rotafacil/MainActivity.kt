@@ -1007,7 +1007,11 @@ class MainActivity : Activity() {
         approximateKeys.remove(key)
         prefs.edit().putStringSet("manual_coordinate_keys", manualKeys)
             .putStringSet("approximate_coordinate_keys", approximateKeys)
-            .remove("pe    private fun importRouteCoordinates() {
+            .remove("pending_google_coordinate_key").apply()
+        Toast.makeText(this, "Coordenadas atualizadas.", Toast.LENGTH_LONG).show()
+    }
+
+    private fun importRouteCoordinates() {
         val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
             type = "*/*"
             putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/*", "application/gpx+xml", "application/json", "application/geo+json",
