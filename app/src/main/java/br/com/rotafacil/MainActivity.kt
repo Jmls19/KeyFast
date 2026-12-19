@@ -1085,6 +1085,26 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun readCoordinateTextRows(uri: Uri): List<List<String>> {
+        val bytes = contentResolver.openInputStream(uri).use { input ->
+            requireNotNull(input) { "Não foi possível abrir o arquivo TXT." }
+            input.readBytes()
+        }
+        val decoded = when {
+            bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte() ->
+                String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
+            bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte() ->
+                String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
+            bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte() ->
+                String(bytes, 3, bytes.size - 3, Charsets.UTF_8)
+            else -> {
+                val utf8 = String(bytes, Charsets.UTF_8)
+                if (utf8.contains('\uFFFD')) String(bytes, java.nio.charset.Charset.forName("windows-1252")) else utf8
+            }
+        }
+        return splitCoordinateCsv(decoded)
+    }
+
     private fun splitCoordinateCsv(raw: String): List<List<String>> {
         val lines = raw.removePrefix("\uFEFF").lineSequence().filter { it.isNotBlank() }.toList()
         if (lines.isEmpty()) return emptyList()
@@ -1238,14 +1258,23 @@ class MainActivity : Activity() {
         if(uri==null)return
         val route=routes.firstOrNull{it.id==(coordinateImportRouteId?:selectedRouteId)}?:return
         coordinateImportRouteId=null
-        val path=uri.lastPathSegment.orEmpty().lowercase(Locale.ROOT);val mime=contentResolver.getType(uri).orEmpty().lowercase(Locale.ROOT)
-        val ext=when{path.endsWith(".xlsx")||mime.contains("spreadsheetml")->"xlsx";path.endsWith(".xls")||mime.contains("ms-excel")->"xls";path.endsWith(".ods")||mime.contains("opendocument.spreadsheet")->"ods";else->""}
+        val mime=contentResolver.getType(uri).orEmpty().lowercase(Locale.ROOT)
+        val displayName = runCatching {
+            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0).orEmpty() else ""
+            }.orEmpty()
+        }.getOrDefault("")
+        val path = (displayName.ifBlank { uri.lastPathSegment.orEmpty() }).lowercase(Locale.ROOT)
+        val ext=when{
+            path.endsWith(".xlsx")||mime.contains("spreadsheetml")->"xlsx"
+            path.endsWith(".xls")||mime.contains("ms-excel")->"xls"
+            path.endsWith(".ods")||mime.contains("opendocument.spreadsheet")->"ods"
+            path.endsWith(".txt")||mime.startsWith("text/")->"txt"
+            else->"txt"
+        }
         val result = runCatching {
-            val rows = if (ext.isNotBlank()) readSpreadsheetRows(uri, ext)
-                else contentResolver.openInputStream(uri).use { input ->
-                    requireNotNull(input) { "Não foi possível abrir o arquivo." }
-                    splitCoordinateCsv(input.bufferedReader(Charsets.UTF_8).use { it.readText() })
-                }
+            val rows = if (ext in listOf("xlsx", "xls", "ods")) readSpreadsheetRows(uri, ext)
+                else readCoordinateTextRows(uri)
             importAddressCoordinates(parseCoordinateRows(rows), route)
         }.getOrElse {
             Toast.makeText(this, "Falha ao ler arquivo: " + (it.message ?: "formato inválido"), Toast.LENGTH_LONG).show()
