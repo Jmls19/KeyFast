@@ -17,8 +17,7 @@
         android:strokeColor="#FFB84D"
         android:strokeWidth="3"
         android:strokeLineCap="round"
-        android:strokeDashArray="2,5"
-        android:pathData="M51,76c10,4 20,3 31,-3" />
+        android:pathData="M51,76l2,1 M58,78l2,0 M65,77l2,-1 M72,75l2,-1 M79,72l2,-1" />
     <path
         android:fillColor="#FFB84D"
         android:pathData="M78,64l14,7 -14,8 3,-7z" />
