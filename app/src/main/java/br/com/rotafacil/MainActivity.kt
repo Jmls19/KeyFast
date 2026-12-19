@@ -3395,6 +3395,52 @@ class MainActivity : Activity() {
             }
         }.start()
     }
+    private inner class RotaWordmarkView(context: Context) : View(context) {
+        private val wordPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            typeface = android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD)
+        }
+        private val roadPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = dp(1.15).toFloat()
+            strokeCap = android.graphics.Paint.Cap.BUTT
+            pathEffect = android.graphics.DashPathEffect(floatArrayOf(dp(3).toFloat(), dp(2).toFloat()), 0f)
+        }
+        private val arrowPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = dp(1.4).toFloat()
+            strokeCap = android.graphics.Paint.Cap.ROUND
+            strokeJoin = android.graphics.Paint.Join.ROUND
+        }
+        private val accentPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = cyan
+            textSize = dp(9).toFloat()
+            typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.MEDIUM)
+        }
+        override fun onDraw(canvas: android.graphics.Canvas) {
+            super.onDraw(canvas)
+            val base = dp(23).toFloat()
+            wordPaint.textSize = dp(22).toFloat()
+            canvas.drawText("R", 0f, base, wordPaint)
+            wordPaint.textSize = dp(17).toFloat()
+            canvas.drawText("ota", dp(16).toFloat(), base, wordPaint)
+            val roadY = dp(26).toFloat()
+            canvas.drawLine(dp(2).toFloat(), roadY, dp(68).toFloat(), roadY, roadPaint)
+            val arrow = android.graphics.Path().apply {
+                moveTo(dp(64).toFloat(), dp(23).toFloat())
+                lineTo(dp(69).toFloat(), roadY)
+                lineTo(dp(64).toFloat(), dp(29).toFloat())
+            }
+            canvas.drawPath(arrow, arrowPaint)
+            canvas.drawText("Fácil", dp(22).toFloat(), dp(35).toFloat(), accentPaint)
+        }
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            setMeasuredDimension(resolveSize(dp(76), widthMeasureSpec), resolveSize(dp(36), heightMeasureSpec))
+        }
+    }
+
     private fun homePage() {
         val selected = routes.firstOrNull { it.id == selectedRouteId } ?: routes.firstOrNull()
         if (stopOrder.isEmpty()) selected?.let { restoreRoutePlanCache(it.id) }
@@ -3406,14 +3452,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(4), dp(2), dp(4), dp(2))
             background = rounded(navy, 0)
-            addView(ImageView(this@MainActivity).apply {
-                setImageResource(R.drawable.rota_facil_logo)
-                scaleType = ImageView.ScaleType.FIT_CENTER
-                contentDescription = "Rota Fácil"
-            }, LinearLayout.LayoutParams(dp(27), dp(27)))
-            addView(label("Rota Fácil", 14f, Color.WHITE, true).apply {
-                setTypeface(typeface, android.graphics.Typeface.BOLD_ITALIC)
-            }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(4) })
+            addView(RotaWordmarkView(this@MainActivity), LinearLayout.LayoutParams(dp(76), dp(36)))
             addView(modernButton(selected?.let { "Rota " + it.name + " ▾" } ?: "Rota ▾", {
                 showActiveRouteSelector()
             }).apply {
