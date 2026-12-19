@@ -111,16 +111,16 @@ internal class ConsistentActionIconDrawable(private val kind: String, iconColor:
 }
 
 class MainActivity : Activity() {
-    private val navy: Int get() = if (darkTheme) Color.rgb(35, 61, 96) else Color.rgb(8, 43, 75)
-    private val blue = Color.rgb(0, 103, 190)
-    private val cyan = Color.rgb(255, 184, 0)
-    private val ink: Int get() = if (darkTheme) Color.rgb(242, 246, 252) else Color.rgb(32, 43, 56)
-    private val muted: Int get() = if (darkTheme) Color.rgb(166, 181, 202) else Color.rgb(104, 119, 135)
+    private val navy: Int get() = if (darkTheme) Color.rgb(22, 48, 53) else Color.rgb(19, 65, 70)
+    private val blue = Color.rgb(37, 124, 117)
+    private val cyan = Color.rgb(239, 177, 60)
+    private val ink: Int get() = if (darkTheme) Color.rgb(239, 244, 241) else Color.rgb(35, 48, 49)
+    private val muted: Int get() = if (darkTheme) Color.rgb(165, 183, 180) else Color.rgb(105, 122, 119)
     private val darkTheme: Boolean get() = prefs.getBoolean("dark_theme", false)
-    private val screenColor: Int get() = if (darkTheme) Color.rgb(8, 12, 22) else Color.rgb(248, 250, 252)
-    private val cardColor: Int get() = if (darkTheme) Color.rgb(19, 28, 45) else Color.WHITE
-    private val primaryTextColor: Int get() = if (darkTheme) Color.rgb(245, 247, 252) else ink
-    private val secondaryTextColor: Int get() = if (darkTheme) Color.rgb(169, 183, 205) else muted
+    private val screenColor: Int get() = if (darkTheme) Color.rgb(12, 21, 22) else Color.rgb(247, 248, 245)
+    private val cardColor: Int get() = if (darkTheme) Color.rgb(25, 37, 38) else Color.WHITE
+    private val primaryTextColor: Int get() = if (darkTheme) Color.rgb(239, 244, 241) else ink
+    private val secondaryTextColor: Int get() = if (darkTheme) Color.rgb(166, 184, 180) else muted
     private fun dialogContext(): android.content.Context = android.view.ContextThemeWrapper(this, if (darkTheme) android.R.style.Theme_Material else android.R.style.Theme_Material_Light)
 
     private fun anchorDialogToAppColumn(dialog: android.app.Dialog) {
@@ -416,14 +416,14 @@ class MainActivity : Activity() {
 
     private fun actionIconButton(kind: String, backgroundColor: Int, action: () -> Unit): FrameLayout {
         val iconColor = when (kind) {
-            "navigate" -> Color.rgb(28, 112, 196)
+            "navigate" -> Color.rgb(37, 124, 117)
             "delete" -> Color.rgb(190, 55, 62)
             "confirm" -> Color.rgb(22, 145, 78)
-            "edit" -> Color.rgb(177, 119, 24)
+            "edit" -> Color.rgb(194, 135, 35)
             else -> navy
         }
         val softBackground = when (kind) {
-            "navigate" -> if (darkTheme) Color.rgb(25, 55, 83) else Color.rgb(229, 241, 253)
+            "navigate" -> if (darkTheme) Color.rgb(28, 62, 61) else Color.rgb(229, 242, 238)
             "delete" -> if (darkTheme) Color.rgb(75, 36, 43) else Color.rgb(253, 235, 236)
             "confirm" -> if (darkTheme) Color.rgb(25, 68, 53) else Color.rgb(230, 247, 237)
             "edit" -> if (darkTheme) Color.rgb(73, 58, 31) else Color.rgb(250, 243, 224)
@@ -485,8 +485,8 @@ class MainActivity : Activity() {
     private fun render() {
         prefs.edit().putBoolean("floating_window_enabled", false).apply()
         stopService(Intent(this, FloatingWindowService::class.java))
-        window.statusBarColor = if (darkTheme) Color.rgb(8,12,22) else navy
-        window.navigationBarColor = if (darkTheme) Color.rgb(8,12,22) else navy
+        window.statusBarColor = if (darkTheme) Color.rgb(12,21,22) else navy
+        window.navigationBarColor = if (darkTheme) Color.rgb(12,21,22) else navy
         window.decorView.systemUiVisibility = 0
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1214,7 +1214,7 @@ class MainActivity : Activity() {
             cell.addView(label(pair.first, 21f, if (active) cyan else Color.WHITE, true).apply { gravity = Gravity.CENTER })
             cell.addView(label(pair.second, 9f, if (active) cyan else Color.WHITE, true).apply { gravity = Gravity.CENTER })
             bar.addView(cell, LinearLayout.LayoutParams(0, -1, 1f))
-            if (index < items.lastIndex) bar.addView(View(this).apply { setBackgroundColor(Color.rgb(93, 125, 151)) },
+            if (index < items.lastIndex) bar.addView(View(this).apply { setBackgroundColor(Color.rgb(91, 119, 116)) },
                 LinearLayout.LayoutParams(dp(1), dp(42)).apply { gravity = Gravity.CENTER_VERTICAL })
         }
         return bar
@@ -1650,7 +1650,7 @@ class MainActivity : Activity() {
         }
         outer.addView(label(title, 19f, Color.WHITE, true).apply {
             setPadding(dp(16), dp(14), dp(16), dp(14))
-            background = rounded(if (darkTheme) Color.rgb(23,35,55) else navy, 14)
+            background = rounded(if (darkTheme) Color.rgb(22, 43, 43) else navy, 14)
         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
         options.forEachIndexed { index, option ->
             val item = modernButton(option + "   ›", {
@@ -2413,7 +2413,7 @@ class MainActivity : Activity() {
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             setTextColor(if (primary) Color.WHITE else if (darkTheme) primaryTextColor else navy)
             setPadding(dp(12), dp(7), dp(12), dp(7))
-            background = rounded(if (primary) blue else if (darkTheme) Color.rgb(31, 43, 64) else Color.rgb(232, 239, 246), 14)
+            background = rounded(if (primary) blue else if (darkTheme) Color.rgb(31, 43, 64) else Color.rgb(231, 242, 238), 14)
             isClickable = true
             isFocusable = true
             setOnClickListener { action() }
@@ -3491,7 +3491,7 @@ class MainActivity : Activity() {
                             gravity = Gravity.CENTER
                             setTypeface(typeface, android.graphics.Typeface.BOLD)
                             setTextColor(Color.WHITE)
-                            background = rounded(Color.rgb(176, 117, 24), 40)
+                            background = rounded(Color.rgb(194, 135, 35), 40)
                         }, LinearLayout.LayoutParams(dp(27), dp(27)))
                         val details = LinearLayout(this).apply {
                             orientation = LinearLayout.VERTICAL
@@ -3509,7 +3509,7 @@ class MainActivity : Activity() {
                         if (stop.number.isNotBlank()) {
                             fixedAddressLine.addView(label(stop.number, 13f, navy, true).apply {
                                 setPadding(dp(5), dp(3), dp(5), dp(3))
-                                background = rounded(if (darkTheme) Color.rgb(31,43,64) else Color.rgb(231, 238, 255), 7)
+                                background = rounded(if (darkTheme) Color.rgb(31, 51, 52) else Color.rgb(231, 242, 238), 7)
                             }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(4) })
                         }
                         details.addView(fixedAddressLine)
@@ -3529,7 +3529,7 @@ class MainActivity : Activity() {
                                     render()
                                 }.show()
                         }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { leftMargin = dp(2); rightMargin = dp(2) })
-                        actions.addView(actionIconButton("edit", Color.rgb(190, 125, 20)) {
+                        actions.addView(actionIconButton("edit", Color.rgb(194, 135, 35)) {
                             launchGoogleMapsPicker(
                                 listOf(stop.address, stop.number).filter { it.isNotBlank() }.joinToString(", "),
                                 stopCoordinates["fixed:" + stop.id],
@@ -3580,7 +3580,7 @@ class MainActivity : Activity() {
                             if (first.number.isNotBlank()) {
                                 deliveryAddressLine.addView(label(first.number, 14f, navy, true).apply {
                                     setPadding(dp(6), dp(3), dp(6), dp(3))
-                                    background = rounded(if (darkTheme) Color.rgb(31,43,64) else Color.rgb(231, 238, 255), 8)
+                                    background = rounded(if (darkTheme) Color.rgb(31, 51, 52) else Color.rgb(231, 242, 238), 8)
                                 }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(4) })
                             }
                             addressRow.addView(deliveryAddressLine, LinearLayout.LayoutParams(0, -2, 1f))
@@ -3617,7 +3617,7 @@ class MainActivity : Activity() {
                                         saveData(); render()
                                     }.show()
                             }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { leftMargin = dp(2); rightMargin = dp(2) })
-                            actions.addView(actionIconButton("edit", Color.rgb(190, 125, 20)) {
+                            actions.addView(actionIconButton("edit", Color.rgb(194, 135, 35)) {
                                 launchGoogleMapsPicker(
                                     listOf(first.address, first.number).filter { it.isNotBlank() }.joinToString(", "),
                                     stopCoordinates[deliveryKey],
@@ -3795,7 +3795,7 @@ class MainActivity : Activity() {
                         val stop = item
                         val card = LinearLayout(this).apply {
                             orientation = LinearLayout.VERTICAL; setPadding(dp(9), dp(7), dp(9), dp(7))
-                            background = rounded(if (darkTheme) cardColor else Color.rgb(255, 249, 232), 12)
+                            background = rounded(if (darkTheme) cardColor else Color.rgb(250, 244, 229), 12)
                         }
                         card.addView(label("${index + 1}. PARADA DIÁRIA • ${stop.name}", 12f, navy, true))
                         card.addView(label("A partir de ${stop.startTime} • ${stop.address}, ${stop.number}", 10f, ink))
@@ -3813,7 +3813,7 @@ class MainActivity : Activity() {
                             }
                         }, LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
                         if (hasSavedFixedStopCoordinates(stop)) {
-                            actions.addView(actionIconButton("edit", Color.rgb(190, 125, 20)) {
+                            actions.addView(actionIconButton("edit", Color.rgb(194, 135, 35)) {
                                 dialog.dismiss()
                                 val selectedRoute = route
                                 if (selectedRoute != null) confirmFixedStop(stop, selectedRoute, true)
@@ -3866,7 +3866,7 @@ class MainActivity : Activity() {
                             }
                         }, LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
                         if (group.any { hasSavedDeliveryCoordinates(it) }) {
-                            actions.addView(actionIconButton("edit", Color.rgb(190, 125, 20)) {
+                            actions.addView(actionIconButton("edit", Color.rgb(194, 135, 35)) {
                                 dialog.dismiss()
                                 val selectedRoute = route
                                 if (selectedRoute != null) confirmStop(group, selectedRoute, true)
