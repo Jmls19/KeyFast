@@ -1,5 +1,5 @@
 name: Rota Fácil Android CI
-# Build de validação do marcador circular azul de localização GPS
+# Testes automatizados e compilação do aplicativo Android
 on:
   pull_request:
     branches: [ "main", "fix/**", "feat/**" ]
