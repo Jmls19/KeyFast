@@ -3338,36 +3338,46 @@ class MainActivity : Activity() {
     private inner class RotaWordmarkView(context: Context) : View(context) {
         private val titlePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
+            typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD_ITALIC)
         }
         private val subPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(255, 184, 77)
-            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+            typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
         }
-        private val routePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(255, 184, 77)
+        private val roadPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
             style = android.graphics.Paint.Style.STROKE
-            strokeWidth = dp(2).toFloat()
+            strokeWidth = dp(1).toFloat()
             strokeCap = android.graphics.Paint.Cap.ROUND
-            strokeJoin = android.graphics.Paint.Join.ROUND
+        }
+        private val dashPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = dp(1.2f).toFloat()
+            strokeCap = android.graphics.Paint.Cap.ROUND
+            pathEffect = android.graphics.DashPathEffect(floatArrayOf(dp(3).toFloat(), dp(2).toFloat()), 0f)
         }
         override fun onDraw(canvas: android.graphics.Canvas) {
             super.onDraw(canvas)
-            val x = dp(2).toFloat()
-            val y = dp(23).toFloat()
-            titlePaint.textSize = dp(18).toFloat()
-            canvas.drawText("ROTA", x, y, titlePaint)
-            subPaint.textSize = dp(8).toFloat()
-            canvas.drawText("FÁCIL", x + dp(1), dp(34).toFloat(), subPaint)
-            val route = android.graphics.Path().apply {
-                moveTo(dp(48).toFloat(), dp(28).toFloat())
-                cubicTo(dp(53).toFloat(), dp(28).toFloat(), dp(54).toFloat(), dp(19).toFloat(), dp(62).toFloat(), dp(19).toFloat())
-                lineTo(dp(68).toFloat(), dp(19).toFloat())
-                moveTo(dp(63).toFloat(), dp(15).toFloat())
-                lineTo(dp(68).toFloat(), dp(19).toFloat())
-                lineTo(dp(63).toFloat(), dp(23).toFloat())
+            val x = dp(1).toFloat()
+            titlePaint.textSize = dp(29).toFloat()
+            canvas.drawText("R", x, dp(27).toFloat(), titlePaint)
+            titlePaint.textSize = dp(17).toFloat()
+            canvas.drawText("ota", dp(23).toFloat(), dp(20).toFloat(), titlePaint)
+            val road = android.graphics.Path().apply {
+                moveTo(dp(22).toFloat(), dp(27).toFloat())
+                cubicTo(dp(34).toFloat(), dp(33).toFloat(), dp(48).toFloat(), dp(29).toFloat(), dp(66).toFloat(), dp(29).toFloat())
             }
-            canvas.drawPath(route, routePaint)
+            canvas.drawPath(road, roadPaint)
+            canvas.drawPath(road, dashPaint)
+            val arrow = android.graphics.Path().apply {
+                moveTo(dp(65).toFloat(), dp(25).toFloat())
+                lineTo(dp(72).toFloat(), dp(29).toFloat())
+                lineTo(dp(65).toFloat(), dp(33).toFloat())
+            }
+            canvas.drawPath(arrow, roadPaint)
+            subPaint.textSize = dp(7).toFloat()
+            canvas.drawText("FÁCIL", dp(24).toFloat(), dp(36).toFloat(), subPaint)
         }
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             setMeasuredDimension(resolveSize(dp(76), widthMeasureSpec), resolveSize(dp(36), heightMeasureSpec))
