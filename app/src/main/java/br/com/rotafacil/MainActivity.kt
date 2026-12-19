@@ -111,14 +111,14 @@ internal class ConsistentActionIconDrawable(private val kind: String, iconColor:
 }
 
 class MainActivity : Activity() {
-    private val navy: Int get() = if (darkTheme) Color.rgb(22, 48, 53) else Color.rgb(19, 65, 70)
+    private val navy: Int get() = if (darkTheme) Color.rgb(15, 35, 39) else Color.rgb(19, 65, 70)
     private val blue = Color.rgb(37, 124, 117)
     private val cyan = Color.rgb(239, 177, 60)
     private val ink: Int get() = if (darkTheme) Color.rgb(239, 244, 241) else Color.rgb(35, 48, 49)
-    private val muted: Int get() = if (darkTheme) Color.rgb(165, 183, 180) else Color.rgb(105, 122, 119)
+    private val muted: Int get() = if (darkTheme) Color.rgb(190, 205, 201) else Color.rgb(105, 122, 119)
     private val darkTheme: Boolean get() = prefs.getBoolean("dark_theme", false)
-    private val screenColor: Int get() = if (darkTheme) Color.rgb(12, 21, 22) else Color.rgb(247, 248, 245)
-    private val cardColor: Int get() = if (darkTheme) Color.rgb(25, 37, 38) else Color.WHITE
+    private val screenColor: Int get() = if (darkTheme) Color.rgb(13, 23, 25) else Color.rgb(247, 248, 245)
+    private val cardColor: Int get() = if (darkTheme) Color.rgb(29, 43, 45) else Color.WHITE
     private val primaryTextColor: Int get() = if (darkTheme) Color.rgb(239, 244, 241) else ink
     private val secondaryTextColor: Int get() = if (darkTheme) Color.rgb(166, 184, 180) else muted
     private fun dialogContext(): android.content.Context = android.view.ContextThemeWrapper(this, if (darkTheme) android.R.style.Theme_Material else android.R.style.Theme_Material_Light)
@@ -127,10 +127,10 @@ class MainActivity : Activity() {
         val window = dialog.window ?: return
         if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) {
             window.setGravity(Gravity.RIGHT or Gravity.CENTER_VERTICAL)
-            window.setLayout((resources.displayMetrics.widthPixels * 0.70f).toInt(), -2)
+            window.setLayout((resources.displayMetrics.widthPixels * 0.70f).toInt(), (resources.displayMetrics.heightPixels * 0.88f).toInt())
         } else {
             window.setGravity(Gravity.CENTER)
-            window.setLayout((resources.displayMetrics.widthPixels * 0.92f).toInt(), -2)
+            window.setLayout((resources.displayMetrics.widthPixels * 0.92f).toInt(), (resources.displayMetrics.heightPixels * 0.88f).toInt())
         }
     }
     private lateinit var root: LinearLayout
@@ -383,10 +383,10 @@ class MainActivity : Activity() {
 
     private fun actionIconButton(kind: String, backgroundColor: Int, action: () -> Unit): FrameLayout {
         val iconColor = when (kind) {
-            "navigate" -> Color.rgb(37, 124, 117)
-            "delete" -> Color.rgb(190, 55, 62)
-            "confirm" -> Color.rgb(22, 145, 78)
-            "edit" -> Color.rgb(194, 135, 35)
+            "navigate" -> if (darkTheme) Color.rgb(91, 196, 178) else Color.rgb(37, 124, 117)
+            "delete" -> if (darkTheme) Color.rgb(244, 125, 130) else Color.rgb(190, 55, 62)
+            "confirm" -> if (darkTheme) Color.rgb(105, 210, 145) else Color.rgb(22, 145, 78)
+            "edit" -> if (darkTheme) Color.rgb(245, 194, 91) else Color.rgb(194, 135, 35)
             else -> navy
         }
         val softBackground = when (kind) {
@@ -414,7 +414,7 @@ class MainActivity : Activity() {
                 )
             ).apply {
                 cornerRadius = dp(11).toFloat()
-                setStroke(dp(1), if (darkTheme) Color.argb(90, 145, 170, 205) else Color.argb(150, 255, 255, 255))
+                setStroke(dp(1), if (darkTheme) Color.argb(175, 170, 195, 190) else Color.argb(150, 255, 255, 255))
             }
             elevation = dp(3).toFloat()
             translationZ = dp(1).toFloat()
@@ -1473,8 +1473,7 @@ class MainActivity : Activity() {
         dialog.setContentView(outer)
         dialog.show()
         dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
-        dialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.92f).toInt(),
-            (resources.displayMetrics.heightPixels * 0.88f).toInt())
+        anchorDialogToAppColumn(dialog)
     }
 
     private fun durationText(minutes: Long): String {
@@ -3452,7 +3451,7 @@ class MainActivity : Activity() {
         if (visibleRouteEntries.isEmpty()) {
             val empty = surface()
             empty.gravity = Gravity.CENTER
-            empty.addView(label(if (deliveries.isEmpty()) "Sua rota começa aqui" else "Tudo entregue por hoje!", 16f, navy, true))
+            empty.addView(label(if (deliveries.isEmpty()) "Sua rota começa aqui" else "Tudo entregue por hoje!", 16f, primaryTextColor, true))
             empty.addView(label(if (deliveries.isEmpty()) "Adicione uma rota e carregue sua lista de entregas." else "Nenhuma entrega ou ponto de coleta pendente.", 12f, muted))
             content.addView(empty, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         } else {
@@ -3489,13 +3488,13 @@ class MainActivity : Activity() {
                             ellipsize = android.text.TextUtils.TruncateAt.END
                         }, LinearLayout.LayoutParams(0, -2, 1f))
                         if (stop.number.isNotBlank()) {
-                            fixedAddressLine.addView(label(stop.number, 13f, navy, true).apply {
+                            fixedAddressLine.addView(label(stop.number, 13f, if (darkTheme) primaryTextColor else navy, true).apply {
                                 setPadding(dp(5), dp(3), dp(5), dp(3))
                                 background = rounded(if (darkTheme) Color.rgb(31, 51, 52) else Color.rgb(231, 242, 238), 7)
                             }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(4) })
                         }
                         details.addView(fixedAddressLine)
-                        details.addView(label((if (stop.cep.isNotBlank()) stop.cep + " / " else "") + stop.name, 12f, navy, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+                        details.addView(label((if (stop.cep.isNotBlank()) stop.cep + " / " else "") + stop.name, 12f, if (darkTheme) secondaryTextColor else navy, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
                         details.addView(label("A partir de ${stop.startTime}", 10f, secondaryTextColor).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
                         card.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
                         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
@@ -3560,7 +3559,7 @@ class MainActivity : Activity() {
                                 ellipsize = android.text.TextUtils.TruncateAt.END
                             }, LinearLayout.LayoutParams(0, -2, 1f))
                             if (first.number.isNotBlank()) {
-                                deliveryAddressLine.addView(label(first.number, 14f, navy, true).apply {
+                                deliveryAddressLine.addView(label(first.number, 14f, if (darkTheme) primaryTextColor else navy, true).apply {
                                     setPadding(dp(6), dp(3), dp(6), dp(3))
                                     background = rounded(if (darkTheme) Color.rgb(31, 51, 52) else Color.rgb(231, 242, 238), 8)
                                 }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(4) })
@@ -3779,7 +3778,7 @@ class MainActivity : Activity() {
                             orientation = LinearLayout.VERTICAL; setPadding(dp(9), dp(7), dp(9), dp(7))
                             background = rounded(if (darkTheme) cardColor else Color.rgb(250, 244, 229), 12)
                         }
-                        card.addView(label("${index + 1}. PARADA DIÁRIA • ${stop.name}", 12f, navy, true))
+                        card.addView(label("${index + 1}. PARADA DIÁRIA • ${stop.name}", 12f, primaryTextColor, true))
                         card.addView(label("A partir de ${stop.startTime} • ${stop.address}, ${stop.number}", 10f, ink))
                         if (stop.cep.isNotBlank()) card.addView(label("CEP ${stop.cep}", 9f, muted))
                         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
@@ -3824,7 +3823,7 @@ class MainActivity : Activity() {
                             setPadding(dp(10), dp(9), dp(10), dp(9))
                             background = rounded(cardColor, 14)
                         }
-                        card.addView(label("${index + 1}. ${listOf(first.address.ifBlank { "Endereço não identificado" }, first.number).filter { it.isNotBlank() }.joinToString(", ")}", 13f, navy, true))
+                        card.addView(label("${index + 1}. ${listOf(first.address.ifBlank { "Endereço não identificado" }, first.number).filter { it.isNotBlank() }.joinToString(", ")}", 13f, primaryTextColor, true))
                         card.addView(label("${objectCountLabel(group)}  ·  CEP ${first.cep}  ·  PENDENTE", 11f, muted, true))
                         card.addView(label(group.joinToString("  ·  ") { it.code }, 10f, muted))
                         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
@@ -4019,7 +4018,7 @@ class MainActivity : Activity() {
         panel("Importar entregas", if (selectedRouteId == null) "Selecione um roteiro antes de carregar a lista." else "O PDF será associado ao roteiro selecionado.")
         if (selectedRouteId == null) content.addView(button("SELECIONAR ROTEIRO", { page = "ROTEIROS"; render() }, true)) else content.addView(button("ESCOLHER ARQUIVO PDF", { choosePdf(selectedRouteId) }, true))
         content.addView(label("A leitura inicial extrai códigos no padrão AA123456789BB e tenta localizar endereço, número e CEP no texto do documento.", 13f, muted))
-        content.addView(label("Objetos reconhecidos: " + deliveries.size, 16f, navy, true))
+        content.addView(label("Objetos reconhecidos: " + deliveries.size, 16f, primaryTextColor, true))
         if (deliveries.isNotEmpty()) {
             content.addView(button("LIMPAR LISTA DO DIA", {
                 AlertDialog.Builder(dialogContext()).setMessage("Remover os objetos importados desta lista diária?")
