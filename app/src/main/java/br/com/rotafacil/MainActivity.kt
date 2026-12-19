@@ -32,6 +32,10 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
 import java.util.regex.Pattern
+import java.io.InputStream
+import java.util.zip.ZipInputStream
+import org.apache.poi.ss.usermodel.WorkbookFactory
+import org.apache.poi.ss.usermodel.DataFormatter
 
 data class PdfReadResult(val text: String, val pages: Int, val source: String, val nativeText: String, val ocrText: String, val ocrError: String)
 
@@ -1003,77 +1007,198 @@ class MainActivity : Activity() {
         approximateKeys.remove(key)
         prefs.edit().putStringSet("manual_coordinate_keys", manualKeys)
             .putStringSet("approximate_coordinate_keys", approximateKeys)
-            .remove("pending_google_coordinate_key").apply()
-        Toast.makeText(this, "Coordenadas gravadas no ponto selecionado.", Toast.LENGTH_LONG).show()
-        render()
-    }
-
-    private fun importRouteCoordinates() {
+            .remove("pe    private fun importRouteCoordinates() {
         val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
             type = "*/*"
-            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/*", "application/gpx+xml", "application/json", "application/geo+json", "application/vnd.google-earth.kml+xml"))
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/*", "application/gpx+xml", "application/json", "application/geo+json",
+                "application/vnd.google-earth.kml+xml", "application/vnd.ms-excel",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.oasis.opendocument.spreadsheet"))
             addCategory(Intent.CATEGORY_OPENABLE)
         }
-        startActivityForResult(Intent.createChooser(intent, "Importar coordenadas (CSV, GPX ou KML)"), 741)
+        startActivityForResult(Intent.createChooser(intent, "Importar coordenadas (CSV, XLS, XLSX, ODS, GPX ou KML)"), 741)
     }
 
-    private fun coordinateKeyForLabel(value: String, route: RoutePlan): String? {
-        val normalized = java.text.Normalizer.normalize(value.trim().lowercase(Locale.ROOT), java.text.Normalizer.Form.NFD)
+    private fun normalizeCoordinateText(value: String): String =
+        java.text.Normalizer.normalize(value.trim().lowercase(Locale.ROOT), java.text.Normalizer.Form.NFD)
             .replace(Regex("\\p{Mn}+"), "").replace(Regex("[^a-z0-9]+"), " ").trim()
+
+    private fun coordinateKeyForLabel(value: String, route: RoutePlan): String? {
+        val normalized = normalizeCoordinateText(value)
         if (normalized in listOf("inicio", "referencia inicial", "start")) return "route-start:" + route.id
         if (normalized in listOf("final", "referencia final", "destino final", "end")) return "route-end:" + route.id
         if (value.trim() == "route-start:" + route.id || value.trim() == "route-end:" + route.id) return value.trim()
-        fixedStops.firstOrNull { it.routeId == route.id &&
-            java.text.Normalizer.normalize(it.name.trim().lowercase(Locale.ROOT), java.text.Normalizer.Form.NFD)
-                .replace(Regex("\\p{Mn}+"), "").replace(Regex("[^a-z0-9]+"), " ").trim() == normalized
-        }?.let { return "fixed:" + it.id }
+        fixedStops.firstOrNull { it.routeId == route.id && normalizeCoordinateText(it.name) == normalized }?.let { return "fixed:" + it.id }
         return null
     }
 
-    private fun parseCoordinateImport(raw: String, route: RoutePlan): Int {
-        val imported = mutableMapOf<String, Pair<Double, Double>>()
-        raw.lineSequence().forEach { line ->
-            val cells = line.trim().split(';', '\t').takeIf { it.size >= 3 }
-                ?: line.trim().split(',').takeIf { it.size >= 3 } ?: return@forEach
-            val lat = cells[cells.size - 2].trim().replace(',', '.').toDoubleOrNull()
-            val lon = cells.last().trim().replace(',', '.').toDoubleOrNull()
-            val key = coordinateKeyForLabel(cells.first().trim().trim('"'), route)
-            if (key != null && lat != null && lon != null && lat in -90.0..90.0 && lon in -180.0..180.0) imported[key] = lat to lon
+    private data class ImportedCoordinateRow(val address: String, val number: String, val cep: String, val latitude: Double, val longitude: Double)
+    private data class CoordinateImportResult(val imported: Int, val alreadySaved: Int, val unmatched: Int)
+
+    private fun readOdsRows(input: InputStream): List<List<String>> {
+        var xml = ""
+        ZipInputStream(input).use { zip ->
+            while (true) { val entry = zip.nextEntry ?: break; if (entry.name == "content.xml") { xml = zip.readBytes().toString(Charsets.UTF_8); break } }
         }
-        Regex("(?is)<wpt\\b([^>]*)>(.*?)</wpt>").findAll(raw).forEach { m ->
-            val attrs = m.groupValues[1]; val body = m.groupValues[2]
-            val lat = Regex("lat=[\\\"']([^\\\"']+)").find(attrs)?.groupValues?.get(1)?.toDoubleOrNull()
-            val lon = Regex("lon=[\\\"']([^\\\"']+)").find(attrs)?.groupValues?.get(1)?.toDoubleOrNull()
-            val name = Regex("(?is)<name[^>]*>(.*?)</name>").find(body)?.groupValues?.get(1)?.replace(Regex("<[^>]+>"), "")?.trim()
-            val key = name?.let { coordinateKeyForLabel(it, route) }
-            if (key != null && lat != null && lon != null && lat in -90.0..90.0 && lon in -180.0..180.0) imported[key] = lat to lon
+        require(xml.isNotBlank()) { "ODS sem conteúdo de planilha." }
+        fun decode(v: String) = v.replace("&lt;","<").replace("&gt;",">").replace("&quot;","\"").replace("&apos;","'").replace("&amp;","&")
+        val rows = mutableListOf<List<String>>()
+        val rr = Regex("(?is)<table:table-row\\b([^>]*)>(.*?)</table:table-row>")
+        val cr = Regex("(?is)<table:(?:table-cell|covered-table-cell)\\b([^>]*?)(?:/>|>(.*?)</table:(?:table-cell|covered-table-cell)>)")
+        for (rm in rr.findAll(xml)) {
+            val row = mutableListOf<String>()
+            for (cm in cr.findAll(rm.groupValues[2])) {
+                val attrs=cm.groupValues[1]; val body=cm.groupValues.getOrElse(2){""}
+                val text=Regex("(?is)<text:p\\b[^>]*>(.*?)</text:p>").findAll(body).joinToString(" ") { decode(it.groupValues[1].replace(Regex("<[^>]+>"),"")) }
+                val value=Regex("office:value=[\"']([^\"']+)").find(attrs)?.groupValues?.get(1) ?: text
+                val rep=Regex("table:number-columns-repeated=[\"'](\\d+)").find(attrs)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(1,256) ?: 1
+                repeat(rep){row.add(value)}
+            }
+            if(row.isNotEmpty())rows.add(row)
+            val repRows=Regex("table:number-rows-repeated=[\"'](\\d+)").find(rm.groupValues[1])?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(1,1000) ?: 1
+            repeat((repRows-1).coerceAtLeast(0)){if(rows.size<10000)rows.add(row.toList())}
+            if(rows.size>=10000)break
         }
-        Regex("(?is)<Placemark[^>]*>(.*?)</Placemark>").findAll(raw).forEach { m ->
-            val body = m.groupValues[1]
-            val name = Regex("(?is)<name[^>]*>(.*?)</name>").find(body)?.groupValues?.get(1)?.replace(Regex("<[^>]+>"), "")?.trim()
-            val pair = Regex("<coordinates>\\s*(-?[0-9.]+),(-?[0-9.]+)").find(body)
-            val key = name?.let { coordinateKeyForLabel(it, route) }
-            val lon = pair?.groupValues?.get(1)?.toDoubleOrNull()
-            val lat = pair?.groupValues?.get(2)?.toDoubleOrNull()
-            if (key != null && lat != null && lon != null && lat in -90.0..90.0 && lon in -180.0..180.0) imported[key] = lat to lon
-        }
-        stopCoordinates.putAll(imported)
-        persistStopCoordinates()
-        return imported.size
+        return rows
     }
 
-    private fun handleCoordinateImport(uri: Uri?) {
-        if (uri == null) return
-        val route = routes.firstOrNull { it.id == (coordinateImportRouteId ?: selectedRouteId) } ?: return
-        coordinateImportRouteId = null
-        val raw = runCatching { contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }.getOrNull()
-        if (raw.isNullOrBlank()) {
-            Toast.makeText(this, "Não consegui ler o arquivo.", Toast.LENGTH_LONG).show()
+    private fun readSpreadsheetRows(uri: Uri, extension: String): List<List<String>> {
+        contentResolver.openInputStream(uri).use { input ->
+            requireNotNull(input) { "Não foi possível abrir a planilha." }
+            if(extension=="ods")return readOdsRows(input)
+            val workbook=WorkbookFactory.create(input)
+            workbook.use { book ->
+                val formatter=DataFormatter(Locale.ROOT); val sheet=book.getSheetAt(0); val rows=mutableListOf<List<String>>()
+                for(ri in sheet.firstRowNum..sheet.lastRowNum){
+                    val row=sheet.getRow(ri)
+                    if(row==null)rows.add(emptyList()) else {
+                        val last=row.lastCellNum.toInt().coerceIn(0,64)
+                        rows.add((0 until last).map{c->row.getCell(c)?.let{formatter.formatCellValue(it)}?.trim().orEmpty()})
+                    }
+                    if(rows.size>=10000)break
+                }
+                return rows
+            }
+        }
+    }
+
+    private fun splitCoordinateCsv(raw: String): List<List<String>> = raw.lineSequence().mapNotNull { line ->
+        val v=line.trim()
+        if(v.isBlank())null else { val sep=when{v.contains(';')->';';v.contains('\t')->'\t';else->','}; v.split(sep).map{it.trim().trim('"')} }
+    }.toList()
+
+    private fun parseCoordinateRows(rows: List<List<String>>): List<ImportedCoordinateRow> {
+        if(rows.isEmpty())return emptyList()
+        fun h(v:String)=normalizeCoordinateText(v).replace(" ","")
+        val headers=rows.first().map(::h)
+        fun col(vararg names:String)=headers.indexOfFirst{it in names.map(::h)}
+        val ac=col("endereco","logradouro","rua","address","street","endereco completo")
+        val nc=col("numero","num","number"); val cc=col("cep","codigo postal","zipcode","zip")
+        val lc=col("latitude","lat"); val oc=col("longitude","lon","lng","long")
+        val headed=ac>=0&&lc>=0&&oc>=0; val data=if(headed)rows.drop(1)else rows
+        val out=mutableListOf<ImportedCoordinateRow>()
+        for(cells in data){
+            fun cell(i:Int)=cells.getOrNull(i).orEmpty().trim().trim('"')
+            val ai=if(headed)ac else 0; val li=if(headed)lc else cells.size-2; val oi=if(headed)oc else cells.size-1
+            var address=cell(ai); var number=if(headed&&nc>=0)cell(nc)else""
+            val cep=if(headed&&cc>=0)cell(cc).filter(Char::isDigit)else""
+            if(number.isBlank()){
+                val m=Regex("(?i)(?:[,;]\\s*|\\s+)(\\d{1,5}[A-Z]?|S\\s*/?\\s*N|N\\s*/?\\s*A)\\s*$").find(address)
+                if(m!=null){number=m.groupValues[1].replace(Regex("\\s+"),"").uppercase(Locale.ROOT);address=address.substring(0,m.range.first).trim().trim(',', ';','-',' ')}
+            }
+            val lat=cell(li).replace(',','.').toDoubleOrNull();val lon=cell(oi).replace(',','.').toDoubleOrNull()
+            if(address.isNotBlank()&&number.isNotBlank()&&lat!=null&&lon!=null&&lat.isFinite()&&lon.isFinite()&&lat in -90.0..90.0&&lon in -180.0..180.0)
+                out.add(ImportedCoordinateRow(address,number,cep,lat,lon))
+        }
+        return out
+    }
+
+    private fun matchImportedAddress(row:ImportedCoordinateRow,route:RoutePlan):String?{
+        val exact=buildDeliveryAddressKey(row.address,row.number,row.cep);val noCep=buildDeliveryAddressKey(row.address,row.number,"")
+        val matches=linkedSetOf<String>()
+        deliveries.filter{it.address.isNotBlank()&&it.number.isNotBlank()}.forEach{
+            val key=deliveryAddressKey(it.address,it.number,it.cep)
+            if(key==exact||(row.cep.isBlank()&&deliveryAddressKey(it.address,it.number,"")==noCep))matches.add(key)
+        }
+        fixedStops.filter{it.routeId==route.id&&it.address.isNotBlank()&&it.number.isNotBlank()}.forEach{
+            val key=buildDeliveryAddressKey(it.address,it.number,it.cep)
+            if(key==exact||(row.cep.isBlank()&&buildDeliveryAddressKey(it.address,it.number,"")==noCep))matches.add("fixed:"+it.id)
+        }
+        if(buildDeliveryAddressKey(route.startStreet,route.startNumber,route.startCep)==exact)matches.add("route-start:"+route.id)
+        if(buildDeliveryAddressKey(route.endStreet,route.endNumber,route.endCep)==exact)matches.add("route-end:"+route.id)
+        return matches.singleOrNull()
+    }
+
+    private fun importAddressCoordinates(rows:List<ImportedCoordinateRow>,route:RoutePlan):CoordinateImportResult{
+        loadSavedStopCoordinates();var imported=0;var saved=0;var unmatched=0;val seen=mutableSetOf<String>()
+        rows.forEach{row->
+            val key=matchImportedAddress(row,route)
+            if(key==null||!seen.add(key)){unmatched++;return@forEach}
+            val exists=if(key.startsWith("fixed:")||key.startsWith("route-"))stopCoordinates.containsKey(key)
+                else deliveries.firstOrNull{deliveryAddressKey(it.address,it.number,it.cep)==key}?.let{hasSavedDeliveryCoordinates(it)}?:stopCoordinates.containsKey(key)
+            if(exists){saved++;return@forEach}
+            stopCoordinates[key]=row.latitude to row.longitude
+            if(!key.startsWith("fixed:")&&!key.startsWith("route-")){
+                deliveries.firstOrNull{deliveryAddressKey(it.address,it.number,it.cep)==key}?.let{
+                    stopCoordinates[sharedCoordinateKey(it.address,it.number,it.cep)]=row.latitude to row.longitude
+                }
+            }
+            imported++
+        }
+        if(imported>0)persistStopCoordinates()
+        return CoordinateImportResult(imported,saved,unmatched)
+    }
+
+    private fun parseCoordinateImport(raw:String,route:RoutePlan):Int{
+        val addressRows=parseCoordinateRows(splitCoordinateCsv(raw))
+        if(addressRows.isNotEmpty())return importAddressCoordinates(addressRows,route).imported
+        val imported=mutableMapOf<String,Pair<Double,Double>>()
+        raw.lineSequence().forEach{line->
+            val cells=line.trim().split(';','\t').takeIf{it.size>=3}?:line.trim().split(',').takeIf{it.size>=3}?:return@forEach
+            val lat=cells[cells.size-2].trim().replace(',','.').toDoubleOrNull();val lon=cells.last().trim().replace(',','.').toDoubleOrNull()
+            val key=coordinateKeyForLabel(cells.first().trim().trim('"'),route)
+            if(key!=null&&lat!=null&&lon!=null&&lat in -90.0..90.0&&lon in -180.0..180.0)imported[key]=lat to lon
+        }
+        Regex("(?is)<wpt\\b([^>]*)>(.*?)</wpt>").findAll(raw).forEach{m->
+            val attrs=m.groupValues[1];val body=m.groupValues[2]
+            val lat=Regex("lat=[\\\"']([^\\\"']+)").find(attrs)?.groupValues?.get(1)?.toDoubleOrNull()
+            val lon=Regex("lon=[\\\"']([^\\\"']+)").find(attrs)?.groupValues?.get(1)?.toDoubleOrNull()
+            val name=Regex("(?is)<name[^>]*>(.*?)</name>").find(body)?.groupValues?.get(1)?.replace(Regex("<[^>]+>"),"")?.trim()
+            val key=name?.let{coordinateKeyForLabel(it,route)}
+            if(key!=null&&lat!=null&&lon!=null&&lat in -90.0..90.0&&lon in -180.0..180.0)imported[key]=lat to lon
+        }
+        Regex("(?is)<Placemark[^>]*>(.*?)</Placemark>").findAll(raw).forEach{m->
+            val body=m.groupValues[1];val name=Regex("(?is)<name[^>]*>(.*?)</name>").find(body)?.groupValues?.get(1)?.replace(Regex("<[^>]+>"),"")?.trim()
+            val pair=Regex("<coordinates>\\s*(-?[0-9.]+),(-?[0-9.]+)").find(body);val key=name?.let{coordinateKeyForLabel(it,route)}
+            val lon=pair?.groupValues?.get(1)?.toDoubleOrNull();val lat=pair?.groupValues?.get(2)?.toDoubleOrNull()
+            if(key!=null&&lat!=null&&lon!=null&&lat in -90.0..90.0&&lon in -180.0..180.0)imported[key]=lat to lon
+        }
+        loadSavedStopCoordinates();var added=0
+        imported.forEach{(key,point)->if(!stopCoordinates.containsKey(key)){stopCoordinates[key]=point;added++}}
+        if(added>0)persistStopCoordinates()
+        return added
+    }
+
+    private fun handleCoordinateImport(uri:Uri?){
+        if(uri==null)return
+        val route=routes.firstOrNull{it.id==(coordinateImportRouteId?:selectedRouteId)}?:return
+        coordinateImportRouteId=null
+        val path=uri.lastPathSegment.orEmpty().lowercase(Locale.ROOT);val mime=contentResolver.getType(uri).orEmpty().lowercase(Locale.ROOT)
+        val ext=when{path.endsWith(".xlsx")||mime.contains("spreadsheetml")->"xlsx";path.endsWith(".xls")||mime.contains("ms-excel")->"xls";path.endsWith(".ods")||mime.contains("opendocument.spreadsheet")->"ods";else->""}
+        if(ext.isNotBlank()){
+            val result=runCatching{importAddressCoordinates(parseCoordinateRows(readSpreadsheetRows(uri,ext)),route)}
+                .getOrElse{Toast.makeText(this,"Falha ao ler planilha: "+(it.message?:"arquivo inválido"),Toast.LENGTH_LONG).show();return}
+            Toast.makeText(this,"\${result.imported} importada(s), \${result.alreadySaved} preservada(s) por já existirem e \${result.unmatched} sem correspondência.",Toast.LENGTH_LONG).show()
+            if(result.imported>0)Toast.makeText(this,"Use Atualizar lista para recalcular a sequência.",Toast.LENGTH_LONG).show()
             return
         }
-        val count = parseCoordinateImport(raw, route)
-        Toast.makeText(this, if (count > 0) "$count coordenada(s) importada(s)." else
-            "Nenhuma coordenada associada. Use Nome;Latitude;Longitude e nomes iguais aos pontos cadastrados.", Toast.LENGTH_LONG).show()
+        val raw=runCatching{contentResolver.openInputStream(uri)?.bufferedReader()?.use{it.readText()}}.getOrNull()
+        if(raw.isNullOrBlank()){Toast.makeText(this,"Não consegui ler o arquivo.",Toast.LENGTH_LONG).show();return}
+        val count=parseCoordinateImport(raw,route)
+        Toast.makeText(this,if(count>0)"$count coordenada(s) importada(s)." else "Nenhuma coordenada associada. Planilhas: Endereço, Número, CEP, Latitude e Longitude.",Toast.LENGTH_LONG).show()
+        if(count>0)Toast.makeText(this,"Use Atualizar lista para recalcular a sequência.",Toast.LENGTH_LONG).show()
+    }
+
+ow()
         if (count > 0) Toast.makeText(this, "Coordenadas salvas. Use Atualizar lista quando quiser recalcular a sequência.", Toast.LENGTH_LONG).show()
     }
 
