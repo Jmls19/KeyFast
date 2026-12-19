@@ -3356,7 +3356,9 @@ class MainActivity : Activity() {
         if (selectedRouteId == null && selected != null) selectedRouteId = selected.id
 
         content.setPadding(dp(4), dp(2), dp(4), dp(4))
-        fixedHeader.addView(LinearLayout(this).apply {
+        val compactHeader = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT ||
+            resources.configuration.screenWidthDp < 520
+        val headerMain = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(5), dp(2), dp(5), dp(2))
@@ -3368,23 +3370,47 @@ class MainActivity : Activity() {
             }, LinearLayout.LayoutParams(dp(29), dp(29)))
             addView(label("Rota Fácil", 17f, Color.WHITE, true).apply {
                 setTypeface(typeface, android.graphics.Typeface.BOLD_ITALIC)
-            }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(6) })
-            addView(modernButton(selected?.let { "Rota " + it.name + "  ▾" } ?: "Selecionar rota  ▾", {
-                showActiveRouteSelector()
-            }), LinearLayout.LayoutParams(-2, dp(34)).apply { rightMargin = dp(3) })
-            addView(modernButton(if (prefs.getBoolean("external_navigation_mode", false)) "Mapa" else "Navegador", {
-                if (prefs.getBoolean("external_navigation_mode", false)) {
-                    prefs.edit().putBoolean("external_navigation_mode", false).apply()
-                    render()
-                } else showExternalNavigationChooser()
-            }), LinearLayout.LayoutParams(-2, dp(34)).apply { leftMargin = dp(3) })
-            addView(modernButton("↻ Atualizar lista", {
-                if (!hasLocationPermission()) requestMapLocationPermission()
-                else { selected?.let { prefs.edit().putBoolean("route_gps_origin_" + it.id, true).apply() }; refreshStopDistances() }
-            }, true).apply { textSize = 10f; minHeight = dp(32); setPadding(dp(5), 0, dp(5), 0) },
-                LinearLayout.LayoutParams(-2, dp(34)).apply { leftMargin = dp(3) })
-
-        }, LinearLayout.LayoutParams(-1, dp(44)).apply { bottomMargin = dp(3) })
+            }, LinearLayout.LayoutParams(if (compactHeader) -2 else 0, -2, if (compactHeader) 0f else 1f).apply { leftMargin = dp(6) })
+            if (compactHeader) {
+                addView(modernButton(selected?.let { "Rota " + it.name + "  ▾" } ?: "Rota  ▾", {
+                    showActiveRouteSelector()
+                }), LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(8) })
+            } else {
+                addView(modernButton(selected?.let { "Rota " + it.name + "  ▾" } ?: "Selecionar rota  ▾", {
+                    showActiveRouteSelector()
+                }), LinearLayout.LayoutParams(-2, dp(34)).apply { rightMargin = dp(3) })
+                addView(modernButton(if (prefs.getBoolean("external_navigation_mode", false)) "Mapa" else "Navegador", {
+                    if (prefs.getBoolean("external_navigation_mode", false)) {
+                        prefs.edit().putBoolean("external_navigation_mode", false).apply()
+                        render()
+                    } else showExternalNavigationChooser()
+                }), LinearLayout.LayoutParams(-2, dp(34)).apply { leftMargin = dp(3) })
+                addView(modernButton("↻ Atualizar lista", {
+                    if (!hasLocationPermission()) requestMapLocationPermission()
+                    else { selected?.let { prefs.edit().putBoolean("route_gps_origin_" + it.id, true).apply() }; refreshStopDistances() }
+                }, true).apply { textSize = 10f; minHeight = dp(32); setPadding(dp(5), 0, dp(5), 0) },
+                    LinearLayout.LayoutParams(-2, dp(34)).apply { leftMargin = dp(3) })
+            }
+        }
+        fixedHeader.addView(headerMain, LinearLayout.LayoutParams(-1, dp(44)).apply { bottomMargin = dp(3) })
+        if (compactHeader) {
+            fixedHeader.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                setPadding(dp(3), 0, dp(3), 0)
+                addView(modernButton(if (prefs.getBoolean("external_navigation_mode", false)) "Mapa" else "Navegador", {
+                    if (prefs.getBoolean("external_navigation_mode", false)) {
+                        prefs.edit().putBoolean("external_navigation_mode", false).apply()
+                        render()
+                    } else showExternalNavigationChooser()
+                }), LinearLayout.LayoutParams(0, dp(34), 1f).apply { rightMargin = dp(3) })
+                addView(modernButton("↻ Atualizar lista", {
+                    if (!hasLocationPermission()) requestMapLocationPermission()
+                    else { selected?.let { prefs.edit().putBoolean("route_gps_origin_" + it.id, true).apply() }; refreshStopDistances() }
+                }, true).apply { textSize = 10f; minHeight = dp(32); setPadding(dp(5), 0, dp(5), 0) },
+                    LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(3) })
+            }, LinearLayout.LayoutParams(-1, dp(36)).apply { bottomMargin = dp(3) })
+        }
 
         fixedHeader.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
