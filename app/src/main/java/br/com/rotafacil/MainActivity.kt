@@ -1187,7 +1187,7 @@ class MainActivity : Activity() {
         if(ext.isNotBlank()){
             val result=runCatching{importAddressCoordinates(parseCoordinateRows(readSpreadsheetRows(uri,ext)),route)}
                 .getOrElse{Toast.makeText(this,"Falha ao ler planilha: "+(it.message?:"arquivo inválido"),Toast.LENGTH_LONG).show();return}
-            Toast.makeText(this,"\${result.imported} importada(s), \${result.alreadySaved} preservada(s) por já existirem e \${result.unmatched} sem correspondência.",Toast.LENGTH_LONG).show()
+            Toast.makeText(this, result.imported.toString()+" importada(s), "+result.alreadySaved+" preservada(s) por já existirem e "+result.unmatched+" sem correspondência.",Toast.LENGTH_LONG).show()
             if(result.imported>0)Toast.makeText(this,"Use Atualizar lista para recalcular a sequência.",Toast.LENGTH_LONG).show()
             return
         }
