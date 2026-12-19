@@ -1,4 +1,5 @@
 name: Rota Fácil Android CI
+# Testes automatizados e compilação do aplicativo Android
 on:
   pull_request:
     branches: [ "main", "fix/**", "feat/**" ]

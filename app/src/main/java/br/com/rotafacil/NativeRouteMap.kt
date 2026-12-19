@@ -55,6 +55,10 @@ class NativeRouteMap(
     private var map: MapLibreMap? = null
     private var vehicleMarker: Marker? = null
     private val vehicleIcon by lazy { createVehicleLocationIcon() }
+    private lateinit var streetNameView: android.widget.TextView
+    private var lastStreetLookup: LatLng? = null
+    private var streetLookupAt = 0L
+    @Volatile private var streetLookupRunning = false
     private var destinationMarker: Marker? = null
     private var stopMarkers = mutableMapOf<String, Marker>()
     private var pendingStops: List<MapStopMarker> = emptyList()
@@ -75,28 +79,55 @@ class NativeRouteMap(
         MapLibre.getInstance(context.applicationContext)
         mapView = MapView(context)
         mapView.onCreate(savedInstanceState)
-        container.setBackgroundColor(Color.rgb(232, 238, 242))
+        container.background = android.graphics.drawable.GradientDrawable().apply {
+            setColor(Color.rgb(232, 238, 242))
+            cornerRadius = 14f * context.resources.displayMetrics.density
+        }
+        container.clipToOutline = true
         container.addView(mapView, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT
         ))
-        val recenter = Button(context).apply {
-            text = "◎ Minha posição"
-            textSize = 12f
-            isAllCaps = false
-            setTextColor(Color.rgb(23, 36, 59))
-            setBackgroundColor(Color.WHITE)
-            elevation = 5f
+        // Botão manual para recentralizar o mapa na posição GPS do veículo.
+        val recenterButton = android.widget.TextView(context).apply {
+            text = "◎"
+            textSize = 28f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(25, 118, 255))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(Color.WHITE)
+                setStroke((1.5f * context.resources.displayMetrics.density).toInt(), Color.rgb(210, 220, 232))
+            }
+            elevation = 10f * context.resources.displayMetrics.density
+            contentDescription = "Centralizar minha posição"
+            isClickable = true
+            isFocusable = true
             setOnClickListener { centerOnVehicle() }
         }
-        container.addView(recenter, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP or Gravity.END
+        val recenterSize = (48 * context.resources.displayMetrics.density).toInt()
+        container.addView(recenterButton, FrameLayout.LayoutParams(
+            recenterSize, recenterSize, Gravity.END or Gravity.BOTTOM
         ).apply {
-            topMargin = (10 * context.resources.displayMetrics.density).toInt()
-            marginEnd = (10 * context.resources.displayMetrics.density).toInt()
+            rightMargin = (14 * context.resources.displayMetrics.density).toInt()
+            bottomMargin = (58 * context.resources.displayMetrics.density).toInt()
         })
+        streetNameView = android.widget.TextView(context).apply {
+            text = "Aguardando localização"
+            textSize = 12f
+            maxLines = 1
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setPadding(12, 7, 12, 7)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Color.argb(220, 20, 31, 46))
+                cornerRadius = 24f
+            }
+        }
+        container.addView(streetNameView, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM
+        ).apply { leftMargin = 10; rightMargin = 10; bottomMargin = 7 })
 
         mapView.getMapAsync { readyMap ->
             map = readyMap
@@ -125,7 +156,7 @@ class NativeRouteMap(
         }
     }
 
-    fun updateVehicle(latitude: Double, longitude: Double, accuracy: Float) {
+    fun updateVehicle(latitude: Double, longitude: Double, accuracy: Float, bearing: Float? = null, speed: Float? = null) {
         if (!latitude.isFinite() || !longitude.isFinite() ||
             latitude !in -90.0..90.0 || longitude !in -180.0..180.0) return
         val point = LatLng(latitude, longitude)
@@ -134,17 +165,26 @@ class NativeRouteMap(
         val currentMap = map ?: return
         if (vehicleMarker == null) {
             vehicleMarker = currentMap.addMarker(
-                MarkerOptions().position(point).title("Sua posição").icon(vehicleIcon)
+                MarkerOptions().position(point).title("Sua posição GPS").icon(vehicleIcon)
             )
         } else {
             vehicleMarker?.position = point
         }
-        vehicleMarker?.snippet = if (accuracy.isFinite() && accuracy > 0f) "Precisão aproximada: ±${accuracy.toInt()} m" else "Precisão indisponível"
+        // O MapLibre não expõe rotação mutável no Marker legado; a câmera acompanha o rumo.
+        updateStreetName(point)
         if (followMode && !captureMode) {
-            // Mantém o ponto azul no centro, como em um navegador GPS.
-            currentMap.animateCamera(
-                CameraUpdateFactory.newLatLngZoom(point, maxOf(currentMap.cameraPosition.zoom, 16.5))
-            )
+            // Modo navegação permanente: veículo centralizado, zoom próximo e
+            // mapa orientado pelo rumo real somente quando há movimento confiável.
+            val currentBearing = currentMap.cameraPosition.bearing
+            val heading = if (speed != null && speed.isFinite() && speed >= 1.5f &&
+                bearing != null && bearing.isFinite()) bearing.toDouble() else currentBearing
+            val camera = org.maplibre.android.camera.CameraPosition.Builder()
+                .target(point)
+                .zoom(16.5)
+                .bearing(heading)
+                .tilt(45.0)
+                .build()
+            currentMap.animateCamera(CameraUpdateFactory.newCameraPosition(camera))
         }
         val previousStart = lastRouteStart
         if (destinationPosition != null &&
@@ -154,19 +194,42 @@ class NativeRouteMap(
     }
 
     private fun createVehicleLocationIcon(): org.maplibre.android.annotations.Icon {
-        val size = 72
+        // Marcador circular azul de localização, com aro branco e sombra suave.
+        val size = 96
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        // Halo azul suave, aro branco e núcleo azul: o símbolo clássico de posição GPS.
-        paint.color = Color.argb(55, 0, 122, 255)
-        canvas.drawCircle(36f, 36f, 33f, paint)
-        paint.color = Color.WHITE
-        canvas.drawCircle(36f, 36f, 19f, paint)
-        paint.color = Color.rgb(25, 118, 255)
-        canvas.drawCircle(36f, 36f, 15f, paint)
-        paint.color = Color.WHITE
-        canvas.drawCircle(36f, 36f, 4f, paint)
+        val center = size / 2f
+        val radius = 25f
+
+        val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            alpha = 90
+            setShadowLayer(10f, 0f, 4f, Color.argb(150, 0, 0, 0))
+        }
+        canvas.drawCircle(center, center + 2f, radius + 5f, shadow)
+
+        val outerRing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.FILL
+        }
+        canvas.drawCircle(center, center, radius + 5f, outerRing)
+
+        val blueFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = android.graphics.RadialGradient(
+                center - 7f, center - 8f, radius * 1.8f,
+                intArrayOf(Color.rgb(91, 174, 255), Color.rgb(25, 118, 255), Color.rgb(8, 83, 198)),
+                floatArrayOf(0f, 0.58f, 1f),
+                android.graphics.Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawCircle(center, center, radius, blueFill)
+
+        val highlight = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(75, 255, 255, 255)
+            style = Paint.Style.FILL
+        }
+        canvas.drawCircle(center - 8f, center - 9f, 7f, highlight)
+
         return IconFactory.getInstance(container.context).fromBitmap(bitmap)
     }
 
@@ -233,35 +296,62 @@ class NativeRouteMap(
         fitNextRoute = false
         lastRouteStart = start
         thread(name = "rota-facil-map-route") {
-            val points = runCatching {
+            val result = runCatching {
                 val url = URL(
                     "https://router.project-osrm.org/route/v1/driving/" +
                         "${start.longitude},${start.latitude};${end.longitude},${end.latitude}" +
-                        "?overview=full&geometries=geojson"
+                        "?overview=full&geometries=geojson&steps=false"
                 )
                 val connection = (url.openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 8000
-                    readTimeout = 8000
+                    connectTimeout = 15000
+                    readTimeout = 20000
                     requestMethod = "GET"
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("User-Agent", "RotaFacilAndroid/1.0 (route planning)")
                 }
                 try {
-                    val response = connection.inputStream.bufferedReader().use { it.readText() }
-                    val route = JSONObject(response).optJSONArray("routes")?.optJSONObject(0)
-                    val coordinates = route?.optJSONObject("geometry")?.optJSONArray("coordinates")
-                        ?: return@runCatching emptyList<LatLng>()
-                    buildList {
+                    val status = connection.responseCode
+                    val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+                    val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    if (status !in 200..299) {
+                        throw IllegalStateException("Servidor de rotas respondeu HTTP $status" +
+                            if (body.isNotBlank()) ": ${body.take(180)}" else "")
+                    }
+                    val json = JSONObject(body)
+                    val serviceCode = json.optString("code")
+                    if (serviceCode != "Ok") {
+                        throw IllegalStateException(
+                            json.optString("message").ifBlank { "Serviço de rotas: $serviceCode" }
+                        )
+                    }
+                    val route = json.optJSONArray("routes")?.optJSONObject(0)
+                        ?: throw IllegalStateException("O serviço não encontrou um trajeto viário entre esses pontos.")
+                    val coordinates = route.optJSONObject("geometry")?.optJSONArray("coordinates")
+                        ?: throw IllegalStateException("O serviço retornou um trajeto sem geometria.")
+                    val points = buildList {
                         for (index in 0 until coordinates.length()) {
                             val pair = coordinates.optJSONArray(index) ?: continue
-                            if (pair.length() >= 2) add(LatLng(pair.getDouble(1), pair.getDouble(0)))
+                            if (pair.length() >= 2) {
+                                val lon = pair.optDouble(0, Double.NaN)
+                                val lat = pair.optDouble(1, Double.NaN)
+                                if (lat.isFinite() && lon.isFinite() &&
+                                    lat in -90.0..90.0 && lon in -180.0..180.0) {
+                                    add(LatLng(lat, lon))
+                                }
+                            }
                         }
                     }
+                    if (points.size < 2) throw IllegalStateException("O trajeto retornado está incompleto.")
+                    Pair(points, null as String?)
                 } finally {
                     connection.disconnect()
                 }
-            }.getOrDefault(emptyList())
+            }.getOrElse { Pair(emptyList(), it.message ?: "Falha desconhecida ao consultar o trajeto.") }
+
             mainHandler.post {
                 if (sequence != routeRequestSequence || map == null) return@post
                 val currentMap = map ?: return@post
+                val points = result.first
                 if (points.size >= 2) {
                     val boundsBuilder = org.maplibre.android.geometry.LatLngBounds.Builder()
                     points.forEach { boundsBuilder.include(it) }
@@ -279,9 +369,33 @@ class NativeRouteMap(
                         }
                     }
                 } else if (shouldFitCamera) {
-                    Toast.makeText(container.context, "Não foi possível obter o trajeto viário agora. Verifique a conexão e tente Navegar novamente.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(
+                        container.context,
+                        "Não foi possível traçar o trajeto: ${result.second}",
+                        Toast.LENGTH_LONG
+                    ).show()
                 }
             }
+        }
+    }
+
+    private fun updateStreetName(point: LatLng) {
+        val previous = lastStreetLookup
+        val now = System.currentTimeMillis()
+        if (streetLookupRunning || (previous != null && distanceMeters(previous, point) < 45.0 && now - streetLookupAt < 45000L)) return
+        streetLookupRunning = true
+        lastStreetLookup = point
+        streetLookupAt = now
+        thread(name = "rota-facil-reverse-geocode") {
+            val name = runCatching {
+                val url = URL("https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=" + point.latitude + "&lon=" + point.longitude + "&zoom=18&addressdetails=1")
+                val connection = (url.openConnection() as HttpURLConnection).apply { connectTimeout = 5000; readTimeout = 5000; setRequestProperty("User-Agent", "RotaFacilAndroid/1.0") }
+                try {
+                    val address = JSONObject(connection.inputStream.bufferedReader().use { it.readText() }).optJSONObject("address") ?: JSONObject()
+                    address.optString("road").ifBlank { address.optString("pedestrian").ifBlank { address.optString("residential") } }
+                } finally { connection.disconnect() }
+            }.getOrDefault("")
+            mainHandler.post { streetLookupRunning = false; if (name.isNotBlank() && ::streetNameView.isInitialized) streetNameView.text = name }
         }
     }
 
