@@ -3353,7 +3353,7 @@ class MainActivity : Activity() {
         private val dashPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             style = android.graphics.Paint.Style.STROKE
-            strokeWidth = dp(1.2f).toFloat()
+            strokeWidth = 1.2f * resources.displayMetrics.density
             strokeCap = android.graphics.Paint.Cap.ROUND
             pathEffect = android.graphics.DashPathEffect(floatArrayOf(dp(3).toFloat(), dp(2).toFloat()), 0f)
         }
