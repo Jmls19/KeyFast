@@ -1687,16 +1687,7 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Selecione uma rota primeiro.", Toast.LENGTH_SHORT).show()
             return
         }
-        if (operation == "Objeto simples" || operation == "Logística Reversa (recebimento de objetos)") {
-            requestQuickOperationExtraAndQuantity(operation, routeId)
-            return
-        }
-        AlertDialog.Builder(dialogContext())
-            .setTitle(operation)
-            .setItems(arrayOf("Atendimento em endereço listado", "Atendimento em endereço não listado")) { _, choice ->
-                if (choice == 0) chooseListedQuickOperationAddress(operation, routeId)
-                else enterUnlistedQuickOperationAddress(operation, routeId)
-            }.setNegativeButton("Cancelar", null).show()
+        requestQuickOperationExtraAndQuantity(operation, routeId)
     }
 
     private fun requestQuickOperationExtraAndQuantity(operation: String, routeId: String) {
@@ -1711,7 +1702,7 @@ class MainActivity : Activity() {
 
     private fun requestQuickOperationQuantityWithoutAddress(operation: String, routeId: String, extraStop: Boolean) {
         val quantity = EditText(this).apply {
-            hint = "Quantidade de objetos"
+            hint = if (operation.startsWith("Malote")) "Quantidade de malotes" else "Quantidade de objetos"
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
             setText("1")
         }
@@ -1941,7 +1932,75 @@ class MainActivity : Activity() {
         prefs.edit().remove("loaded_route_id").apply()
         saveData()
         render()
+        showJourneySummary(closing)
         Toast.makeText(this, "Rota concluída. Registros consolidados automaticamente.", Toast.LENGTH_LONG).show()
+    }
+
+    private fun journeyEventCard(kind: String, arrival: Boolean, route: RoutePlan): LinearLayout {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(5), dp(2), dp(4), dp(2)); background = rounded(cardColor, 15); elevation = dp(2).toFloat()
+        }
+        card.addView(TextView(this).apply {
+            text = if (arrival) "⌂⚑" else "⌂"; textSize = if (arrival) 15f else 19f
+            gravity = Gravity.CENTER; setTextColor(Color.WHITE); background = rounded(navy, 40)
+        }, LinearLayout.LayoutParams(dp(27), dp(27)))
+        val details = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(8), 0, dp(4), 0)
+            addView(label(kind, 14f, primaryTextColor, true))
+            addView(label(if (arrival) "Retorno à base • encerrar jornada" else "Saída da base • iniciar jornada", 11f, secondaryTextColor))
+        }
+        card.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
+        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        if (arrival) actions.addView(actionIconButton("navigate", navy) {
+            val address = prefs.getString("base_address", "").orEmpty()
+            val lat = if (prefs.contains("base_lat")) prefs.getFloat("base_lat", 0f).toDouble() else null
+            val lon = if (prefs.contains("base_lon")) prefs.getFloat("base_lon", 0f).toDouble() else null
+            val destination = if (lat != null && lon != null) "$lat,$lon" else address
+            if (destination.isBlank()) Toast.makeText(this, "Cadastre a localização da base nas Configurações.", Toast.LENGTH_LONG).show()
+            else runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/dir/?api=1&destination=" + Uri.encode(destination) + "&travelmode=driving"))) }
+                .onFailure { Toast.makeText(this, "Não foi possível abrir a navegação.", Toast.LENGTH_LONG).show() }
+        }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { rightMargin = dp(3) })
+        actions.addView(actionIconButton("confirm", Color.rgb(28, 145, 82)) {
+            val loadId = currentDailyLoadId()
+            if (!arrival) {
+                prefs.edit().putBoolean("journey_departure_confirmed_" + loadId, true)
+                    .putLong("journey_started_" + route.id, System.currentTimeMillis()).apply()
+                Toast.makeText(this, "Partida confirmada. Jornada iniciada.", Toast.LENGTH_SHORT).show()
+                render()
+            } else {
+                if (deliveries.any { !it.completed } || fixedStops.any { it.routeId == route.id && !isFixedStopConfirmed(it) }) {
+                    Toast.makeText(this, "Ainda existem visitas pendentes nesta rota.", Toast.LENGTH_LONG).show()
+                    return@actionIconButton
+                }
+                prefs.edit().putBoolean("journey_arrival_confirmed_" + loadId, true).apply()
+                finishCurrentRoute()
+            }
+        }, LinearLayout.LayoutParams(dp(32), dp(30)))
+        card.addView(actions); card.minimumHeight = dp(60)
+        return card
+    }
+
+    private fun showJourneySummary(closing: JSONObject) {
+        val fmt = java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", Locale("pt", "BR"))
+        val start = closing.optLong("journeyStartedAt", 0L)
+        val end = closing.optLong("closedAt", 0L)
+        val durationMs = if (start > 0L && end > start) end - start else 0L
+        val duration = if (durationMs > 0L) "${durationMs / 3600000L}h ${(durationMs % 3600000L) / 60000L}min" else "—"
+        val summary = "Partida: " + if (start > 0L) fmt.format(Date(start)) else "não registrada" +
+            "\nChegada: " + if (end > 0L) fmt.format(Date(end)) else "não registrada" +
+            "\nDuração: " + duration +
+            "\nQuilometragem: " + String.format(Locale("pt", "BR"), "%.1f km", closing.optDouble("distanceMeters", 0.0) / 1000.0) +
+            "\nEntregas: " + closing.optInt("deliveryCount", 0) +
+            "\nMalotes entregues: " + closing.optInt("mailbagsDelivered", 0) +
+            "\nMalotes coletados: " + closing.optInt("mailbagsCollected", 0) +
+            "\nObjetos recebidos: " + closing.optInt("casualCollections", 0)
+        val dialog = AlertDialog.Builder(dialogContext()).setTitle("Resumo da jornada")
+            .setMessage(summary).setPositiveButton("Fechar", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).text = "Fechar"
+        }
+        dialog.show()
     }
 
     private fun maybePromptDailyClosing(route: RoutePlan) {
@@ -1952,32 +2011,11 @@ class MainActivity : Activity() {
         val key = "daily_closing_prompted_" + route.id + "_" + loadId
         if (prefs.getBoolean(key, false)) return
         prefs.edit().putBoolean(key, true).apply()
-        val baseConfigured = prefs.contains("base_lat") && prefs.contains("base_lon")
-        if (baseConfigured) {
-            prefs.edit().putString("awaiting_base_return_route_id", route.id).apply()
-            Toast.makeText(this, "Todas as visitas concluídas. Retorne à base para encerrar a jornada e registrar a quilometragem completa.", Toast.LENGTH_LONG).show()
-            maybeFinishJourneyAtBase(route.id)
-        } else {
-            content.post { finishCurrentRoute() }
-        }
+        Toast.makeText(this, "Todas as visitas foram concluídas. Confirme o cartão Chegada ao retornar à base para encerrar a jornada.", Toast.LENGTH_LONG).show()
     }
 
     private fun maybeFinishJourneyAtBase(routeId: String) {
-        if (prefs.getString("awaiting_base_return_route_id", null) != routeId) return
-        val route = routes.firstOrNull { it.id == routeId } ?: return
-        if (deliveries.any { !it.completed } || fixedStops.any { it.routeId == routeId && !isFixedStopConfirmed(it) }) return
-        val latitude = if (prefs.contains("base_lat")) prefs.getFloat("base_lat", 0f).toDouble() else return
-        val longitude = if (prefs.contains("base_lon")) prefs.getFloat("base_lon", 0f).toDouble() else return
-        val location = latestLiveGpsLocation(routeId) ?: return
-        val distance = android.location.Location("base").apply {
-            this.latitude = latitude
-            this.longitude = longitude
-        }.distanceTo(location)
-        val allowedRadius = maxOf(100f, (if (location.hasAccuracy()) location.accuracy * 2f else 100f).coerceAtMost(250f))
-        if (distance <= allowedRadius) {
-            prefs.edit().remove("awaiting_base_return_route_id").apply()
-            content.post { finishCurrentRoute() }
-        }
+        // Encerramento manual pelo cartão Chegada; GPS é usado apenas para medir o percurso.
     }
 
     private fun manageFixedStops(routeId: String? = selectedRouteId) {
@@ -3342,6 +3380,10 @@ class MainActivity : Activity() {
         grouped.forEach { group -> routeEntries.add((stopOrder[stopKey(group)] ?: Int.MAX_VALUE) to group) }
         fixedForRoute.forEach { stop -> routeEntries.add((stopOrder["fixed:" + stop.id] ?: Int.MAX_VALUE) to stop) }
         val visibleRouteEntries = routeEntries.sortedBy { it.first }
+        val loadActive = selected != null && deliveries.isNotEmpty() && prefs.getString("loaded_route_id", null) == selected.id
+        if (loadActive && !prefs.getBoolean("journey_departure_confirmed_" + currentDailyLoadId(), false)) {
+            content.addView(journeyEventCard("Partida", false, selected!!), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+        }
         if (visibleRouteEntries.isEmpty()) {
             val empty = surface()
             empty.gravity = Gravity.CENTER
@@ -3519,6 +3561,9 @@ class MainActivity : Activity() {
             }
         }
 
+        if (loadActive && !prefs.getBoolean("journey_arrival_confirmed_" + currentDailyLoadId(), false)) {
+            content.addView(journeyEventCard("Chegada", true, selected!!), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+        }
         // Ações de navegação foram movidas para a barra inferior fixa.
         refreshNativeMapMarkers(visibleRouteEntries)
     }
@@ -3823,7 +3868,7 @@ class MainActivity : Activity() {
             val reasons = if (isCollection)
                 arrayOf("Ponto fechado", "Responsável ausente", "Coleta recusada", "Outro motivo")
             else
-                arrayOf("Destinatário ausente", "Endereço não localizado", "Recusa do recebimento", "Estabelecimento fechado", "Outro motivo")
+                arrayOf("Ausente", "Recusado", "Desconhecido", "Outro Motivo")
             AlertDialog.Builder(dialogContext())
                 .setTitle(if (isCollection) "Motivo da coleta não realizada" else "Motivo da não entrega")
                 .setItems(reasons) { _, reasonIndex ->
@@ -4318,10 +4363,6 @@ class MainActivity : Activity() {
         val loc = runCatching { manager.getProviders(true).mapNotNull { p -> runCatching { manager.getLastKnownLocation(p) }.getOrNull() }.maxByOrNull { it.time } }.getOrNull()
         if (loc == null) { Toast.makeText(this, "GPS sem posição recente. Ative a localização e tente novamente.", Toast.LENGTH_LONG).show(); return }
         activeRoute = route
-        val journeyKey = "journey_started_" + route.id
-        if (prefs.getLong(journeyKey, 0L) <= 0L) {
-            prefs.edit().putLong(journeyKey, System.currentTimeMillis()).apply()
-        }
         saveGpsSample(route.id, loc)
         val serviceIntent = Intent(this, GpsLearningService::class.java).putExtra("route_id", route.id)
         if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(serviceIntent) else startService(serviceIntent)
