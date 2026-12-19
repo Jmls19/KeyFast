@@ -3578,11 +3578,18 @@ class MainActivity : Activity() {
                                 ellipsize = android.text.TextUtils.TruncateAt.END
                             })
                             val examples = items.firstOrNull()?.code.orEmpty()
-                            details.addView(label("▣  $examples", 10f, muted).apply {
-                                setPadding(0, 0, 0, 0)
-                                maxLines = 1
-                                ellipsize = android.text.TextUtils.TruncateAt.END
-                            })
+                            if (examples.isNotBlank()) {
+                                createObjectBarcodeView(examples)?.let { barcode ->
+                                    details.addView(barcode, LinearLayout.LayoutParams(-1, dp(30)).apply {
+                                        topMargin = dp(3)
+                                    })
+                                }
+                                details.addView(label(examples, 9f, muted).apply {
+                                    setPadding(0, 0, 0, 0)
+                                    maxLines = 1
+                                    ellipsize = android.text.TextUtils.TruncateAt.END
+                                })
+                            }
 
                             val actions = LinearLayout(this).apply {
                                 orientation = LinearLayout.HORIZONTAL
@@ -4609,6 +4616,31 @@ class MainActivity : Activity() {
             else Toast.makeText(this, "Permita o acesso à localização para mostrar onde você está no mapa.", Toast.LENGTH_LONG).show()
         }
     }
+    private fun createObjectBarcodeView(value: String): ImageView? {
+        return runCatching {
+            val matrix = com.google.zxing.MultiFormatWriter().encode(
+                value,
+                com.google.zxing.BarcodeFormat.CODE_128,
+                520,
+                90,
+                mapOf(com.google.zxing.EncodeHintType.MARGIN to 0)
+            )
+            val bitmap = Bitmap.createBitmap(matrix.width, matrix.height, Bitmap.Config.ARGB_8888)
+            for (x in 0 until matrix.width) {
+                for (y in 0 until matrix.height) {
+                    bitmap.setPixel(x, y, if (matrix[x, y]) Color.BLACK else Color.WHITE)
+                }
+            }
+            ImageView(this).apply {
+                setImageBitmap(bitmap)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setBackgroundColor(Color.WHITE)
+                contentDescription = "Código de barras Code 128 do objeto $value"
+                setPadding(dp(3), dp(1), dp(3), dp(1))
+            }
+        }.getOrNull()
+    }
+
     private fun deliveryRow(item: Delivery) {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
