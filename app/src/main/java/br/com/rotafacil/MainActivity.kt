@@ -3860,7 +3860,28 @@ class MainActivity : Activity() {
             val validFix = freshLocation != null && freshLocation.hasAccuracy() &&
                 freshLocation.accuracy.isFinite() && freshLocation.accuracy > 0f &&
                 freshLocation.latitude.isFinite() && freshLocation.longitude.isFinite()
-            items.forEach { item -> confirmDelivery(item, route, true, freshLocation, replaceExistingCoordinates, false) }
+            // Carrega coordenadas e históricos uma única vez; processa todos os
+            // objetos em memória e persiste/redesenha somente ao final do lote.
+            loadSavedStopCoordinates()
+            val batchHistory = JSONArray(prefs.getString("delivery_confirmations", "[]"))
+            val batchApproximateKeys = prefs.getStringSet("approximate_coordinate_keys", emptySet())?.toMutableSet() ?: mutableSetOf()
+            items.forEach { item ->
+                confirmDelivery(
+                    item, route, true, freshLocation, replaceExistingCoordinates, false,
+                    batchConfirmations = batchHistory,
+                    deferBatchWrites = true,
+                    batchApproximateKeys = batchApproximateKeys
+                )
+            }
+            persistStopCoordinates()
+            prefs.edit()
+                .putString("delivery_confirmations", batchHistory.toString())
+                .putStringSet("approximate_coordinate_keys", batchApproximateKeys)
+                .apply()
+            freshLocation?.let { saveGpsSample(route.id, it) }
+            saveData()
+            activeRoute = route
+            selectedRouteId = route.id
             render()
             Toast.makeText(this, "Visita Confirmada", Toast.LENGTH_SHORT).show()
             if (needsCoordinate && validFix) {
@@ -4330,16 +4351,27 @@ class MainActivity : Activity() {
         render()
     }
 
-    private fun confirmDelivery(item: Delivery, route: RoutePlan, delivered: Boolean = true, freshLocation: android.location.Location?, replaceExistingCoordinates: Boolean = false, showMessages: Boolean = true, outcomeReason: String = "") {
-        // A confirmação aprende a posição GPS somente quando ainda não existe
-        // coordenada marcada para este endereço; referências conhecidas são imutáveis.
-        val confirmations = JSONArray(prefs.getString("delivery_confirmations", "[]"))
+    private fun confirmDelivery(
+        item: Delivery,
+        route: RoutePlan,
+        delivered: Boolean = true,
+        freshLocation: android.location.Location?,
+        replaceExistingCoordinates: Boolean = false,
+        showMessages: Boolean = true,
+        outcomeReason: String = "",
+        batchConfirmations: JSONArray? = null,
+        deferBatchWrites: Boolean = false,
+        batchApproximateKeys: MutableSet<String>? = null
+    ) {
+        // No fluxo individual mantém o comportamento original. No lote, os dados
+        // compartilhados são carregados uma vez e gravados somente após todos os itens.
+        val confirmations = batchConfirmations ?: JSONArray(prefs.getString("delivery_confirmations", "[]"))
         // A confirmação usa exatamente a mesma chave canônica do otimizador.
         // Os campos do endereço também permitem migrar registros antigos com chave legada.
         val key = deliveryAddressKey(item.address, item.number, item.cep)
         val sharedKey = sharedCoordinateKey(item.address, item.number, item.cep)
         val legacyKey = legacySharedCoordinateKey(item.address, item.number, item.cep)
-        loadSavedStopCoordinates()
+        if (!deferBatchWrites) loadSavedStopCoordinates()
         val oldAddressKey = deliveryAddressKey(item.address, item.number, "")
         val alreadyKnownPoint = stopCoordinates[key]
             ?: stopCoordinates[sharedKey]
@@ -4360,7 +4392,8 @@ class MainActivity : Activity() {
         if (learnedPoint != null) {
             stopCoordinates[key] = learnedPoint
             stopCoordinates[sharedKey] = learnedPoint
-            val approximateKeys = prefs.getStringSet("approximate_coordinate_keys", emptySet())?.toMutableSet() ?: mutableSetOf()
+            val approximateKeys = batchApproximateKeys
+                ?: (prefs.getStringSet("approximate_coordinate_keys", emptySet())?.toMutableSet() ?: mutableSetOf())
             if (freshLocation?.extras?.getBoolean("rota_approximate_fix", false) == true) {
                 approximateKeys.add(key)
                 approximateKeys.add(sharedKey)
@@ -4368,8 +4401,10 @@ class MainActivity : Activity() {
                 approximateKeys.remove(key)
                 approximateKeys.remove(sharedKey)
             }
-            prefs.edit().putStringSet("approximate_coordinate_keys", approximateKeys).apply()
-            persistStopCoordinates()
+            if (!deferBatchWrites) {
+                prefs.edit().putStringSet("approximate_coordinate_keys", approximateKeys).apply()
+                persistStopCoordinates()
+            }
         }
         val today = java.text.SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(java.util.Date())
         val todayStops = (0 until confirmations.length()).mapNotNull { i -> confirmations.optJSONObject(i) }
@@ -4405,14 +4440,16 @@ class MainActivity : Activity() {
                 .put("accuracy", accuracy)
         }
         confirmations.put(confirmationRecord)
-        freshLocation?.let { saveGpsSample(route.id, it) }
+        if (!deferBatchWrites) freshLocation?.let { saveGpsSample(route.id, it) }
         val index = deliveries.indexOfFirst { it.id == item.id }
         if (index >= 0) deliveries[index] = deliveries[index].copy(completed = true, notDelivered = !delivered)
-        prefs.edit().putString("delivery_confirmations", confirmations.toString()).apply()
-        saveData()
-        activeRoute = route
-        selectedRouteId = route.id
-        render()
+        if (!deferBatchWrites) {
+            prefs.edit().putString("delivery_confirmations", confirmations.toString()).apply()
+            saveData()
+            activeRoute = route
+            selectedRouteId = route.id
+            render()
+        }
         if (showMessages) {
             Toast.makeText(this, "Visita Confirmada", Toast.LENGTH_SHORT).show()
             if (alreadyKnownPoint == null && confirmationFix != null) {
