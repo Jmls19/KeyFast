@@ -1285,7 +1285,10 @@ class MainActivity : Activity() {
         java.text.SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(Date(timestamp))
 
     private fun fixedPointsCount(rows: List<JSONObject>): Int =
-        rows.map { it.optString("fixedStopId").ifBlank { it.optString("name") + "|" + it.optString("address") } }.distinct().size
+        rows.map { row ->
+            val day = row.optString("dayKey").ifBlank { statisticsDayKey(row.optLong("confirmedAt")) }
+            day + "|" + row.optString("fixedStopId").ifBlank { row.optString("name") + "|" + row.optString("address") }
+        }.distinct().size
 
     private fun buildStatisticsSummary(routeId: String, period: Int): JSONObject {
         ensureStatisticsHistory()
@@ -1328,14 +1331,20 @@ class MainActivity : Activity() {
         val stopKeys = linkedSetOf<String>()
         deliveries.forEach { row ->
             val key = normalizedStop(row.optString("address"), row.optString("number")).ifBlank { row.optString("stopKey") }
-            if (key.isNotBlank()) stopKeys.add(key)
+            if (key.isNotBlank()) stopKeys.add(statisticsDayKey(row.optLong("confirmedAt")) + "|" + key)
         }
         fixed.forEach { row ->
             val key = normalizedStop(row.optString("address"), row.optString("number")).ifBlank { row.optString("fixedStopId") }
-            if (key.isNotBlank()) stopKeys.add(key)
+            if (key.isNotBlank()) stopKeys.add(statisticsDayKey(row.optLong("confirmedAt")) + "|" + key)
+        }
+        quick.filter { !it.optBoolean("extraStop", false) }.forEach { row ->
+            val key = normalizedStop(row.optString("address"), row.optString("number")).ifBlank { row.optString("stopKey") }
+            if (key.isNotBlank()) stopKeys.add(statisticsDayKey(row.optLong("confirmedAt")) + "|" + key)
         }
         quick.filter { it.optBoolean("extraStop", false) }.forEach { row ->
-            row.optString("stopKey").takeIf { it.isNotBlank() }?.let { stopKeys.add("extra:" + it) }
+            row.optString("stopKey").takeIf { it.isNotBlank() }?.let {
+                stopKeys.add(statisticsDayKey(row.optLong("confirmedAt")) + "|extra:" + it)
+            }
         }
         val totalMinutes = closings.sumOf {
             ((it.optLong("closedAt") - it.optLong("journeyStartedAt")) / 60000L).coerceAtLeast(0L)
@@ -1487,6 +1496,7 @@ class MainActivity : Activity() {
             report.removeAllViews()
             val data = buildStatisticsSummary(routeId, period)
             val days = data.optInt("days")
+            metric("Indicador", "Total", "Média/dia")
             section("RESUMO DA JORNADA")
             metric("Dias trabalhados", days.toString(), "—")
             metric("Tempo trabalhado", durationText(data.optLong("totalMinutes")),
@@ -1544,23 +1554,21 @@ class MainActivity : Activity() {
         val distanceKm = data.optDouble("totalMeters") / 1000.0
         val averageKm = data.optDouble("averageMeters") / 1000.0
         val rows = listOf(
-            "Dias trabalhados" to data.optInt("days").toString(),
-            "Tempo trabalhado" to durationText(data.optLong("totalMinutes")),
-            "Tempo médio por dia" to if (days > 0) durationText(data.optDouble("averageMinutes").toLong()) else "—",
-            "Quilometragem" to if (distanceKm > 0.0) decimal(distanceKm) + " km" else "—",
-            "Quilometragem média por dia" to if (days > 0 && averageKm > 0.0) decimal(averageKm) + " km" else "—",
-            "Objetos" to data.optInt("totalObjects").toString(),
-            "Entregues" to data.optInt("delivered").toString(),
-            "Não entregues" to data.optInt("notDelivered").toString(),
-            "Eficiência" to decimal(data.optDouble("efficiency")) + "%",
-            "Pontos de parada" to data.optInt("stops").toString(),
-            "Objetos por ponto" to decimal(data.optDouble("objectsPerPoint"), 2),
-            "Objetos em pontos de coleta" to data.optInt("fixedObjects").toString(),
-            "Pontos de coleta visitados" to data.optInt("fixedPoints").toString(),
-            "Malotes entregues" to data.optInt("mailbagsDelivered").toString(),
-            "Malotes coletados" to data.optInt("mailbagsCollected").toString(),
-            "Logística reversa" to data.optInt("reverseObjects").toString(),
-            "Objetos simples" to data.optInt("simpleObjects").toString()
+            Triple("Dias trabalhados", data.optInt("days").toString(), "—"),
+            Triple("Tempo trabalhado", durationText(data.optLong("totalMinutes")), if (days > 0) durationText(data.optDouble("averageMinutes").toLong()) else "—"),
+            Triple("Quilometragem", if (distanceKm > 0.0) decimal(distanceKm) + " km" else "—", if (days > 0 && averageKm > 0.0) decimal(averageKm) + " km" else "—"),
+            Triple("Objetos", data.optInt("totalObjects").toString(), if (days > 0) decimal(data.optDouble("averageObjects")) else "—"),
+            Triple("Entregues", data.optInt("delivered").toString(), if (days > 0) decimal(data.optDouble("averageDelivered")) else "—"),
+            Triple("Não entregues", data.optInt("notDelivered").toString(), if (days > 0) decimal(data.optDouble("averageNotDelivered")) else "—"),
+            Triple("Eficiência", decimal(data.optDouble("efficiency")) + "%", "Percentual global"),
+            Triple("Pontos de parada", data.optInt("stops").toString(), if (days > 0) decimal(data.optInt("stops").toDouble() / days) else "—"),
+            Triple("Objetos por ponto", decimal(data.optDouble("objectsPerPoint"), 2), "Relação global"),
+            Triple("Objetos em pontos de coleta", data.optInt("fixedObjects").toString(), if (days > 0) decimal(data.optDouble("averageFixedObjects")) else "—"),
+            Triple("Pontos de coleta visitados", data.optInt("fixedPoints").toString(), if (days > 0) decimal(data.optDouble("averageFixedPoints")) else "—"),
+            Triple("Malotes entregues", data.optInt("mailbagsDelivered").toString(), if (days > 0) decimal(data.optDouble("averageMailbagsDelivered")) else "—"),
+            Triple("Malotes coletados", data.optInt("mailbagsCollected").toString(), if (days > 0) decimal(data.optDouble("averageMailbagsCollected")) else "—"),
+            Triple("Logística reversa", data.optInt("reverseObjects").toString(), if (days > 0) decimal(data.optDouble("averageReverseObjects")) else "—"),
+            Triple("Objetos simples", data.optInt("simpleObjects").toString(), if (days > 0) decimal(data.optDouble("averageSimpleObjects")) else "—")
         )
         pendingStatsExportText = if (asPdf) {
             buildString {
@@ -1568,17 +1576,20 @@ class MainActivity : Activity() {
                 appendLine("Rota: " + routeName)
                 appendLine("Período: " + periodName)
                 appendLine()
-                rows.forEach { (name, value) -> appendLine(name + ": " + value) }
+                appendLine("Indicador | Total | Média por dia")
+                rows.forEach { (name, total, average) -> appendLine(name + " | " + total + " | " + average) }
                 appendLine()
                 appendLine("As médias diárias consideram somente jornadas concluídas com Partida e Chegada.")
             }
         } else {
             buildString {
-                appendLine("Indicador;Total")
-                appendLine("Rota;" + routeName.replace(";", ","))
-                appendLine("Período;" + periodName)
-                rows.forEach { (name, value) -> appendLine(name.replace(";", ",") + ";" + value.replace(";", ",")) }
-                appendLine("Observação;Médias calculadas somente com jornadas concluídas")
+                appendLine("Indicador;Total;Média por dia")
+                appendLine("Rota;" + routeName.replace(";", ",") + ";")
+                appendLine("Período;" + periodName + ";")
+                rows.forEach { (name, total, average) ->
+                    appendLine(name.replace(";", ",") + ";" + total.replace(";", ",") + ";" + average.replace(";", ","))
+                }
+                appendLine("Observação;Médias calculadas somente com jornadas concluídas;")
             }
         }
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
