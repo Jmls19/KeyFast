@@ -3336,45 +3336,40 @@ class MainActivity : Activity() {
         }.start()
     }
     private inner class RotaWordmarkView(context: Context) : View(context) {
-        private val wordPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        private val titlePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            typeface = android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD)
+            typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
+            letterSpacing = 0.02f
         }
-        private val roadPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            style = android.graphics.Paint.Style.STROKE
-            strokeWidth = dp(1).toFloat()
-            strokeCap = android.graphics.Paint.Cap.BUTT
-            pathEffect = android.graphics.DashPathEffect(floatArrayOf(dp(3).toFloat(), dp(2).toFloat()), 0f)
+        private val subPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(255, 184, 77)
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+            letterSpacing = 0.16f
         }
-        private val arrowPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
+        private val routePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(255, 184, 77)
             style = android.graphics.Paint.Style.STROKE
-            strokeWidth = 1.4f * resources.displayMetrics.density
+            strokeWidth = dp(2).toFloat()
             strokeCap = android.graphics.Paint.Cap.ROUND
             strokeJoin = android.graphics.Paint.Join.ROUND
         }
-        private val accentPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = cyan
-            textSize = dp(9).toFloat()
-            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
-        }
         override fun onDraw(canvas: android.graphics.Canvas) {
             super.onDraw(canvas)
-            val base = dp(23).toFloat()
-            wordPaint.textSize = dp(22).toFloat()
-            canvas.drawText("R", 0f, base, wordPaint)
-            wordPaint.textSize = dp(17).toFloat()
-            canvas.drawText("ota", dp(16).toFloat(), base, wordPaint)
-            val roadY = dp(26).toFloat()
-            canvas.drawLine(dp(2).toFloat(), roadY, dp(68).toFloat(), roadY, roadPaint)
-            val arrow = android.graphics.Path().apply {
-                moveTo(dp(64).toFloat(), dp(23).toFloat())
-                lineTo(dp(69).toFloat(), roadY)
-                lineTo(dp(64).toFloat(), dp(29).toFloat())
+            val x = dp(2).toFloat()
+            val y = dp(23).toFloat()
+            titlePaint.textSize = dp(18).toFloat()
+            canvas.drawText("ROTA", x, y, titlePaint)
+            subPaint.textSize = dp(8).toFloat()
+            canvas.drawText("FÁCIL", x + dp(1), dp(34).toFloat(), subPaint)
+            val route = android.graphics.Path().apply {
+                moveTo(dp(48).toFloat(), dp(28).toFloat())
+                cubicTo(dp(53).toFloat(), dp(28).toFloat(), dp(54).toFloat(), dp(19).toFloat(), dp(62).toFloat(), dp(19).toFloat())
+                lineTo(dp(68).toFloat(), dp(19).toFloat())
+                moveTo(dp(63).toFloat(), dp(15).toFloat())
+                lineTo(dp(68).toFloat(), dp(19).toFloat())
+                lineTo(dp(63).toFloat(), dp(23).toFloat())
             }
-            canvas.drawPath(arrow, arrowPaint)
-            canvas.drawText("Fácil", dp(22).toFloat(), dp(35).toFloat(), accentPaint)
+            canvas.drawPath(route, routePaint)
         }
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             setMeasuredDimension(resolveSize(dp(76), widthMeasureSpec), resolveSize(dp(36), heightMeasureSpec))
