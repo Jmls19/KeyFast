@@ -3471,8 +3471,8 @@ class MainActivity : Activity() {
                             textSize = 12f
                             gravity = Gravity.CENTER
                             setTypeface(typeface, android.graphics.Typeface.BOLD)
-                            setTextColor(Color.WHITE)
-                            background = rounded(Color.rgb(194, 135, 35), 40)
+                            setTextColor(Color.rgb(31, 37, 34))
+                            background = rounded(Color.rgb(239, 177, 60), 40)
                         }, LinearLayout.LayoutParams(dp(27), dp(27)))
                         val details = LinearLayout(this).apply {
                             orientation = LinearLayout.VERTICAL
