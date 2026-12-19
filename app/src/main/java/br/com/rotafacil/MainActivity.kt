@@ -157,30 +157,6 @@ class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("rota_facil_data", MODE_PRIVATE) }
     private val stopCoordinates = mutableMapOf<String, Pair<Double, Double>>()
     private val stopOrder = mutableMapOf<String, Int>()
-    private val floatingActionReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            val action = intent?.action ?: return
-            val route = routes.firstOrNull { it.id == (intent.getStringExtra("route_id") ?: selectedRouteId) } ?: return
-            val ids = intent.getStringArrayListExtra("delivery_ids")?.toSet() ?: emptySet()
-            val items = deliveries.filter { it.id in ids }
-            val fixedStop = intent.getStringExtra("fixed_stop_id")?.let { id -> fixedStops.firstOrNull { it.id == id && it.routeId == route.id } }
-            when (action) {
-                "br.com.rotafacil.FLOAT_CONFIRM" -> if (fixedStop != null) confirmFixedStop(fixedStop, route, false) else confirmStop(items, route, false)
-                "br.com.rotafacil.FLOAT_REPLACE" -> if (fixedStop != null) confirmFixedStop(fixedStop, route, true) else confirmStop(items, route, true)
-                "br.com.rotafacil.FLOAT_NAVIGATE" -> if (fixedStop != null) navigateToFixedStop(fixedStop) else navigateToStop(items)
-                "br.com.rotafacil.FLOAT_DELETE" -> {
-                    AlertDialog.Builder(dialogContext())
-                        .setMessage("Excluir esta parada e seus objetos somente da lista atual?")
-                        .setNegativeButton("Cancelar", null)
-                        .setPositiveButton("Excluir") { _, _ ->
-                            deliveries.removeAll { it.id in ids }
-                            saveData()
-                            render()
-                        }.show()
-                }
-            }
-        }
-    }
     private var liveLocationTextView: TextView? = null
     private val liveGpsHandler = Handler(Looper.getMainLooper())
     @Volatile private var reverseGeocodeRunning = false
@@ -364,14 +340,6 @@ class MainActivity : Activity() {
         loadSavedStopCoordinates()
         loadData()
         saveData()
-        val filter = android.content.IntentFilter().apply {
-            addAction("br.com.rotafacil.FLOAT_CONFIRM")
-            addAction("br.com.rotafacil.FLOAT_REPLACE")
-            addAction("br.com.rotafacil.FLOAT_NAVIGATE")
-            addAction("br.com.rotafacil.FLOAT_DELETE")
-        }
-        if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(floatingActionReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        else @Suppress("DEPRECATION") registerReceiver(floatingActionReceiver, filter)
         val gpsFilter = android.content.IntentFilter("br.com.rotafacil.GPS_LOCATION_UPDATED")
         if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(liveGpsReceiver, gpsFilter, Context.RECEIVER_NOT_EXPORTED)
         else @Suppress("DEPRECATION") registerReceiver(liveGpsReceiver, gpsFilter)
@@ -393,7 +361,6 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        runCatching { unregisterReceiver(floatingActionReceiver) }
         runCatching { unregisterReceiver(liveGpsReceiver) }
         liveGpsHandler.removeCallbacksAndMessages(null)
 
@@ -483,8 +450,6 @@ class MainActivity : Activity() {
         }
 
     private fun render() {
-        prefs.edit().putBoolean("floating_window_enabled", false).apply()
-        stopService(Intent(this, FloatingWindowService::class.java))
         window.statusBarColor = if (darkTheme) Color.rgb(12,21,22) else navy
         window.navigationBarColor = if (darkTheme) Color.rgb(12,21,22) else navy
         window.decorView.systemUiVisibility = 0
@@ -930,31 +895,6 @@ class MainActivity : Activity() {
             stopCoordinates[candidate]?.let { (lat, lon) ->
                 lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0
             } == true
-        }
-    }
-
-    private fun toggleFloatingWindowMode(route: RoutePlan?) {
-        if (route == null) {
-            Toast.makeText(this, "Selecione uma rota antes de ativar o modo janela.", Toast.LENGTH_LONG).show()
-            return
-        }
-        if (android.os.Build.VERSION.SDK_INT >= 23 && !android.provider.Settings.canDrawOverlays(this)) {
-            val permissionIntent = Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:" + packageName))
-            startActivityForResult(permissionIntent, 740)
-            Toast.makeText(this, "Autorize 'Sobrepor a outros apps' para usar a janela flutuante.", Toast.LENGTH_LONG).show()
-            return
-        }
-        val enabled = prefs.getBoolean("floating_window_enabled", false)
-        if (enabled) {
-            prefs.edit().putBoolean("floating_window_enabled", false).apply()
-            stopService(Intent(this, FloatingWindowService::class.java))
-            Toast.makeText(this, "Modo janela desativado.", Toast.LENGTH_SHORT).show()
-        } else {
-            prefs.edit().putBoolean("floating_window_enabled", true).putString("floating_window_route_id", route.id).apply()
-            val serviceIntent = Intent(this, FloatingWindowService::class.java).putExtra("route_id", route.id)
-            startService(serviceIntent)
-            Toast.makeText(this, "Janela flutuante ativada. Ela ficará sobre o Google Maps.", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -4758,10 +4698,6 @@ class MainActivity : Activity() {
             appendNextLoad = false
             importRouteId = null
             prefs.edit().remove("append_next_load").remove("append_target_route_id").apply()
-        } else if (requestCode == 740) {
-            if (android.os.Build.VERSION.SDK_INT < 23 || android.provider.Settings.canDrawOverlays(this)) {
-                toggleFloatingWindowMode(routes.firstOrNull { it.id == selectedRouteId })
-            } else Toast.makeText(this, "A permissão para sobrepor outros aplicativos não foi concedida.", Toast.LENGTH_LONG).show()
         } else if (requestCode == 741 && resultCode == RESULT_OK) {
             handleCoordinateImport(data?.data)
         } else if (requestCode == 742 && resultCode == RESULT_OK) {
@@ -5083,14 +5019,6 @@ class MainActivity : Activity() {
             .putString("fixed_stops", f.toString())
         selectedRouteId?.let { editor.putString("deliveries_route_$it", d.toString()).putString("selected_route_id", it) }
         editor.apply()
-        if (prefs.getBoolean("floating_window_enabled", false)) {
-            val activeId = prefs.getString("floating_window_route_id", selectedRouteId)
-            if (!activeId.isNullOrBlank()) {
-                startService(Intent(this, FloatingWindowService::class.java)
-                    .setAction("br.com.rotafacil.FLOAT_REFRESH")
-                    .putExtra("route_id", activeId))
-            }
-        }
     }
 
     private fun loadDeliveriesForRoute(routeId: String?) {
