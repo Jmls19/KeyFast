@@ -79,7 +79,11 @@ class NativeRouteMap(
         MapLibre.getInstance(context.applicationContext)
         mapView = MapView(context)
         mapView.onCreate(savedInstanceState)
-        container.setBackgroundColor(Color.rgb(232, 238, 242))
+        container.background = android.graphics.drawable.GradientDrawable().apply {
+            setColor(Color.rgb(232, 238, 242))
+            cornerRadius = 14f * context.resources.displayMetrics.density
+        }
+        container.clipToOutline = true
         container.addView(mapView, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT
