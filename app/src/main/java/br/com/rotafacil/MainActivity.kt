@@ -1337,7 +1337,7 @@ class MainActivity : Activity() {
             val key = normalizedStop(row.optString("address"), row.optString("number")).ifBlank { row.optString("fixedStopId") }
             if (key.isNotBlank()) stopKeys.add(statisticsDayKey(row.optLong("confirmedAt")) + "|" + key)
         }
-        quick.filter { !it.optBoolean("extraStop", false) }.forEach { row ->
+        quick.filter { !it.optBoolean("extraStop", false) && it.optString("address").isNotBlank() }.forEach { row ->
             val key = normalizedStop(row.optString("address"), row.optString("number")).ifBlank { row.optString("stopKey") }
             if (key.isNotBlank()) stopKeys.add(statisticsDayKey(row.optLong("confirmedAt")) + "|" + key)
         }
