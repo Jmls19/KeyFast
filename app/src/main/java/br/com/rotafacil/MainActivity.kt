@@ -163,6 +163,7 @@ class MainActivity : Activity() {
     private var lastReverseGeocodeLocation: android.location.Location? = null
     private var lastReverseGeocodeAt = 0L
     private var liveGpsSequence = 0L
+    @Volatile private var deliveryBatchInProgress = false
     private val liveGpsReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val routeId = intent?.getStringExtra("route_id") ?: return
@@ -3970,46 +3971,82 @@ class MainActivity : Activity() {
     }
 
     private fun confirmStop(items: List<Delivery>, route: RoutePlan, replaceExistingCoordinates: Boolean = false) {
-        if (items.isEmpty()) return
+        if (items.isEmpty() || deliveryBatchInProgress) return
+        deliveryBatchInProgress = true
         requestFreshGpsForConfirmation(route) { freshLocation ->
             val needsCoordinate = items.any { !hasSavedDeliveryCoordinates(it) }
             val validFix = freshLocation != null && freshLocation.hasAccuracy() &&
                 freshLocation.accuracy.isFinite() && freshLocation.accuracy > 0f &&
                 freshLocation.latitude.isFinite() && freshLocation.longitude.isFinite()
-            // Carrega coordenadas e históricos uma única vez; processa todos os
-            // objetos em memória e persiste/redesenha somente ao final do lote.
-            loadSavedStopCoordinates()
-            val batchHistory = JSONArray(prefs.getString("delivery_confirmations", "[]"))
-            val batchApproximateKeys = prefs.getStringSet("approximate_coordinate_keys", emptySet())?.toMutableSet() ?: mutableSetOf()
-            items.forEach { item ->
-                confirmDelivery(
-                    item, route, true, freshLocation, replaceExistingCoordinates, false,
-                    batchConfirmations = batchHistory,
-                    deferBatchWrites = true,
-                    batchApproximateKeys = batchApproximateKeys
-                )
+            // O lote roda fora da thread principal: o diálogo modal impede novas
+            // ações na lista enquanto as estruturas operacionais são atualizadas.
+            val progress = android.app.ProgressDialog(this).apply {
+                setTitle("Confirmando visitas")
+                setMessage("Processando ${items.size} objeto(s)…")
+                setCancelable(false)
+                setCanceledOnTouchOutside(false)
+                show()
             }
-            persistStopCoordinates()
-            items.forEach { item ->
-                val matching = (0 until batchHistory.length()).mapNotNull { batchHistory.optJSONObject(it) }
-                    .lastOrNull { it.optString("deliveryId") == item.id }
-                if (matching != null) appendStatisticsRecord("stats_delivery_events", matching)
-            }
-            prefs.edit()
-                .putString("delivery_confirmations", batchHistory.toString())
-                .putStringSet("approximate_coordinate_keys", batchApproximateKeys)
-                .apply()
-            freshLocation?.let { saveGpsSample(route.id, it) }
-            saveData()
-            activeRoute = route
-            selectedRouteId = route.id
-            render()
-            Toast.makeText(this, "Visita Confirmada", Toast.LENGTH_SHORT).show()
-            if (needsCoordinate && validFix) {
-                Handler(Looper.getMainLooper()).postDelayed({
-                    Toast.makeText(this, "Nova Coordenada Recebida", Toast.LENGTH_LONG).show()
-                }, 1100L)
-            }
+            Thread({
+                val originalDeliveries = deliveries.toList()
+                val originalCoordinates = stopCoordinates.toMap()
+                try {
+                    // Coordenadas e histórico são carregados uma única vez.
+                    loadSavedStopCoordinates()
+                    val batchHistory = JSONArray(prefs.getString("delivery_confirmations", "[]"))
+                    val batchApproximateKeys = prefs.getStringSet("approximate_coordinate_keys", emptySet())?.toMutableSet() ?: mutableSetOf()
+                    items.forEach { item ->
+                        confirmDelivery(
+                            item, route, true, freshLocation, replaceExistingCoordinates, false,
+                            batchConfirmations = batchHistory,
+                            deferBatchWrites = true,
+                            batchApproximateKeys = batchApproximateKeys
+                        )
+                    }
+                    persistStopCoordinates()
+                    items.forEach { item ->
+                        val matching = (0 until batchHistory.length()).mapNotNull { batchHistory.optJSONObject(it) }
+                            .lastOrNull { it.optString("deliveryId") == item.id }
+                        if (matching != null) appendStatisticsRecord("stats_delivery_events", matching)
+                    }
+                    prefs.edit()
+                        .putString("delivery_confirmations", batchHistory.toString())
+                        .putStringSet("approximate_coordinate_keys", batchApproximateKeys)
+                        .apply()
+                    freshLocation?.let { saveGpsSample(route.id, it) }
+                    saveData()
+                    runOnUiThread {
+                        activeRoute = route
+                        selectedRouteId = route.id
+                        deliveryBatchInProgress = false
+                        progress.dismiss()
+                        render()
+                        Toast.makeText(this, "Visita Confirmada", Toast.LENGTH_SHORT).show()
+                        if (needsCoordinate && validFix) {
+                            Handler(Looper.getMainLooper()).postDelayed({
+                                Toast.makeText(this, "Nova Coordenada Recebida", Toast.LENGTH_LONG).show()
+                            }, 1100L)
+                        }
+                    }
+                } catch (error: Throwable) {
+                    // Evita deixar a lista parcialmente confirmada em memória se
+                    // ocorrer falha antes da gravação final do lote.
+                    deliveries.clear()
+                    deliveries.addAll(originalDeliveries)
+                    stopCoordinates.clear()
+                    stopCoordinates.putAll(originalCoordinates)
+                    runOnUiThread {
+                        deliveryBatchInProgress = false
+                        progress.dismiss()
+                        render()
+                        Toast.makeText(
+                            this,
+                            "Não foi possível concluir a confirmação. Nenhum lote foi finalizado: ${error.message ?: "erro inesperado"}.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }, "rota-facil-confirm-batch").start()
         }
     }
 
