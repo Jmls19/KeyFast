@@ -1971,6 +1971,10 @@ class MainActivity : Activity() {
                 Toast.makeText(this, "Partida confirmada. Jornada iniciada.", Toast.LENGTH_SHORT).show()
                 render()
             } else {
+                if (!prefs.getBoolean("journey_departure_confirmed_" + loadId, false)) {
+                    Toast.makeText(this, "Confirme primeiro o cartão Partida.", Toast.LENGTH_LONG).show()
+                    return@actionIconButton
+                }
                 if (deliveries.any { !it.completed } || fixedStops.any { it.routeId == route.id && !isFixedStopConfirmed(it) }) {
                     Toast.makeText(this, "Ainda existem visitas pendentes nesta rota.", Toast.LENGTH_LONG).show()
                     return@actionIconButton
@@ -2001,11 +2005,28 @@ class MainActivity : Activity() {
             append("\nMalotes coletados: ").append(closing.optInt("mailbagsCollected", 0))
             append("\nObjetos recebidos: ").append(closing.optInt("casualCollections", 0))
         }
-        val dialog = AlertDialog.Builder(dialogContext()).setTitle("Resumo da jornada")
-            .setMessage(summary).setPositiveButton("Fechar", null).create()
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).text = "Fechar"
+        lateinit var dialog: AlertDialog
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(label("Resumo da jornada", 18f, primaryTextColor, true), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(TextView(this@MainActivity).apply {
+                text = "×"; textSize = 24f; gravity = Gravity.CENTER
+                setTextColor(secondaryTextColor); setPadding(dp(10), 0, dp(2), 0)
+                setOnClickListener { dialog.dismiss() }
+            }, LinearLayout.LayoutParams(dp(36), dp(36)))
         }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(14), dp(20), dp(4))
+            addView(header)
+            addView(TextView(this@MainActivity).apply {
+                text = summary; textSize = 14f; setTextColor(primaryTextColor)
+                setPadding(0, dp(10), 0, dp(8))
+            })
+        }
+        dialog = AlertDialog.Builder(dialogContext()).setView(panel)
+            .setPositiveButton("Fechar", null).create()
         dialog.show()
     }
 
