@@ -1039,28 +1039,98 @@ class MainActivity : Activity() {
     private data class CoordinateImportResult(val imported: Int, val alreadySaved: Int, val unmatched: Int)
 
     private fun readOdsRows(input: InputStream): List<List<String>> {
-        var xml = ""
-        ZipInputStream(input).use { zip ->
-            while (true) { val entry = zip.nextEntry ?: break; if (entry.name == "content.xml") { xml = zip.readBytes().toString(Charsets.UTF_8); break } }
-        }
-        require(xml.isNotBlank()) { "ODS sem conteúdo de planilha." }
-        fun decode(v: String) = v.replace("&lt;","<").replace("&gt;",">").replace("&quot;","\"").replace("&apos;","'").replace("&amp;","&")
-        val rows = mutableListOf<List<String>>()
-        val rr = Regex("(?is)<table:table-row\\b([^>]*)>(.*?)</table:table-row>")
-        val cr = Regex("(?is)<table:(?:table-cell|covered-table-cell)\\b([^>]*?)(?:/>|>(.*?)</table:(?:table-cell|covered-table-cell)>)")
-        for (rm in rr.findAll(xml)) {
-            val row = mutableListOf<String>()
-            for (cm in cr.findAll(rm.groupValues[2])) {
-                val attrs=cm.groupValues[1]; val body=cm.groupValues.getOrElse(2){""}
-                val text=Regex("(?is)<text:p\\b[^>]*>(.*?)</text:p>").findAll(body).joinToString(" ") { decode(it.groupValues[1].replace(Regex("<[^>]+>"),"")) }
-                val value=Regex("office:value=[\"']([^\"']+)").find(attrs)?.groupValues?.get(1) ?: text
-                val rep=Regex("table:number-columns-repeated=[\"'](\\d+)").find(attrs)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(1,256) ?: 1
-                repeat(rep){row.add(value)}
+        // ODS é um ZIP com o XML da planilha. Use um parser XML real:
+        // regex não consegue tratar corretamente namespaces, células vazias,
+        // texto formatado em spans e atributos de repetição do LibreOffice.
+        val content = ZipInputStream(input).use { zip ->
+            var bytes: ByteArray? = null
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                if (entry.name == "content.xml") {
+                    bytes = zip.readBytes()
+                    break
+                }
             }
-            if(row.isNotEmpty())rows.add(row)
-            val repRows=Regex("table:number-rows-repeated=[\"'](\\d+)").find(rm.groupValues[1])?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(1,1000) ?: 1
-            repeat((repRows-1).coerceAtLeast(0)){if(rows.size<10000)rows.add(row.toList())}
-            if(rows.size>=10000)break
+            bytes
+        } ?: throw IllegalArgumentException("ODS sem conteúdo de planilha (content.xml).")
+        require(content.isNotEmpty()) { "A planilha ODS está vazia." }
+
+        val tableNs = "urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+        val officeNs = "urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+        val parser = android.util.Xml.newPullParser()
+        parser.setFeature(org.xmlpull.v1.XmlPullParser.FEATURE_PROCESS_NAMESPACES, true)
+        parser.setInput(java.io.ByteArrayInputStream(content), "UTF-8")
+
+        val rows = mutableListOf<List<String>>()
+        var depth = 0
+        var sheetDepth = -1
+        var rowDepth = -1
+        var cellDepth = -1
+        var rowRepeat = 1
+        var cellRepeat = 1
+        var cellValue: String? = null
+        var cellText = StringBuilder()
+        var currentRow = mutableListOf<String>()
+
+        fun repeatedCount(value: String?, limit: Int): Int =
+            value?.toIntOrNull()?.coerceIn(1, limit) ?: 1
+
+        while (true) {
+            when (parser.next()) {
+                org.xmlpull.v1.XmlPullParser.START_TAG -> {
+                    depth++
+                    val name = parser.name
+                    val namespace = parser.namespace.orEmpty()
+                    if (sheetDepth < 0 && name == "table" && namespace == tableNs) {
+                        sheetDepth = depth // somente a primeira aba
+                    } else if (sheetDepth > 0 && rowDepth < 0 &&
+                        name == "table-row" && namespace == tableNs && depth > sheetDepth) {
+                        rowDepth = depth
+                        rowRepeat = repeatedCount(
+                            parser.getAttributeValue(tableNs, "number-rows-repeated"), 1000
+                        )
+                        currentRow = mutableListOf()
+                    } else if (rowDepth > 0 && cellDepth < 0 && depth > rowDepth &&
+                        (name == "table-cell" || name == "covered-table-cell") && namespace == tableNs) {
+                        cellDepth = depth
+                        cellText = StringBuilder()
+                        cellValue = parser.getAttributeValue(officeNs, "value")
+                            ?: parser.getAttributeValue(officeNs, "string-value")
+                        cellRepeat = repeatedCount(
+                            parser.getAttributeValue(tableNs, "number-columns-repeated"), 256
+                        )
+                    }
+                }
+                org.xmlpull.v1.XmlPullParser.TEXT,
+                org.xmlpull.v1.XmlPullParser.CDSECT,
+                org.xmlpull.v1.XmlPullParser.ENTITY_REF -> {
+                    if (cellDepth > 0) cellText.append(parser.text.orEmpty())
+                }
+                org.xmlpull.v1.XmlPullParser.END_TAG -> {
+                    if (cellDepth == depth && cellDepth > 0) {
+                        val value = (cellValue ?: cellText.toString())
+                            .replace('\u0000', ' ').trim()
+                        repeat(cellRepeat) { currentRow.add(value) }
+                        cellDepth = -1
+                        cellValue = null
+                        cellText = StringBuilder()
+                    } else if (rowDepth == depth && rowDepth > 0) {
+                        if (currentRow.isNotEmpty()) {
+                            repeat(rowRepeat) {
+                                if (rows.size < 10000) rows.add(currentRow.toList())
+                            }
+                        }
+                        rowDepth = -1
+                        currentRow = mutableListOf()
+                        if (rows.size >= 10000) break
+                    } else if (sheetDepth == depth && sheetDepth > 0) {
+                        break // encerra após a primeira planilha
+                    }
+                    depth--
+                }
+                org.xmlpull.v1.XmlPullParser.END_DOCUMENT -> break
+            }
+            if (rows.size >= 10000) break
         }
         return rows
     }
