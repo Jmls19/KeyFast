@@ -1236,328 +1236,355 @@ class MainActivity : Activity() {
         dialog.window?.setLayout((resources.displayMetrics.widthPixels*.90f).toInt(),(resources.displayMetrics.heightPixels*.82f).toInt())
     }
 
+
+    // Espelho estatístico independente: a limpeza de relatórios nunca altera
+    // confirmações operacionais, cartões, coordenadas ou aprendizagem geográfica.
+    private fun statisticsRecordId(key: String, row: JSONObject): String {
+        val time = if (key == "stats_journey_closings") row.optLong("closedAt") else row.optLong("confirmedAt")
+        val identity = when (key) {
+            "stats_delivery_events" -> row.optString("deliveryId") + "|" + row.optString("code")
+            "stats_fixed_events" -> row.optString("fixedStopId")
+            "stats_quick_events" -> row.optString("operation") + "|" + row.optString("stopKey")
+            "stats_journey_closings" -> row.optString("loadId") + "|" + row.optString("dayKey")
+            else -> row.optString("stopKey")
+        }
+        return key + "|" + row.optString("routeId") + "|" + time + "|" + identity
+    }
+
+    private fun ensureStatisticsHistory() {
+        if (prefs.getBoolean("stats_history_migrated_v1", false)) return
+        fun copyHistory(sourceKey: String, targetKey: String): String {
+            val source = runCatching { JSONArray(prefs.getString(sourceKey, "[]") ?: "[]") }.getOrDefault(JSONArray())
+            val copied = JSONArray()
+            for (i in 0 until source.length()) {
+                val row = source.optJSONObject(i) ?: continue
+                copied.put(JSONObject(row.toString()).put("statsId", statisticsRecordId(targetKey, row)))
+            }
+            return copied.toString()
+        }
+        prefs.edit()
+            .putString("stats_delivery_events", copyHistory("delivery_confirmations", "stats_delivery_events"))
+            .putString("stats_fixed_events", copyHistory("fixed_stop_confirmations", "stats_fixed_events"))
+            .putString("stats_casual_events", copyHistory("casual_collection_confirmations", "stats_casual_events"))
+            .putString("stats_quick_events", copyHistory("quick_operation_history", "stats_quick_events"))
+            .putString("stats_journey_closings", copyHistory("daily_closings", "stats_journey_closings"))
+            .putBoolean("stats_history_migrated_v1", true)
+            .apply()
+    }
+
+    private fun appendStatisticsRecord(key: String, record: JSONObject) {
+        ensureStatisticsHistory()
+        val id = statisticsRecordId(key, record)
+        val history = runCatching { JSONArray(prefs.getString(key, "[]") ?: "[]") }.getOrDefault(JSONArray())
+        if ((0 until history.length()).any { history.optJSONObject(it)?.optString("statsId") == id }) return
+        history.put(JSONObject(record.toString()).put("statsId", id))
+        prefs.edit().putString(key, history.toString()).apply()
+    }
+
+    private fun statisticsDayKey(timestamp: Long): String =
+        java.text.SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(Date(timestamp))
+
+    private fun fixedPointsCount(rows: List<JSONObject>): Int =
+        rows.map { it.optString("fixedStopId").ifBlank { it.optString("name") + "|" + it.optString("address") } }.distinct().size
+
+    private fun buildStatisticsSummary(routeId: String, period: Int): JSONObject {
+        ensureStatisticsHistory()
+        val spanDays = when (period) { 0 -> 7; 1 -> 30; 2 -> 90; else -> Int.MAX_VALUE }
+        val cutoff = if (period == 4) prefs.getLong("stats_counter_start_" + routeId, 0L)
+            else if (spanDays == Int.MAX_VALUE) 0L else System.currentTimeMillis() - spanDays.toLong() * 86400000L
+        fun read(key: String): List<JSONObject> {
+            val raw = runCatching { JSONArray(prefs.getString(key, "[]") ?: "[]") }.getOrDefault(JSONArray())
+            return (0 until raw.length()).mapNotNull { raw.optJSONObject(it) }.filter { it.optString("routeId") == routeId }
+        }
+        val closings = read("stats_journey_closings").filter {
+            val started = it.optLong("journeyStartedAt", 0L)
+            val closed = it.optLong("closedAt", 0L)
+            closed >= cutoff && started > 0L && closed > started
+        }.groupBy { it.optString("dayKey").ifBlank { statisticsDayKey(it.optLong("closedAt")) } }
+            .values.mapNotNull { it.maxByOrNull { row -> row.optLong("closedAt") } }
+        val workDays = closings.map { it.optString("dayKey").ifBlank { statisticsDayKey(it.optLong("closedAt")) } }.toSet()
+        fun events(key: String): List<JSONObject> = read(key).filter { row ->
+            val timestamp = row.optLong("confirmedAt", 0L)
+            timestamp >= cutoff && timestamp > 0L && statisticsDayKey(timestamp) in workDays
+        }
+        val deliveries = events("stats_delivery_events")
+        val fixed = events("stats_fixed_events")
+        val casual = events("stats_casual_events")
+        val quick = events("stats_quick_events")
+        val delivered = deliveries.count { it.optString("outcome", "delivered") != "not_delivered" }
+        val notDelivered = deliveries.size - delivered
+        val totalObjects = delivered + notDelivered
+        val fixedObjects = fixed.sumOf { it.optInt("collectedObjects", 0).coerceAtLeast(0) }
+        val casualObjects = casual.sumOf { it.optInt("collectedObjects", 0).coerceAtLeast(0) }
+        fun quickTotal(operation: String) = quick.filter { it.optString("operation") == operation }
+            .sumOf { it.optInt("quantity", 0).coerceAtLeast(0) }
+        val mailbagsDelivered = quickTotal("Malote entregue")
+        val mailbagsCollected = quickTotal("Malote recebido")
+        val reverseObjects = quickTotal("Logística Reversa (recebimento de objetos)") + casualObjects
+        val simpleObjects = quickTotal("Objeto simples")
+        fun normalizedStop(address: String, number: String): String =
+            java.text.Normalizer.normalize((address + " " + number).trim().lowercase(Locale.ROOT), java.text.Normalizer.Form.NFD)
+                .replace(Regex("\\p{Mn}+"), "").replace(Regex("[^a-z0-9]+"), " ").trim()
+        val stopKeys = linkedSetOf<String>()
+        deliveries.forEach { row ->
+            val key = normalizedStop(row.optString("address"), row.optString("number")).ifBlank { row.optString("stopKey") }
+            if (key.isNotBlank()) stopKeys.add(key)
+        }
+        fixed.forEach { row ->
+            val key = normalizedStop(row.optString("address"), row.optString("number")).ifBlank { row.optString("fixedStopId") }
+            if (key.isNotBlank()) stopKeys.add(key)
+        }
+        quick.filter { it.optBoolean("extraStop", false) }.forEach { row ->
+            row.optString("stopKey").takeIf { it.isNotBlank() }?.let { stopKeys.add("extra:" + it) }
+        }
+        val totalMinutes = closings.sumOf {
+            ((it.optLong("closedAt") - it.optLong("journeyStartedAt")) / 60000L).coerceAtLeast(0L)
+        }
+        val totalMeters = closings.filter { it.optBoolean("distanceComplete", false) }.sumOf { row ->
+            row.optDouble("distanceMeters", 0.0).takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+        }
+        val distanceDays = closings.count { it.optBoolean("distanceComplete", false) && it.optDouble("distanceMeters", 0.0) > 0.0 }
+        val days = workDays.size
+        val efficiency = if (totalObjects > 0) delivered * 100.0 / totalObjects else 0.0
+        val objectsPerPoint = if (stopKeys.isNotEmpty()) delivered.toDouble() / stopKeys.size else 0.0
+        return JSONObject()
+            .put("days", days).put("totalMinutes", totalMinutes).put("totalMeters", totalMeters)
+            .put("distanceDays", distanceDays).put("totalObjects", totalObjects)
+            .put("delivered", delivered).put("notDelivered", notDelivered).put("efficiency", efficiency)
+            .put("fixedObjects", fixedObjects).put("fixedPoints", fixedPointsCount(fixed))
+            .put("casualObjects", casualObjects).put("mailbagsDelivered", mailbagsDelivered)
+            .put("mailbagsCollected", mailbagsCollected).put("reverseObjects", reverseObjects)
+            .put("simpleObjects", simpleObjects).put("stops", stopKeys.size)
+            .put("objectsPerPoint", objectsPerPoint)
+            .put("averageMinutes", if (days > 0) totalMinutes.toDouble() / days else 0.0)
+            .put("averageMeters", if (days > 0) totalMeters / days else 0.0)
+            .put("averageObjects", if (days > 0) totalObjects.toDouble() / days else 0.0)
+            .put("averageDelivered", if (days > 0) delivered.toDouble() / days else 0.0)
+            .put("averageNotDelivered", if (days > 0) notDelivered.toDouble() / days else 0.0)
+            .put("averageFixedObjects", if (days > 0) fixedObjects.toDouble() / days else 0.0)
+            .put("averageFixedPoints", if (days > 0) fixedPointsCount(fixed).toDouble() / days else 0.0)
+            .put("averageMailbagsDelivered", if (days > 0) mailbagsDelivered.toDouble() / days else 0.0)
+            .put("averageMailbagsCollected", if (days > 0) mailbagsCollected.toDouble() / days else 0.0)
+            .put("averageReverseObjects", if (days > 0) reverseObjects.toDouble() / days else 0.0)
+            .put("averageSimpleObjects", if (days > 0) simpleObjects.toDouble() / days else 0.0)
+    }
+
     private fun showReportsDialog() {
         val routeId = selectedRouteId.orEmpty()
         val routeName = routes.firstOrNull { it.id == routeId }?.name ?: "Rota"
-        // Dados históricos antigos ou interrompidos durante uma gravação não podem derrubar a tela.
-        fun readHistory(key: String): JSONArray = runCatching {
-            JSONArray(prefs.getString(key, "[]") ?: "[]")
-        }.getOrElse {
-            android.util.Log.e("RotaFacil", "Histórico inválido em $key", it)
-            JSONArray()
-        }
-        val deliveryHistory = readHistory("delivery_confirmations")
-        val fixedHistory = readHistory("fixed_stop_confirmations")
-        val casualHistory = readHistory("casual_collection_confirmations")
-        val closingHistory = readHistory("daily_closings")
-        val quickHistory = readHistory("quick_operation_history")
-        val deliveriesForRoute = (0 until deliveryHistory.length()).mapNotNull { deliveryHistory.optJSONObject(it) }
-            .filter { it.optString("routeId") == routeId && it.optLong("confirmedAt") > 0L }
-        val fixedForRoute = (0 until fixedHistory.length()).mapNotNull { fixedHistory.optJSONObject(it) }
-            .filter { it.optString("routeId") == routeId && it.optLong("confirmedAt") > 0L }
-        val casualForRoute = (0 until casualHistory.length()).mapNotNull { casualHistory.optJSONObject(it) }
-            .filter { it.optString("routeId") == routeId && it.optLong("confirmedAt") > 0L }
-        val closingsForRoute = (0 until closingHistory.length()).mapNotNull { closingHistory.optJSONObject(it) }
-            .filter { it.optString("routeId") == routeId && it.optLong("closedAt") > 0L }
-        val quickForRoute = (0 until quickHistory.length()).mapNotNull { quickHistory.optJSONObject(it) }
-            .filter { it.optString("routeId") == routeId && it.optLong("confirmedAt") > 0L }
-
-        fun dayKey(time: Long) = java.text.SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(Date(time))
-        fun duration(minutes: Long): String {
-            if (minutes <= 0L) return "—"
-            return if (minutes >= 60L) (minutes / 60L).toString() + "h " + (minutes % 60L) + "min" else minutes.toString() + "min"
-        }
-
         val dialog = android.app.Dialog(dialogContext())
-        val outer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(12), dp(14), dp(12)); background = rounded(screenColor, 18) }
+        val outer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = rounded(screenColor, 18)
+        }
         outer.addView(label("Estatísticas • Rota " + routeName, 19f, primaryTextColor, true))
-        outer.addView(label("Resumo da operação", 12f, secondaryTextColor))
         outer.addView(label("Período de análise", 12f, secondaryTextColor, true))
         val filter = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
                 listOf("Últimos 7 dias", "Últimos 30 dias", "Últimos 90 dias", "Todo o histórico", "Desde último fechamento"))
         }
         outer.addView(filter, LinearLayout.LayoutParams(-1, dp(44)))
-        val dataActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        dataActions.addView(modernButton("Exportar PDF", { exportStatistics(routeId, filter.selectedItemPosition, true) }, true),
-            LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(3) })
-        dataActions.addView(modernButton("Exportar CSV", { exportStatistics(routeId, filter.selectedItemPosition, false) }),
-            LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(3); rightMargin = dp(3) })
-        dataActions.addView(modernButton("Zerar contagem", {
-            AlertDialog.Builder(dialogContext()).setTitle("Encerrar contagem atual")
-                .setMessage("O período atual será fechado e uma nova contagem começará do zero. Todo o histórico anterior será preservado para consulta e exportação.")
+        val exportActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        exportActions.addView(modernButton("Exportar PDF", { exportStatistics(routeId, filter.selectedItemPosition, true) }, true),
+            LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(4) })
+        exportActions.addView(modernButton("Exportar CSV", { exportStatistics(routeId, filter.selectedItemPosition, false) }),
+            LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(4) })
+        outer.addView(exportActions)
+
+        val countActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        countActions.addView(modernButton("Zerar contagem", {
+            AlertDialog.Builder(dialogContext()).setTitle("Zerar contagem estatística")
+                .setMessage("Os próximos relatórios começarão a contar a partir de agora. O histórico operacional, cartões, endereços, coordenadas e aprendizagem geográfica serão preservados.")
                 .setNegativeButton("Cancelar", null)
                 .setPositiveButton("Zerar") { _, _ ->
-                    val periods = readHistory("stats_periods")
-                    periods.put(JSONObject().put("routeId", routeId).put("routeName", routeName)
-                        .put("closedAt", System.currentTimeMillis())
-                        .put("startedAt", prefs.getLong("stats_counter_start_" + routeId, 0L)))
-                    prefs.edit().putString("stats_periods", periods.toString())
-                        .putLong("stats_counter_start_" + routeId, System.currentTimeMillis()).apply()
-                    Toast.makeText(this, "Contagem reiniciada. Histórico preservado.", Toast.LENGTH_LONG).show()
-                    filter.setSelection(4)
-                }.show()
-        }), LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(3) })
-        outer.addView(dataActions)
-
-        val clearActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        clearActions.addView(modernButton("Limpar período", {
-            val period = filter.selectedItemPosition.coerceIn(0, 4)
-            val spanDays = when (period) { 0 -> 7; 1 -> 30; 2 -> 90; else -> Int.MAX_VALUE }
-            val cutoff = if (period == 4) prefs.getLong("stats_counter_start_" + routeId, 0L)
-                else if (spanDays == Int.MAX_VALUE) 0L else System.currentTimeMillis() - spanDays.toLong() * 86400000L
-            val periodName = filter.selectedItem?.toString() ?: "período selecionado"
-            AlertDialog.Builder(dialogContext()).setTitle("Limpar registros do período")
-                .setMessage("Serão apagados os registros de entregas, coletas, fechamentos e amostras GPS da Rota " + routeName + " em: " + periodName + ". Os registros anteriores e os dados das outras rotas serão preservados. Esta ação não pode ser desfeita.")
-                .setNegativeButton("Cancelar", null)
-                .setPositiveButton("Limpar período") { _, _ ->
-                    fun filteredHistory(key: String, timeKey: String): String {
-                        val source = readHistory(key)
-                        val kept = JSONArray()
-                        for (index in 0 until source.length()) {
-                            val row = source.optJSONObject(index) ?: continue
-                            val belongs = row.optString("routeId") == routeId
-                            val timestamp = row.optLong(timeKey, 0L)
-                            if (!belongs || timestamp < cutoff) kept.put(row)
-                        }
-                        return kept.toString()
-                    }
-                    prefs.edit()
-                        .putString("delivery_confirmations", filteredHistory("delivery_confirmations", "confirmedAt"))
-                        .putString("fixed_stop_confirmations", filteredHistory("fixed_stop_confirmations", "confirmedAt"))
-                        .putString("casual_collection_confirmations", filteredHistory("casual_collection_confirmations", "confirmedAt"))
-                        .putString("quick_operation_history", filteredHistory("quick_operation_history", "confirmedAt"))
-                        .putString("daily_closings", filteredHistory("daily_closings", "closedAt"))
-                        .putString("gps_observations", filteredHistory("gps_observations", "time"))
-                        .apply()
-                    Toast.makeText(this, "Registros do período removidos.", Toast.LENGTH_LONG).show()
+                    prefs.edit().putLong("stats_counter_start_" + routeId, System.currentTimeMillis()).apply()
+                    Toast.makeText(this, "Contagem estatística reiniciada.", Toast.LENGTH_LONG).show()
                     dialog.dismiss()
                     showReportsDialog()
                 }.show()
-        }), LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(4) })
-        clearActions.addView(modernButton("Limpar tudo", {
-            AlertDialog.Builder(dialogContext()).setTitle("Limpar todo o histórico")
-                .setMessage("Serão apagados todos os registros de relatórios da Rota " + routeName + ": entregas, coletas, fechamentos diários, amostras GPS e períodos de contagem. Rotas, roteiros, cargas e coordenadas cadastradas serão preservados. Esta ação não pode ser desfeita.")
+        }, true), LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(4) })
+        countActions.addView(modernButton("Limpar período", {
+            val selectedPeriod = filter.selectedItemPosition.coerceIn(0, 4)
+            val spanDays = when (selectedPeriod) { 0 -> 7; 1 -> 30; 2 -> 90; else -> Int.MAX_VALUE }
+            val cutoff = if (selectedPeriod == 4) prefs.getLong("stats_counter_start_" + routeId, 0L)
+                else if (spanDays == Int.MAX_VALUE) 0L else System.currentTimeMillis() - spanDays.toLong() * 86400000L
+            AlertDialog.Builder(dialogContext()).setTitle("Limpar histórico estatístico")
+                .setMessage("Serão removidos somente os registros estatísticos da Rota " + routeName + " no período selecionado. Os históricos operacionais, cartões, endereços, coordenadas e dados usados pela roteirização não serão alterados.")
                 .setNegativeButton("Cancelar", null)
-                .setPositiveButton("Limpar tudo") { _, _ ->
-                    fun withoutRoute(key: String): String {
-                        val source = readHistory(key)
+                .setPositiveButton("Limpar") { _, _ ->
+                    val keys = listOf(
+                        "stats_delivery_events" to "confirmedAt", "stats_fixed_events" to "confirmedAt",
+                        "stats_casual_events" to "confirmedAt", "stats_quick_events" to "confirmedAt",
+                        "stats_journey_closings" to "closedAt"
+                    )
+                    val editor = prefs.edit()
+                    keys.forEach { (key, timeKey) ->
+                        val source = runCatching { JSONArray(prefs.getString(key, "[]") ?: "[]") }.getOrDefault(JSONArray())
                         val kept = JSONArray()
-                        for (index in 0 until source.length()) {
-                            val row = source.optJSONObject(index) ?: continue
-                            if (row.optString("routeId") != routeId) kept.put(row)
+                        for (i in 0 until source.length()) {
+                            val row = source.optJSONObject(i) ?: continue
+                            if (row.optString("routeId") != routeId || row.optLong(timeKey, 0L) < cutoff) kept.put(row)
                         }
-                        return kept.toString()
+                        editor.putString(key, kept.toString())
                     }
-                    val periods = readHistory("stats_periods")
-                    val keptPeriods = JSONArray()
-                    for (index in 0 until periods.length()) {
-                        val row = periods.optJSONObject(index) ?: continue
-                        if (row.optString("routeId") != routeId) keptPeriods.put(row)
-                    }
-                    prefs.edit()
-                        .putString("delivery_confirmations", withoutRoute("delivery_confirmations"))
-                        .putString("fixed_stop_confirmations", withoutRoute("fixed_stop_confirmations"))
-                        .putString("casual_collection_confirmations", withoutRoute("casual_collection_confirmations"))
-                        .putString("quick_operation_history", withoutRoute("quick_operation_history"))
-                        .putString("daily_closings", withoutRoute("daily_closings"))
-                        .putString("gps_observations", withoutRoute("gps_observations"))
-                        .putString("stats_periods", keptPeriods.toString())
-                        .putLong("stats_counter_start_" + routeId, System.currentTimeMillis())
-                        .apply()
-                    Toast.makeText(this, "Todo o histórico da rota foi removido.", Toast.LENGTH_LONG).show()
+                    editor.apply()
+                    Toast.makeText(this, "Histórico estatístico do período removido.", Toast.LENGTH_LONG).show()
                     dialog.dismiss()
                     showReportsDialog()
                 }.show()
         }), LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(4) })
-        outer.addView(clearActions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        outer.addView(countActions)
+        outer.addView(modernButton("Limpar tudo", {
+            AlertDialog.Builder(dialogContext()).setTitle("Limpar todas as estatísticas")
+                .setMessage("Isso apagará somente o histórico estatístico desta rota. Os registros operacionais e todos os dados de cartões, endereços, coordenadas e aprendizagem geográfica permanecerão intactos.")
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Limpar tudo") { _, _ ->
+                    val keys = listOf("stats_delivery_events", "stats_fixed_events", "stats_casual_events",
+                        "stats_quick_events", "stats_journey_closings")
+                    val editor = prefs.edit()
+                    keys.forEach { key ->
+                        val source = runCatching { JSONArray(prefs.getString(key, "[]") ?: "[]") }.getOrDefault(JSONArray())
+                        val kept = JSONArray()
+                        for (i in 0 until source.length()) {
+                            val row = source.optJSONObject(i) ?: continue
+                            if (row.optString("routeId") != routeId) kept.put(row)
+                        }
+                        editor.putString(key, kept.toString())
+                    }
+                    editor.putLong("stats_counter_start_" + routeId, System.currentTimeMillis()).apply()
+                    Toast.makeText(this, "Histórico estatístico da rota removido.", Toast.LENGTH_LONG).show()
+                    dialog.dismiss()
+                    showReportsDialog()
+                }.show()
+        }), LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(6) })
 
         val report = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        outer.addView(ScrollView(this).apply { isFillViewport = true; addView(report) }, LinearLayout.LayoutParams(-1, 0, 1f))
-        outer.addView(modernButton("Fechar", { dialog.dismiss() }), LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(8) })
-
-        fun metric(title: String, value: String, note: String) {
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(14), dp(12), dp(14), dp(12))
-                background = rounded(cardColor, 12)
-                addView(label(title, 12f, secondaryTextColor, true))
-                addView(label(value, 25f, primaryTextColor, true))
-                addView(label(note, 11f, secondaryTextColor))
-            }
-            report.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(9) })
+        outer.addView(ScrollView(this).apply { isFillViewport = true; addView(report) },
+            LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(8) })
+        outer.addView(modernButton("Fechar", { dialog.dismiss() }),
+            LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(8) })
+        fun fmt(value: Double, decimals: Int = 1): String =
+            String.format(Locale("pt", "BR"), "%." + decimals + "f", value)
+        fun section(title: String) {
+            report.addView(label(title, 14f, primaryTextColor, true).apply { setPadding(0, dp(10), 0, dp(4)) })
         }
-
+        fun metric(title: String, total: String, average: String) {
+            val line = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(9), dp(8), dp(9), dp(8))
+                background = rounded(cardColor, 9)
+            }
+            line.addView(label(title, 12f, primaryTextColor, true), LinearLayout.LayoutParams(0, -2, 1.35f))
+            line.addView(label(total, 12f, primaryTextColor, true).apply { gravity = Gravity.END },
+                LinearLayout.LayoutParams(0, -2, 0.8f))
+            line.addView(label(average, 11f, secondaryTextColor).apply { gravity = Gravity.END },
+                LinearLayout.LayoutParams(0, -2, 0.8f))
+            report.addView(line, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(3) })
+        }
         fun renderReport(period: Int) {
             report.removeAllViews()
-            try {
-            val safePeriod = period.coerceIn(0, 4)
-            val spanDays = when (safePeriod) { 0 -> 7; 1 -> 30; 2 -> 90; else -> Int.MAX_VALUE }
-            val cutoff = if (period == 4) prefs.getLong("stats_counter_start_" + routeId, 0L)
-                else if (spanDays == Int.MAX_VALUE) 0L else System.currentTimeMillis() - spanDays.toLong() * 86400000L
-            val deliveries = deliveriesForRoute.filter { it.optLong("confirmedAt") >= cutoff }
-            val fixed = fixedForRoute.filter { it.optLong("confirmedAt") >= cutoff }
-            val casual = casualForRoute.filter { it.optLong("confirmedAt") >= cutoff }
-            val closings = closingsForRoute.filter { it.optLong("closedAt") >= cutoff }
-            val quick = quickForRoute.filter { it.optLong("confirmedAt") >= cutoff }
-            fun quickTotal(name: String) = quick.filter { it.optString("operation") == name }.sumOf { it.optInt("quantity", 0).coerceAtLeast(0) }
-            val uniqueQuickStops = quick.map { it.optString("stopKey") }.filter { it.isNotBlank() }.distinct().size
-            fun closingTotal(key: String) = closings.sumOf { it.optInt(key, 0).coerceAtLeast(0) }
-            val delivered = deliveries.count { it.optString("outcome", "delivered") != "not_delivered" }
-            val notDelivered = deliveries.size - delivered
-            val collectedObjects = fixed.sumOf { it.optInt("collectedObjects", 0).coerceAtLeast(0) }
-            val casualObjects = casual.sumOf { it.optInt("collectedObjects", 0).coerceAtLeast(0) }
-            val efficiency = if (deliveries.isNotEmpty()) delivered * 100.0 / deliveries.size else 0.0
-
-            val byDay = (deliveries + fixed).groupBy { dayKey(it.optLong("confirmedAt")) }
-            val routeDurations = byDay.values.mapNotNull { records ->
-                val times = records.map { it.optLong("confirmedAt") }.filter { it > 0L }
-                if (times.size >= 2) (times.max() - times.min()) / 60000L else null
-            }.filter { it in 1L..960L }
-            val averageRoute = if (routeDurations.isNotEmpty()) routeDurations.average().toLong() else 0L
-
-            metric("Objetos entregues", delivered.toString(),
-                if (notDelivered > 0) notDelivered.toString() + " objetos não entregues" else "Entregas confirmadas no período")
-            metric("Pontos de coleta", collectedObjects.toString(),
-                fixed.size.toString() + " visitas a pontos de coleta")
-            metric("Coletas avulsas", casualObjects.toString(),
-                casual.size.toString() + " fechamento(s) de dia")
-            metric("Eficiência", String.format(Locale("pt", "BR"), "%.1f%%", efficiency),
-                delivered.toString() + " entregues de " + deliveries.size + " confirmados • " + notDelivered + " não entregues")
-            val totalJourneyMeters = closings.filter { it.optBoolean("distanceComplete", false) }.sumOf { it.optDouble("distanceMeters", 0.0).takeIf { value -> value.isFinite() && value > 0.0 } ?: 0.0 }
-            val distanceDays = closings.count { it.optBoolean("distanceComplete", false) && it.optDouble("distanceMeters", 0.0) > 0.0 }
-            val allVisitKeys = (deliveries + fixed + casual + quick).map { row ->
-                row.optString("stopKey").ifBlank { row.optString("address") + "|" + row.optString("number") }
-            }.filter { it.isNotBlank() }.distinct().size
-            metric("Quilometragem registrada", if (totalJourneyMeters > 0.0) String.format(Locale("pt", "BR"), "%.1f km", totalJourneyMeters / 1000.0) else "—",
-                if (distanceDays > 0) "$distanceDays jornada(s) com GPS válido • trajeto medido pelas amostras contínuas" else "Será calculada após concluir uma jornada com GPS ativo")
-            metric("Atendimentos únicos", allVisitKeys.toString(), "Endereços distintos, sem duplicar operações no mesmo ponto")
-            metric("Malotes entregues", quickTotal("Malote entregue").toString(), "Quantidade registrada nas ações rápidas")
-            metric("Malotes recebidos", quickTotal("Malote recebido").toString(), "Quantidade registrada nas ações rápidas")
-            metric("Logística reversa", quickTotal("Logística Reversa (recebimento de objetos)").toString(), "Objetos registrados nas ações rápidas")
-            metric("Objetos simples", quickTotal("Objeto simples").toString(), "Objetos registrados nas ações rápidas")
-            metric("Pontos com operações rápidas", uniqueQuickStops.toString(), "Endereços distintos com malotes ou operações avulsas")
-            metric("Tempo médio de rota", duration(averageRoute),
-                if (routeDurations.isNotEmpty()) routeDurations.size.toString() + " dia(s) com pelo menos duas confirmações" else "Sem confirmações suficientes para calcular")
-            } catch (error: Exception) {
-                android.util.Log.e("RotaFacil", "Falha ao montar estatísticas", error)
-                report.removeAllViews()
-                report.addView(label("Não foi possível montar o relatório com esses dados. O histórico foi preservado.", 13f, secondaryTextColor))
-            }
+            val data = buildStatisticsSummary(routeId, period)
+            val days = data.optInt("days")
+            section("RESUMO DA JORNADA")
+            metric("Dias trabalhados", days.toString(), "—")
+            metric("Tempo trabalhado", durationText(data.optLong("totalMinutes")),
+                if (days > 0) durationText(data.optDouble("averageMinutes").toLong()) else "—")
+            metric("Quilometragem", if (data.optDouble("totalMeters") > 0.0) fmt(data.optDouble("totalMeters") / 1000.0) + " km" else "—",
+                if (days > 0 && data.optDouble("totalMeters") > 0.0) fmt(data.optDouble("averageMeters") / 1000.0) + " km" else "—")
+            section("ENTREGAS")
+            metric("Objetos", data.optInt("totalObjects").toString(), if (days > 0) fmt(data.optDouble("averageObjects")) else "—")
+            metric("Entregues", data.optInt("delivered").toString(), if (days > 0) fmt(data.optDouble("averageDelivered")) else "—")
+            metric("Não entregues", data.optInt("notDelivered").toString(), if (days > 0) fmt(data.optDouble("averageNotDelivered")) else "—")
+            metric("Eficiência", fmt(data.optDouble("efficiency")) + "%", "Percentual global")
+            metric("Pontos de parada", data.optInt("stops").toString(),
+                if (days > 0) fmt(data.optInt("stops").toDouble() / days) else "—")
+            metric("Objetos por ponto", fmt(data.optDouble("objectsPerPoint"), 2), "Relação global")
+            section("COLETAS")
+            metric("Objetos em pontos de coleta", data.optInt("fixedObjects").toString(), if (days > 0) fmt(data.optDouble("averageFixedObjects")) else "—")
+            metric("Pontos de coleta visitados", data.optInt("fixedPoints").toString(), if (days > 0) fmt(data.optDouble("averageFixedPoints")) else "—")
+            section("OPERAÇÕES ADICIONAIS")
+            metric("Malotes entregues", data.optInt("mailbagsDelivered").toString(), if (days > 0) fmt(data.optDouble("averageMailbagsDelivered")) else "—")
+            metric("Malotes coletados", data.optInt("mailbagsCollected").toString(), if (days > 0) fmt(data.optDouble("averageMailbagsCollected")) else "—")
+            metric("Logística reversa", data.optInt("reverseObjects").toString(), if (days > 0) fmt(data.optDouble("averageReverseObjects")) else "—")
+            metric("Objetos simples", data.optInt("simpleObjects").toString(), if (days > 0) fmt(data.optDouble("averageSimpleObjects")) else "—")
+            if (days == 0) report.addView(label(
+                "Nenhuma jornada completa de Partida e Chegada encontrada neste período. Jornadas incompletas não entram nas médias.",
+                12f, secondaryTextColor).apply { setPadding(dp(4), dp(8), dp(4), dp(8)) })
         }
-
         filter.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
-            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) { renderReport(position) }
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                renderReport(position)
+            }
         }
         renderReport(0)
         dialog.setContentView(outer)
         dialog.show()
         dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
-        dialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.92f).toInt(), (resources.displayMetrics.heightPixels * 0.88f).toInt())
+        dialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.92f).toInt(),
+            (resources.displayMetrics.heightPixels * 0.88f).toInt())
+    }
+
+    private fun durationText(minutes: Long): String {
+        if (minutes <= 0L) return "—"
+        return if (minutes >= 60L) (minutes / 60L).toString() + "h " + (minutes % 60L) + "min"
+        else minutes.toString() + "min"
     }
 
     private fun exportStatistics(routeId: String, period: Int, asPdf: Boolean) {
-        val now = System.currentTimeMillis()
-        val spanDays = when (period) { 0 -> 7; 1 -> 30; 2 -> 90; else -> Int.MAX_VALUE }
-        val cutoff = if (period == 4) prefs.getLong("stats_counter_start_" + routeId, 0L)
-            else if (spanDays == Int.MAX_VALUE) 0L else now - spanDays.toLong() * 86400000L
-        val deliveryHistory = JSONArray(prefs.getString("delivery_confirmations", "[]"))
-        val fixedHistory = JSONArray(prefs.getString("fixed_stop_confirmations", "[]"))
-        val casualHistory = JSONArray(prefs.getString("casual_collection_confirmations", "[]"))
-        val quickHistory = JSONArray(prefs.getString("quick_operation_history", "[]"))
-        val gpsHistory = JSONArray(prefs.getString("gps_observations", "[]"))
-        val closingHistory = JSONArray(prefs.getString("daily_closings", "[]"))
-        val journeyClosings = (0 until closingHistory.length()).mapNotNull { closingHistory.optJSONObject(it) }
-            .filter { it.optString("routeId") == routeId && it.optLong("closedAt") >= cutoff }
-        val totalJourneyMeters = journeyClosings.filter { it.optBoolean("distanceComplete", false) }.sumOf { it.optDouble("distanceMeters", 0.0).takeIf { value -> value.isFinite() && value > 0.0 } ?: 0.0 }
-        val d = (0 until deliveryHistory.length()).mapNotNull { deliveryHistory.optJSONObject(it) }
-            .filter { it.optString("routeId") == routeId && it.optLong("confirmedAt") >= cutoff }
-        val f = (0 until fixedHistory.length()).mapNotNull { fixedHistory.optJSONObject(it) }
-            .filter { it.optString("routeId") == routeId && it.optLong("confirmedAt") >= cutoff }
-        val casual = (0 until casualHistory.length()).mapNotNull { casualHistory.optJSONObject(it) }
-            .filter { it.optString("routeId") == routeId && it.optLong("confirmedAt") >= cutoff }
-        val quick = (0 until quickHistory.length()).mapNotNull { quickHistory.optJSONObject(it) }
-            .filter { it.optString("routeId") == routeId && it.optLong("confirmedAt") >= cutoff }
-        val g = (0 until gpsHistory.length()).mapNotNull { gpsHistory.optJSONObject(it) }
-            .filter { it.optString("routeId") == routeId && it.optLong("time") >= cutoff }
-        val delivered = d.count { it.optString("outcome", "delivered") != "not_delivered" }
-        val notDelivered = d.size - delivered
-        val collected = f.sumOf { it.optInt("collectedObjects", 0).coerceAtLeast(0) }
-        val casualCollected = casual.sumOf { it.optInt("collectedObjects", 0).coerceAtLeast(0) }
+        val data = buildStatisticsSummary(routeId, period)
         val routeName = routes.firstOrNull { it.id == routeId }?.name ?: "Rota"
         val periodNames = listOf("Últimos 7 dias", "Últimos 30 dias", "Últimos 90 dias", "Todo o histórico", "Desde último fechamento")
-        val periodName = periodNames.getOrElse(period) { "Período" }
-        val date = java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", Locale("pt", "BR"))
+        val periodName = periodNames.getOrElse(period.coerceIn(0, 4)) { "Período" }
+        fun decimal(value: Double, digits: Int = 1) =
+            String.format(Locale("pt", "BR"), "%." + digits + "f", value)
+        val days = data.optInt("days")
+        val distanceKm = data.optDouble("totalMeters") / 1000.0
+        val averageKm = data.optDouble("averageMeters") / 1000.0
+        val rows = listOf(
+            "Dias trabalhados" to data.optInt("days").toString(),
+            "Tempo trabalhado" to durationText(data.optLong("totalMinutes")),
+            "Tempo médio por dia" to if (days > 0) durationText(data.optDouble("averageMinutes").toLong()) else "—",
+            "Quilometragem" to if (distanceKm > 0.0) decimal(distanceKm) + " km" else "—",
+            "Quilometragem média por dia" to if (days > 0 && averageKm > 0.0) decimal(averageKm) + " km" else "—",
+            "Objetos" to data.optInt("totalObjects").toString(),
+            "Entregues" to data.optInt("delivered").toString(),
+            "Não entregues" to data.optInt("notDelivered").toString(),
+            "Eficiência" to decimal(data.optDouble("efficiency")) + "%",
+            "Pontos de parada" to data.optInt("stops").toString(),
+            "Objetos por ponto" to decimal(data.optDouble("objectsPerPoint"), 2),
+            "Objetos em pontos de coleta" to data.optInt("fixedObjects").toString(),
+            "Pontos de coleta visitados" to data.optInt("fixedPoints").toString(),
+            "Malotes entregues" to data.optInt("mailbagsDelivered").toString(),
+            "Malotes coletados" to data.optInt("mailbagsCollected").toString(),
+            "Logística reversa" to data.optInt("reverseObjects").toString(),
+            "Objetos simples" to data.optInt("simpleObjects").toString()
+        )
         pendingStatsExportText = if (asPdf) {
-            val detail = d.joinToString("\n") { row ->
-                "Entrega • " + row.optString("address") + ", " + row.optString("number") + " • " +
-                    row.optString("code") + " • " + row.optString("outcome", "delivered") + " • " +
-                    date.format(Date(row.optLong("confirmedAt")))
-            } + "\n" + f.joinToString("\n") { row ->
-                "Ponto de coleta • " + row.optString("name") + " • " + row.optInt("collectedObjects", 0) +
-                    " objeto(s) • " + date.format(Date(row.optLong("confirmedAt")))
-            } + "\n" + casual.joinToString("\n") { row ->
-                "Coleta avulsa • " + row.optInt("collectedObjects", 0) + " objeto(s) • " +
-                    date.format(Date(row.optLong("confirmedAt")))
+            buildString {
+                appendLine("ROTA FÁCIL - ESTATÍSTICAS")
+                appendLine("Rota: " + routeName)
+                appendLine("Período: " + periodName)
+                appendLine()
+                rows.forEach { (name, value) -> appendLine(name + ": " + value) }
+                appendLine()
+                appendLine("As médias diárias consideram somente jornadas concluídas com Partida e Chegada.")
             }
-            "ROTA FÁCIL - RELATÓRIO DE ESTATÍSTICAS\nRota: " + routeName + "\nPeríodo: " + periodName +
-                "\n\nObjetos entregues: " + delivered + "\nObjetos não entregues: " + notDelivered +
-                "\nObjetos em pontos de coleta: " + collected + "\nColetas avulsas: " + casualCollected +
-                "\nMalotes entregues: " + quick.filter { it.optString("operation") == "Malote entregue" }.sumOf { it.optInt("quantity", 0) } +
-                "\nMalotes recebidos: " + quick.filter { it.optString("operation") == "Malote recebido" }.sumOf { it.optInt("quantity", 0) } +
-                "\nLogística reversa: " + quick.filter { it.optString("operation") == "Logística Reversa (recebimento de objetos)" }.sumOf { it.optInt("quantity", 0) } +
-                "\nObjetos simples: " + quick.filter { it.optString("operation") == "Objeto simples" }.sumOf { it.optInt("quantity", 0) } +
-                "\nQuilometragem registrada: " + String.format(Locale("pt", "BR"), "%.1f km", totalJourneyMeters / 1000.0) +
-                "\nAtendimentos únicos: " + (d + f + casual + quick).map { it.optString("stopKey") }.filter { it.isNotBlank() }.distinct().size +
-                "\nVisitas de entrega: " +
-                d.map { it.optString("stopKey") + "|" + it.optLong("confirmedAt") }.distinct().size +
-                "\nVisitas a pontos de coleta: " + f.size + "\nAmostras GPS: " + g.size +
-                "\n\nDETALHAMENTO\n" + detail
         } else {
             buildString {
-                appendLine("Indicador;Valor")
+                appendLine("Indicador;Total")
                 appendLine("Rota;" + routeName.replace(";", ","))
                 appendLine("Período;" + periodName)
-                appendLine("Objetos entregues;" + delivered)
-                appendLine("Objetos não entregues;" + notDelivered)
-                appendLine("Objetos em pontos de coleta;" + collected)
-                appendLine("Coletas avulsas;" + casualCollected)
-                appendLine("Malotes entregues;" + quick.filter { it.optString("operation") == "Malote entregue" }.sumOf { it.optInt("quantity", 0) })
-                appendLine("Malotes recebidos;" + quick.filter { it.optString("operation") == "Malote recebido" }.sumOf { it.optInt("quantity", 0) })
-                appendLine("Logística reversa;" + quick.filter { it.optString("operation") == "Logística Reversa (recebimento de objetos)" }.sumOf { it.optInt("quantity", 0) })
-                appendLine("Objetos simples;" + quick.filter { it.optString("operation") == "Objeto simples" }.sumOf { it.optInt("quantity", 0) })
-                appendLine("Quilometragem registrada (km);" + String.format(Locale("pt", "BR"), "%.1f", totalJourneyMeters / 1000.0))
-                appendLine("Atendimentos únicos;" + (d + f + casual + quick).map { it.optString("stopKey") }.filter { it.isNotBlank() }.distinct().size)
-                appendLine("Visitas de entrega;" + d.map { it.optString("stopKey") + "|" + it.optLong("confirmedAt") }.distinct().size)
-                appendLine("Visitas a pontos de coleta;" + f.size)
-                appendLine("Amostras GPS;" + g.size)
-                appendLine()
-                appendLine("Data e hora;Tipo;Local;Código/quantidade;Resultado")
-                d.forEach { row ->
-                    val address = (row.optString("address") + ", " + row.optString("number")).replace(";", ",")
-                    appendLine(date.format(Date(row.optLong("confirmedAt"))) + ";Entrega;" + address + ";" +
-                        row.optString("code") + ";" + row.optString("outcome", "delivered"))
-                }
-                f.forEach { row ->
-                    val address = (row.optString("name") + " - " + row.optString("address") + ", " + row.optString("number")).replace(";", ",")
-                    appendLine(date.format(Date(row.optLong("confirmedAt"))) + ";Ponto de coleta;" + address + ";" +
-                        row.optInt("collectedObjects", 0) + ";visitado")
-                }
-                casual.forEach { row ->
-                    appendLine(date.format(Date(row.optLong("confirmedAt"))) + ";Coleta avulsa;—;" +
-                        row.optInt("collectedObjects", 0) + ";dia finalizado")
-                }
-                quick.forEach { row ->
-                    appendLine(date.format(Date(row.optLong("confirmedAt"))) + ";" + row.optString("operation") + ";" +
-                        row.optString("address").replace(";", ",") + ";" + row.optInt("quantity", 0) + ";registrado")
-                }
+                rows.forEach { (name, value) -> appendLine(name.replace(";", ",") + ";" + value.replace(";", ",")) }
+                appendLine("Observação;Médias calculadas somente com jornadas concluídas")
             }
         }
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = if (asPdf) "application/pdf" else "text/csv"
-            putExtra(Intent.EXTRA_TITLE, "RotaFacil-" + routeName + "-relatorio." + if (asPdf) "pdf" else "csv")
+            putExtra(Intent.EXTRA_TITLE, "RotaFacil-" + routeName + "-estatisticas." + if (asPdf) "pdf" else "csv")
         }
         startActivityForResult(intent, if (asPdf) 744 else 743)
     }
@@ -1737,6 +1764,7 @@ class MainActivity : Activity() {
                         if (location != null) row.put("latitude", location.latitude)
                             .put("longitude", location.longitude).put("accuracy", location.accuracy)
                         history.put(row)
+                        appendStatisticsRecord("stats_quick_events", row)
                         prefs.edit().putString("quick_operation_history", history.toString()).apply()
                         dialog.dismiss()
                         Toast.makeText(this, "$operation registrado.", Toast.LENGTH_LONG).show()
@@ -1806,6 +1834,7 @@ class MainActivity : Activity() {
                             .put("listedAddress", listed).put("confirmedAt", now)
                         if (location != null) row.put("latitude", location.latitude).put("longitude", location.longitude).put("accuracy", location.accuracy)
                         history.put(row)
+                        appendStatisticsRecord("stats_quick_events", row)
                         prefs.edit().putString("quick_operation_history", history.toString()).apply()
                         dialog.dismiss()
                         Toast.makeText(this, "$operation registrado.", Toast.LENGTH_LONG).show()
@@ -1924,7 +1953,9 @@ class MainActivity : Activity() {
             .put("mailbagPoints", todayQuick.filter { it.optString("operation") == "Malote entregue" || it.optString("operation") == "Malote recebido" }.map { it.optString("stopKey") }.filter { it.isNotBlank() }.distinct().size)
             .put("casualCollections", todayQuick.filter { it.optString("operation") == "Logística Reversa (recebimento de objetos)" }.sumOf { it.optInt("quantity", 0).coerceAtLeast(0) })
             .put("casualCollectionPoints", todayQuick.filter { it.optString("operation") == "Logística Reversa (recebimento de objetos)" && (it.optBoolean("extraStop", it.optString("listedAddress") == "false")) }.map { it.optString("stopKey") }.filter { it.isNotBlank() }.distinct().size)
+        closing.put("durationMinutes", if (journeyStartedAt > 0L) ((now - journeyStartedAt) / 60000L).coerceAtLeast(0L) else 0L)
         history.put(closing)
+        appendStatisticsRecord("stats_journey_closings", closing)
         prefs.edit().putString("daily_closings", history.toString()).remove(journeyKey)
             .remove("awaiting_base_return_route_id").apply()
         stopGpsLearning()
@@ -2286,7 +2317,10 @@ class MainActivity : Activity() {
             if (location.extras?.getBoolean("rota_approximate_fix", false) == true) approximateKeys.add(key) else approximateKeys.remove(key)
             prefs.edit().putStringSet("approximate_coordinate_keys", approximateKeys).apply()
         }
-        if (!alreadyConfirmedToday) history.put(record)
+        if (!alreadyConfirmedToday) {
+            history.put(record)
+            appendStatisticsRecord("stats_fixed_events", record)
+        }
         val coordinates = JSONObject()
         stopCoordinates.forEach { (k, point) -> coordinates.put(k, JSONObject().put("lat", point.first).put("lon", point.second)) }
         prefs.edit()
@@ -3398,24 +3432,6 @@ class MainActivity : Activity() {
         fixedHeader.addView(headerMain, LinearLayout.LayoutParams(-1, dp(38)).apply { bottomMargin = dp(3) })
 
         fixedHeader.addView(LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER
-                setPadding(dp(3), 0, dp(3), 0)
-                addView(modernButton(if (prefs.getBoolean("external_navigation_mode", false)) "Mapa" else "Navegador", {
-                    if (prefs.getBoolean("external_navigation_mode", false)) {
-                        prefs.edit().putBoolean("external_navigation_mode", false).apply()
-                        render()
-                    } else showExternalNavigationChooser()
-                }), LinearLayout.LayoutParams(0, dp(34), 1f).apply { rightMargin = dp(3) })
-                addView(modernButton("↻ Atualizar lista", {
-                    if (!hasLocationPermission()) requestMapLocationPermission()
-                    else { selected?.let { prefs.edit().putBoolean("route_gps_origin_" + it.id, true).apply() }; refreshStopDistances() }
-                }, true).apply { textSize = 10f; minHeight = dp(32); setPadding(dp(5), 0, dp(5), 0) },
-                    LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(3) })
-            }, LinearLayout.LayoutParams(-1, dp(36)).apply { bottomMargin = dp(3) })
-        }
-
-        fixedHeader.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             setPadding(dp(3), dp(2), dp(3), dp(2))
@@ -3975,6 +3991,11 @@ class MainActivity : Activity() {
                 )
             }
             persistStopCoordinates()
+            items.forEach { item ->
+                val matching = (0 until batchHistory.length()).mapNotNull { batchHistory.optJSONObject(it) }
+                    .lastOrNull { it.optString("deliveryId") == item.id }
+                if (matching != null) appendStatisticsRecord("stats_delivery_events", matching)
+            }
             prefs.edit()
                 .putString("delivery_confirmations", batchHistory.toString())
                 .putStringSet("approximate_coordinate_keys", batchApproximateKeys)
@@ -4537,6 +4558,7 @@ class MainActivity : Activity() {
                 .put("accuracy", accuracy)
         }
         confirmations.put(confirmationRecord)
+        if (!deferBatchWrites) appendStatisticsRecord("stats_delivery_events", confirmationRecord)
         if (!deferBatchWrites) freshLocation?.let { saveGpsSample(route.id, it) }
         val index = deliveries.indexOfFirst { it.id == item.id }
         if (index >= 0) deliveries[index] = deliveries[index].copy(completed = true, notDelivered = !delivered)
