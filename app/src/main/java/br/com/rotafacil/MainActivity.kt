@@ -3847,7 +3847,7 @@ class MainActivity : Activity() {
                 minHeight = dp(29)
                 setPadding(dp(3), 0, dp(3), 0)
             }, LinearLayout.LayoutParams(0, dp(31), 1f).apply { leftMargin = dp(3) })
-            addView(modernButton(if (prefs.getBoolean("external_navigation_mode", false)) "▦" else "NAV", {
+            addView(modernButton(if (prefs.getBoolean("external_navigation_mode", false)) "NAV" else "🗺", {
                 if (prefs.getBoolean("external_navigation_mode", false)) {
                     prefs.edit().putBoolean("external_navigation_mode", false).apply()
                     render()
@@ -3860,10 +3860,15 @@ class MainActivity : Activity() {
             addView(modernButton("↻", {
                 if (!hasLocationPermission()) requestMapLocationPermission()
                 else { selected?.let { prefs.edit().putBoolean("route_gps_origin_" + it.id, true).apply() }; refreshStopDistances() }
-            }, true).apply {
+            }, false).apply {
                 textSize = 9.5f
                 minHeight = dp(29)
                 setPadding(dp(3), 0, dp(3), 0)
+                background = android.graphics.drawable.GradientDrawable(
+                    android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(Color.rgb(255, 224, 105), Color.rgb(225, 157, 24), Color.rgb(151, 93, 8))
+                ).apply { cornerRadius = dp(15).toFloat(); setStroke(dp(1), Color.rgb(255, 205, 65)) }
+                setTextColor(Color.rgb(31, 37, 34))
             }, LinearLayout.LayoutParams(0, dp(31), 0.95f).apply { leftMargin = dp(3) })
         }
         fixedHeader.addView(headerMain, LinearLayout.LayoutParams(-1, dp(38)).apply { bottomMargin = dp(3) })
@@ -3872,7 +3877,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             setPadding(dp(3), dp(2), dp(3), dp(2))
-            addView(modernButton("COLETAS", { showQuickOperationMenu(true) }, false), LinearLayout.LayoutParams(0, dp(32), 1f).apply { rightMargin = dp(4) })
+            addView(modernButton("COLETAS", { showQuickOperationMenu(true) }, true), LinearLayout.LayoutParams(0, dp(32), 1f).apply { rightMargin = dp(4) })
             addView(modernButton("ENTREGA+", { showQuickOperationMenu(false) }, true), LinearLayout.LayoutParams(0, dp(32), 1f).apply { leftMargin = dp(4) })
         }, LinearLayout.LayoutParams(-1, dp(36)).apply { bottomMargin = dp(2) })
 
@@ -4139,7 +4144,7 @@ class MainActivity : Activity() {
         box.addView(label("Selecionar rota ativa",18f,primaryTextColor,true))
         val list=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
         ordered.forEach { route ->
-            list.addView(modernButton((if(route.id==selectedRouteId) "✓  " else "")+"Rota "+route.name,{
+            list.addView(modernButton((if(route.id==selectedRouteId) "✓  " else "")+route.name,{
                 selectedRouteId=route.id;activeRoute=route
                 prefs.edit().putString("selected_route_id",route.id).apply()
                 loadDeliveriesForRoute(route.id);stopOrder.clear();restoreRoutePlanCache(route.id)
@@ -4441,33 +4446,14 @@ class MainActivity : Activity() {
                 }
                 return@addResultButton
             }
-            val reasons = if (isCollection)
-                arrayOf("Ponto fechado", "Responsável ausente", "Coleta recusada", "Outro motivo")
-            else
-                arrayOf("Ausente", "Recusado", "Desconhecido", "Outro Motivo")
+            val reasons = arrayOf("Ausente", "Recusado", "Desconhecido", "Outro Motivo")
             AlertDialog.Builder(dialogContext())
-                .setTitle(if (isCollection) "Motivo da coleta não realizada" else "Motivo da não entrega")
+                .setTitle("Motivo da não entrega")
                 .setItems(reasons) { _, reasonIndex ->
                     val reason = reasons[reasonIndex]
-                    if (isCollection) {
-                        val history = JSONArray(prefs.getString("fixed_stop_occurrences", "[]"))
-                        history.put(JSONObject()
-                            .put("fixedStopId", fixedStop!!.id)
-                            .put("routeId", route.id)
-                            .put("address", address)
-                            .put("outcome", "not_collected")
-                            .put("reason", reason)
-                            .put("occurredAt", System.currentTimeMillis())
-                            .put("dayKey", fixedStopDayKey()))
-                        prefs.edit().putString("fixed_stop_occurrences", history.toString()).apply()
-                        excludeFixedStopFromToday(fixedStop)
-                        render()
-                        Toast.makeText(this, "Coleta não realizada registrada", Toast.LENGTH_SHORT).show()
-                    } else {
-                        items.forEach { item -> confirmDelivery(item, route, false, null, false, false, reason) }
-                        render()
-                        Toast.makeText(this, "Não entregue registrado", Toast.LENGTH_SHORT).show()
-                    }
+                    items.forEach { item -> confirmDelivery(item, route, false, null, false, false, reason) }
+                    render()
+                    Toast.makeText(this, "Não entregue registrado", Toast.LENGTH_SHORT).show()
                 }.show()
         }
 
