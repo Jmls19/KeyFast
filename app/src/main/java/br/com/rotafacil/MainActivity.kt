@@ -3840,7 +3840,7 @@ class MainActivity : Activity() {
                 }, LinearLayout.LayoutParams(dp(40), -2).apply { leftMargin = dp(3) })
             }
             addView(brand, LinearLayout.LayoutParams(dp(76), dp(36)))
-            addView(modernButton(selected?.let { "Rota " + it.name + " ▾" } ?: "Rota ▾", {
+            addView(modernButton(selected?.let { it.name + " ▾" } ?: "Selecionar ▾", {
                 showActiveRouteSelector()
             }).apply {
                 textSize = 9.5f
