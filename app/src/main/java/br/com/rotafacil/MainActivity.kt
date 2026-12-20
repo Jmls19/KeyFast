@@ -2033,10 +2033,15 @@ class MainActivity : Activity() {
 
 
     private fun showQuickOperationMenu(collection: Boolean) {
-        val choices = if (collection) listOf("Malote recebido", "Logística Reversa")
-            else listOf("Malote entregue", "Objeto simples")
-        showStyledMenu(if (collection) "COLETAS" else "ENTREGA", choices) { index ->
-            val operation = if (choices[index] == "Logística Reversa") "Logística Reversa (recebimento de objetos)" else choices[index]
+        val choices = if (collection) listOf("Malotes", "Logística Reversa")
+            else listOf("Malotes", "Objetos Simples")
+        showStyledMenu(if (collection) "COLETAS" else "ENTREGA+", choices) { index ->
+            val operation = when {
+                collection && index == 0 -> "Malote recebido"
+                collection -> "Logística Reversa (recebimento de objetos)"
+                index == 0 -> "Malote entregue"
+                else -> "Objeto simples"
+            }
             chooseQuickOperationAddress(operation)
         }
     }
@@ -2051,13 +2056,9 @@ class MainActivity : Activity() {
     }
 
     private fun requestQuickOperationExtraAndQuantity(operation: String, routeId: String) {
-        AlertDialog.Builder(dialogContext())
-            .setTitle(operation)
-            .setMessage("Foi uma parada extra?")
-            .setNegativeButton("Cancelar", null)
-            .setPositiveButton("Sim") { _, _ -> requestQuickOperationQuantityWithoutAddress(operation, routeId, true) }
-            .setNeutralButton("Não") { _, _ -> requestQuickOperationQuantityWithoutAddress(operation, routeId, false) }
-            .show()
+        showStyledMenu("Parada extra?", listOf("Sim", "Não")) { index ->
+            requestQuickOperationQuantityWithoutAddress(operation, routeId, index == 0)
+        }
     }
 
     private fun requestQuickOperationQuantityWithoutAddress(operation: String, routeId: String, extraStop: Boolean) {
@@ -2065,46 +2066,69 @@ class MainActivity : Activity() {
             hint = if (operation.startsWith("Malote")) "Quantidade de malotes" else "Quantidade de objetos"
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
             setText("1")
+            textSize = 20f
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = rounded(cardColor, 12)
+            setTextColor(textColor)
         }
-        val form = LinearLayout(this).apply {
+        val dialog = android.app.Dialog(dialogContext())
+        val outer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(8), dp(20), 0)
-            addView(label(if (extraStop) "Parada extra" else "Parte de um atendimento da rota", 13f, secondaryTextColor))
-            addView(quantity)
+            setPadding(dp(18), dp(16), dp(18), dp(16))
+            background = rounded(screenColor, 20)
         }
-        AlertDialog.Builder(dialogContext()).setTitle(operation).setView(form)
-            .setNegativeButton("Cancelar", null).setPositiveButton("Registrar", null).create().also { dialog ->
-                dialog.setOnShowListener {
-                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                        val amount = quantity.text.toString().toIntOrNull()
-                        if (amount == null || amount < 0) {
-                            quantity.error = "Informe uma quantidade válida."
-                            return@setOnClickListener
-                        }
-                        val now = System.currentTimeMillis()
-                        val day = java.text.SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(Date(now))
-                        val stopKey = if (extraStop) "extra:$now" else "included:$operation:$day"
-                        val location = currentDeviceLocation()?.takeIf {
-                            now - it.time in 0..60000L && it.hasAccuracy() && it.accuracy <= 100f
-                        }
-                        val history = JSONArray(prefs.getString("quick_operation_history", "[]"))
-                        val row = JSONObject().put("routeId", routeId)
-                            .put("routeName", routes.firstOrNull { it.id == routeId }?.name ?: "Rota")
-                            .put("operation", operation).put("quantity", amount)
-                            .put("address", "").put("stopKey", stopKey)
-                            .put("listedAddress", !extraStop).put("extraStop", extraStop)
-                            .put("confirmedAt", now)
-                        if (location != null) row.put("latitude", location.latitude)
-                            .put("longitude", location.longitude).put("accuracy", location.accuracy)
-                        history.put(row)
-                        appendStatisticsRecord("stats_quick_events", row)
-                        prefs.edit().putString("quick_operation_history", history.toString()).apply()
-                        dialog.dismiss()
-                        showBrandedMessage("$operation registrado.", Toast.LENGTH_LONG)
-                        render()
-                    }
-                }
-            }.show()
+        outer.addView(label("Quantidade?", 19f, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(14), dp(12), dp(14))
+            background = rounded(navy, 14)
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+        outer.addView(label(operation, 13f, secondaryTextColor, true).apply {
+            gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        outer.addView(quantity, LinearLayout.LayoutParams(-1, dp(54)).apply { bottomMargin = dp(10) })
+        outer.addView(label(if (extraStop) "Parada extra" else "Parada vinculada à rota", 12f, secondaryTextColor).apply {
+            gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        actions.addView(modernButton("Cancelar", { dialog.dismiss() }, false), LinearLayout.LayoutParams(0, dp(44), 1f).apply { rightMargin = dp(6) })
+        actions.addView(modernButton("Registrar", {
+            val amount = quantity.text.toString().toIntOrNull()
+            if (amount == null || amount < 0) {
+                quantity.error = "Informe uma quantidade válida."
+                return@modernButton
+            }
+            val now = System.currentTimeMillis()
+            val day = java.text.SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(Date(now))
+            val stopKey = if (extraStop) "extra:$now" else "included:$operation:$day"
+            val location = currentDeviceLocation()?.takeIf {
+                now - it.time in 0..60000L && it.hasAccuracy() && it.accuracy <= 100f
+            }
+            val history = JSONArray(prefs.getString("quick_operation_history", "[]"))
+            val row = JSONObject().put("routeId", routeId)
+                .put("routeName", routes.firstOrNull { it.id == routeId }?.name ?: "Rota")
+                .put("operation", operation).put("quantity", amount)
+                .put("address", "").put("stopKey", stopKey)
+                .put("listedAddress", !extraStop).put("extraStop", extraStop)
+                .put("confirmedAt", now)
+            if (location != null) row.put("latitude", location.latitude)
+                .put("longitude", location.longitude).put("accuracy", location.accuracy)
+            history.put(row)
+            appendStatisticsRecord("stats_quick_events", row)
+            prefs.edit().putString("quick_operation_history", history.toString()).apply()
+            dialog.dismiss()
+            showBrandedMessage("$operation registrado.", Toast.LENGTH_LONG)
+            render()
+        }, true), LinearLayout.LayoutParams(0, dp(44), 1f).apply { leftMargin = dp(6) })
+        outer.addView(actions, LinearLayout.LayoutParams(-1, dp(44)))
+        dialog.setContentView(outer)
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dialog.show()
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        anchorDialogToAppColumn(dialog)
     }
 
     private fun chooseListedQuickOperationAddress(operation: String, routeId: String) {
@@ -3802,16 +3826,26 @@ class MainActivity : Activity() {
                 addView(ImageView(this@MainActivity).apply {
                     setImageResource(R.drawable.rota_facil_logo)
                     scaleType = ImageView.ScaleType.FIT_CENTER
-                    contentDescription = "Logotipo Rota Fácil"
+                    contentDescription = "Símbolo Rota Fácil: R integrado à estrada"
                 }, LinearLayout.LayoutParams(dp(32), dp(32)))
-                addView(TextView(this@MainActivity).apply {
-                    text = "ROTA\\nFÁCIL"
-                    textSize = 8f
+                addView(LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setTextColor(Color.WHITE)
-                    setTypeface(typeface, android.graphics.Typeface.BOLD)
-                    setLineSpacing(0f, 0.92f)
-                }, LinearLayout.LayoutParams(dp(40), -2).apply { leftMargin = dp(3) })
+                    addView(TextView(this@MainActivity).apply {
+                        text = "ota"
+                        textSize = 13f
+                        gravity = Gravity.CENTER_VERTICAL
+                        setTextColor(Color.WHITE)
+                        setTypeface(typeface, android.graphics.Typeface.BOLD_ITALIC)
+                    })
+                    addView(TextView(this@MainActivity).apply {
+                        text = "FÁCIL"
+                        textSize = 8f
+                        gravity = Gravity.CENTER_VERTICAL
+                        setTextColor(Color.rgb(255, 201, 40))
+                        setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    })
+                }, LinearLayout.LayoutParams(dp(42), -2).apply { leftMargin = dp(2) })
             }
             addView(brand, LinearLayout.LayoutParams(dp(76), dp(36)))
             addView(modernButton(selected?.let { "Rota " + it.name + " ▾" } ?: "Rota ▾", {
