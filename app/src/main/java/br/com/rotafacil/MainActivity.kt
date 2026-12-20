@@ -4433,6 +4433,14 @@ class MainActivity : Activity() {
             if (isCollection) "Sem Objeto" else "Não entregue",
             Color.rgb(190, 55, 62)
         ) {
+            if (isCollection) {
+                val stop = fixedStop!!
+                requestFreshGpsForConfirmation(route) { freshLocation ->
+                    confirmFixedStopWithQuantity(stop, route, 0, freshLocation, false)
+                    showBrandedMessage("Parada registrada • nenhum objeto coletado.")
+                }
+                return@addResultButton
+            }
             val reasons = if (isCollection)
                 arrayOf("Ponto fechado", "Responsável ausente", "Coleta recusada", "Outro motivo")
             else
