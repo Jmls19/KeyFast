@@ -167,7 +167,8 @@ class MainActivity : Activity() {
             val screenHeight = resources.displayMetrics.heightPixels
             val width = (screenWidth - left - dp(6)).coerceAtLeast(dp(180))
             val availableHeight = (screenHeight - top - dp(8)).coerceAtLeast(dp(180))
-            window.setBackgroundDrawableResource(android.R.color.transparent)
+            // AlertDialogs padrão mantêm o fundo opaco definido pelo tema;
+            // somente diálogos customizados controlam seu próprio fundo.
             window.setGravity(Gravity.TOP or Gravity.LEFT)
             val height = if (fillAvailableHeight) (availableHeight * heightFraction.coerceIn(0.72f, 1f)).toInt()
                 else android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -3945,10 +3946,12 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(dp(3), dp(2), dp(3), dp(2))
             val collectButton = modernButton("COLETAS", { showQuickOperationMenu(true) }, true)
-            dialogTopAnchorView = collectButton
             addView(collectButton, LinearLayout.LayoutParams(0, dp(32), 1f).apply { rightMargin = dp(4) })
             addView(modernButton("ENTREGA+", { showQuickOperationMenu(false) }, true), LinearLayout.LayoutParams(0, dp(32), 1f).apply { leftMargin = dp(4) })
         }, LinearLayout.LayoutParams(-1, dp(36)).apply { bottomMargin = dp(2) })
+        // Os modais começam abaixo das duas fileiras do cabeçalho, preservando
+        // os botões de rota, navegação, atualização, COLETAS e ENTREGA+ visíveis.
+        dialogTopAnchorView = fixedHeader
 
         liveLocationTextView = null
         updateLiveMap(selectedRouteId)
