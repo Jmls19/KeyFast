@@ -136,13 +136,27 @@ class MainActivity : Activity() {
     private val cardColor: Int get() = if (darkTheme) Color.rgb(20, 39, 70) else Color.WHITE
     private val primaryTextColor: Int get() = if (darkTheme) Color.rgb(246, 248, 255) else ink
     private val secondaryTextColor: Int get() = if (darkTheme) Color.rgb(183, 198, 222) else muted
-    private fun dialogContext(): android.content.Context = android.view.ContextThemeWrapper(this, if (darkTheme) android.R.style.Theme_Material else android.R.style.Theme_Material_Light)
+    private fun dialogContext(): android.content.Context {
+        val landscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val theme = when {
+            landscape && darkTheme -> R.style.RotaFacilDialogLandscapeDark
+            landscape -> R.style.RotaFacilDialogLandscapeLight
+            darkTheme -> android.R.style.Theme_Material
+            else -> android.R.style.Theme_Material_Light
+        }
+        return android.view.ContextThemeWrapper(this, theme)
+    }
 
-    private fun anchorDialogToAppColumn(dialog: android.app.Dialog) {
+    private fun anchorDialogToAppColumn(dialog: android.app.Dialog, heightFraction: Float = 0.88f) {
         val window = dialog.window ?: return
         if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) {
+            // O mapa ocupa os 30% da esquerda; o diálogo usa somente os 70% da coluna direita.
+            // Gravity.RIGHT faz a borda esquerda do diálogo coincidir com a divisória do mapa.
             window.setGravity(Gravity.RIGHT or Gravity.CENTER_VERTICAL)
-            window.setLayout((resources.displayMetrics.widthPixels * 0.70f).toInt(), (resources.displayMetrics.heightPixels * 0.88f).toInt())
+            window.setLayout(
+                (resources.displayMetrics.widthPixels * 0.70f).toInt(),
+                (resources.displayMetrics.heightPixels * heightFraction.coerceIn(0.60f, 0.92f)).toInt()
+            )
         } else {
             window.setGravity(Gravity.CENTER)
             window.setLayout((resources.displayMetrics.widthPixels * 0.92f).toInt(), (resources.displayMetrics.heightPixels * 0.88f).toInt())
@@ -1584,7 +1598,7 @@ class MainActivity : Activity() {
         outer.addView(modernButton("⇩  Importar roteiro",{dialog.dismiss();importRouteDialog()}),LinearLayout.LayoutParams(-1,dp(44)).apply{topMargin=dp(8)})
         outer.addView(modernButton("Fechar",{dialog.dismiss()}),LinearLayout.LayoutParams(-1,dp(40)).apply{topMargin=dp(6)})
         dialog.setContentView(outer);dialog.show();dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
-        dialog.window?.setLayout((resources.displayMetrics.widthPixels*.90f).toInt(),(resources.displayMetrics.heightPixels*.82f).toInt())
+        anchorDialogToAppColumn(dialog, 0.82f)
     }
 
 
@@ -5006,7 +5020,7 @@ class MainActivity : Activity() {
         outer.addView(modernButton("+ Adicionar trecho",{dialog.dismiss();addSegment(null,route.id)},true),LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(8)})
         outer.addView(modernButton("Fechar",{dialog.dismiss()}),LinearLayout.LayoutParams(-1,dp(40)).apply{topMargin=dp(6)})
         dialog.setContentView(outer);dialog.show();dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
-        dialog.window?.setLayout((resources.displayMetrics.widthPixels*.90f).toInt(),(resources.displayMetrics.heightPixels*.78f).toInt())
+        anchorDialogToAppColumn(dialog, 0.78f)
     }
 
     private fun startDistribution(route: RoutePlan) {
