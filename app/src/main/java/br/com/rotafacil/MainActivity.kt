@@ -627,25 +627,21 @@ class MainActivity : Activity() {
     private fun createBottomNavigation(): View = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(dp(4), dp(3), dp(4), dp(3)); setBackgroundColor(navy)
         fun raisedGlyph(glyph: String): View = FrameLayout(this@MainActivity).apply {
-            val extrusion = TextView(this@MainActivity).apply {
+            fun layer(color: Int, x: Float, y: Float) = TextView(this@MainActivity).apply {
                 text = glyph
                 textSize = 17f
                 gravity = Gravity.CENTER
                 includeFontPadding = false
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
-                setTextColor(Color.rgb(7, 22, 46))
-                translationY = dp(1).toFloat()
-                translationX = dp(0.5f).toFloat()
+                setTextColor(color)
+                translationX = dp(x).toFloat()
+                translationY = dp(y).toFloat()
             }
-            addView(extrusion, FrameLayout.LayoutParams(-1, -1))
-            addView(TextView(this@MainActivity).apply {
-                text = glyph
-                textSize = 17f
-                gravity = Gravity.CENTER
-                includeFontPadding = false
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-                setTextColor(Color.WHITE)
-            }, FrameLayout.LayoutParams(-1, -1))
+            // Camadas de sombra, chanfro e brilho para um relevo 3D mais perceptível.
+            addView(layer(Color.rgb(3, 12, 31), 1.1f, 1.5f), FrameLayout.LayoutParams(-1, -1))
+            addView(layer(Color.rgb(91, 133, 190), 0.45f, 0.65f), FrameLayout.LayoutParams(-1, -1))
+            addView(layer(Color.argb(175, 255, 255, 255), -0.45f, -0.55f), FrameLayout.LayoutParams(-1, -1))
+            addView(layer(Color.WHITE, 0f, 0f), FrameLayout.LayoutParams(-1, -1))
         }
         fun item(icon: String, title: String, action: () -> Unit) {
             val tile = LinearLayout(this@MainActivity).apply {
@@ -3924,7 +3920,7 @@ class MainActivity : Activity() {
                     render()
                 } else showExternalNavigationChooser()
             }).apply {
-                textSize = 9.5f
+                textSize = if (prefs.getBoolean("external_navigation_mode", false)) 9.5f else 13f
                 minHeight = dp(29)
                 setPadding(dp(3), 0, dp(3), 0)
             }, LinearLayout.LayoutParams(0, dp(31), 0.85f).apply { leftMargin = dp(3) })
@@ -3932,7 +3928,7 @@ class MainActivity : Activity() {
                 if (!hasLocationPermission()) requestMapLocationPermission()
                 else { selected?.let { prefs.edit().putBoolean("route_gps_origin_" + it.id, true).apply() }; refreshStopDistances() }
             }, false).apply {
-                textSize = 9.5f
+                textSize = 14f
                 minHeight = dp(29)
                 setPadding(dp(3), 0, dp(3), 0)
                 background = android.graphics.drawable.GradientDrawable(
