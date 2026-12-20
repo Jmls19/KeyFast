@@ -6,6 +6,11 @@
 -keep class org.openxmlformats.** { *; }
 -keep class com.microsoft.schemas.** { *; }
 -keep class schemasMicrosoftCom** { *; }
+-dontwarn org.apache.poi.**
+-dontwarn org.apache.xmlbeans.**
+-dontwarn org.openxmlformats.**
+-dontwarn com.microsoft.schemas.**
+-dontwarn schemasMicrosoftCom**
 
 # PDFBox Android e FontBox: manter classes e membros usados dinamicamente.
 -keep class com.tom_roush.pdfbox.** { *; }
