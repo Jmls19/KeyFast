@@ -598,6 +598,27 @@ class MainActivity : Activity() {
 
     private fun createBottomNavigation(): View = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(dp(4), dp(3), dp(4), dp(3)); setBackgroundColor(navy)
+        fun raisedGlyph(glyph: String): View = FrameLayout(this@MainActivity).apply {
+            val extrusion = TextView(this@MainActivity).apply {
+                text = glyph
+                textSize = 17f
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setTextColor(Color.rgb(7, 22, 46))
+                translationY = dp(1).toFloat()
+                translationX = dp(0.5f).toFloat()
+            }
+            addView(extrusion, FrameLayout.LayoutParams(-1, -1))
+            addView(TextView(this@MainActivity).apply {
+                text = glyph
+                textSize = 17f
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setTextColor(Color.WHITE)
+            }, FrameLayout.LayoutParams(-1, -1))
+        }
         fun item(icon: String, title: String, action: () -> Unit) {
             val tile = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
@@ -617,10 +638,7 @@ class MainActivity : Activity() {
                 )
                 setPadding(0, dp(2), 0, dp(2))
                 setOnClickListener { action() }
-                addView(TextView(this@MainActivity).apply {
-                    text=icon; textSize=17f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false
-
-                })
+                addView(raisedGlyph(icon), LinearLayout.LayoutParams(-1, dp(20)))
                 addView(TextView(this@MainActivity).apply {
                     text=title; textSize=9f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false
                     setTypeface(typeface, android.graphics.Typeface.BOLD)
@@ -640,7 +658,7 @@ class MainActivity : Activity() {
             elevation = 0f; translationZ = 0f
             foreground = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Color.argb(65,255,255,255)), null, rounded(Color.WHITE,13))
             setOnClickListener { showReportsDialog() }
-            addView(TextView(this@MainActivity).apply { text="▥"; textSize=17f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false })
+            addView(raisedGlyph("▥"), LinearLayout.LayoutParams(-1, dp(20)))
             addView(TextView(this@MainActivity).apply { text="Estatísticas"; textSize=9f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false; setTypeface(typeface, android.graphics.Typeface.BOLD) })
         }
         addView(statsTile, LinearLayout.LayoutParams(0, -1, 1f))
@@ -650,7 +668,7 @@ class MainActivity : Activity() {
             elevation = 0f; translationZ = 0f
             foreground = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Color.argb(65,255,255,255)), null, rounded(Color.WHITE,13))
             setOnClickListener { showSettingsDialog() }
-            addView(TextView(this@MainActivity).apply { text="⚙"; textSize=17f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false })
+            addView(raisedGlyph("⚙"), LinearLayout.LayoutParams(-1, dp(20)))
             addView(TextView(this@MainActivity).apply { text="Configurações"; textSize=9f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false; setTypeface(typeface, android.graphics.Typeface.BOLD) })
         }
         addView(settingsTile, LinearLayout.LayoutParams(0, -1, 1f))
@@ -2553,7 +2571,15 @@ class MainActivity : Activity() {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(16), dp(18), dp(14))
-            background = rounded(cardColor, 20)
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(if (darkTheme) Color.rgb(24, 43, 73) else Color.rgb(255, 255, 255),
+                    if (darkTheme) Color.rgb(10, 25, 49) else Color.rgb(237, 243, 252))
+            ).apply {
+                cornerRadius = dp(20).toFloat()
+                setStroke(dp(1), if (darkTheme) Color.rgb(55, 105, 170) else Color.rgb(35, 91, 160))
+            }
+            elevation = 0f
             addView(label("Quantidade coletada", 18f, primaryTextColor, true))
             addView(label(stop.name, 13f, secondaryTextColor).apply {
                 setPadding(0, dp(5), 0, dp(12))
