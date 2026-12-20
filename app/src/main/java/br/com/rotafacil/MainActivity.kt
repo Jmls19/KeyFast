@@ -136,22 +136,42 @@ class MainActivity : Activity() {
     private val cardColor: Int get() = if (darkTheme) Color.rgb(20, 39, 70) else Color.WHITE
     private val primaryTextColor: Int get() = if (darkTheme) Color.rgb(246, 248, 255) else ink
     private val secondaryTextColor: Int get() = if (darkTheme) Color.rgb(183, 198, 222) else muted
+    private var dialogLeftAnchorView: View? = null
+    private var dialogTopAnchorView: View? = null
+
     private fun dialogContext(): android.content.Context = android.view.ContextThemeWrapper(this, if (darkTheme) android.R.style.Theme_Material else android.R.style.Theme_Material_Light)
 
-    private fun anchorDialogToAppColumn(dialog: android.app.Dialog, heightFraction: Float = 0.88f) {
-        val window = dialog.window ?: return
-        if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) {
-            // O mapa ocupa os 30% da esquerda; o diálogo usa somente os 70% da coluna direita.
-            // Gravity.RIGHT faz a borda esquerda do diálogo coincidir com a divisória do mapa.
-            window.setGravity(Gravity.RIGHT or Gravity.CENTER_VERTICAL)
-            window.setLayout(
-                (resources.displayMetrics.widthPixels * 0.70f).toInt(),
-                (resources.displayMetrics.heightPixels * heightFraction.coerceIn(0.60f, 0.92f)).toInt()
-            )
-        } else {
-            window.setGravity(Gravity.CENTER)
-            window.setLayout((resources.displayMetrics.widthPixels * 0.92f).toInt(), (resources.displayMetrics.heightPixels * 0.88f).toInt())
+    // Todos os AlertDialogs criados pelo app passam pelo mesmo posicionamento.
+    private inner class AnchoredAlertDialogBuilder(context: Context) : AlertDialog.Builder(context) {
+        override fun create(): AlertDialog {
+            val dialog = super.create()
+            dialog.setOnShowListener { anchorDialogToAppColumn(dialog) }
+            return dialog
         }
+    }
+
+    private fun anchorDialogToAppColumn(dialog: android.app.Dialog, heightFraction: Float = 1f) {
+        val window = dialog.window ?: return
+        val leftAnchor = dialogLeftAnchorView
+        val topAnchor = dialogTopAnchorView
+        val applyPosition = {
+            val leftLocation = IntArray(2)
+            val topLocation = IntArray(2)
+            leftAnchor?.getLocationOnScreen(leftLocation)
+            topAnchor?.getLocationOnScreen(topLocation)
+            val left = if (leftAnchor?.width ?: 0 > 0) leftLocation[0] + leftAnchor!!.width else dp(80)
+            // A caixa começa logo abaixo da faixa de ações rápidas (COLETAS/ENTREGA+).
+            val top = if (topAnchor?.height ?: 0 > 0) topLocation[1] + topAnchor!!.height else dp(88)
+            val screenWidth = resources.displayMetrics.widthPixels
+            val screenHeight = resources.displayMetrics.heightPixels
+            val width = (screenWidth - left - dp(6)).coerceAtLeast(dp(180))
+            val availableHeight = (screenHeight - top - dp(8)).coerceAtLeast(dp(180))
+            window.setBackgroundDrawableResource(android.R.color.transparent)
+            window.setGravity(Gravity.TOP or Gravity.LEFT)
+            window.setLayout(width, (availableHeight * heightFraction.coerceIn(0.72f, 1f)).toInt())
+            window.attributes = window.attributes.apply { x = left; y = top }
+        }
+        window.decorView.post { applyPosition() }
     }
     private lateinit var root: LinearLayout
     private lateinit var content: LinearLayout
@@ -771,7 +791,7 @@ class MainActivity : Activity() {
                 manager.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER)
         }.getOrDefault(false)
         if (!enabled) {
-            AlertDialog.Builder(dialogContext())
+            AnchoredAlertDialogBuilder(dialogContext())
                 .setTitle("Ativar localização")
                 .setMessage("Ative a localização do aparelho para mostrar sua posição no mapa e atualizar as distâncias.")
                 .setNegativeButton("Agora não", null)
@@ -3874,8 +3894,9 @@ class MainActivity : Activity() {
                     scaleType = ImageView.ScaleType.FIT_CENTER
                     contentDescription = "Logotipo Rota Fácil"
                 }, LinearLayout.LayoutParams(dp(27), dp(30)))
-                addView(RotaWordmarkView(this@MainActivity),
-                    LinearLayout.LayoutParams(dp(46), dp(36)).apply { leftMargin = dp(2) })
+                val wordmark = RotaWordmarkView(this@MainActivity)
+                dialogLeftAnchorView = wordmark
+                addView(wordmark, LinearLayout.LayoutParams(dp(46), dp(36)).apply { leftMargin = dp(2) })
             }
             addView(brand, LinearLayout.LayoutParams(dp(76), dp(36)))
             addView(modernButton(selected?.let { it.name + " ▾" } ?: "Selecionar ▾", {
@@ -3915,7 +3936,9 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             setPadding(dp(3), dp(2), dp(3), dp(2))
-            addView(modernButton("COLETAS", { showQuickOperationMenu(true) }, true), LinearLayout.LayoutParams(0, dp(32), 1f).apply { rightMargin = dp(4) })
+            val collectButton = modernButton("COLETAS", { showQuickOperationMenu(true) }, true)
+            dialogTopAnchorView = collectButton
+            addView(collectButton, LinearLayout.LayoutParams(0, dp(32), 1f).apply { rightMargin = dp(4) })
             addView(modernButton("ENTREGA+", { showQuickOperationMenu(false) }, true), LinearLayout.LayoutParams(0, dp(32), 1f).apply { leftMargin = dp(4) })
         }, LinearLayout.LayoutParams(-1, dp(36)).apply { bottomMargin = dp(2) })
 
