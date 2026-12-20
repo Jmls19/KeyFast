@@ -645,8 +645,8 @@ class MainActivity : Activity() {
             elevation = 0f; translationZ = 0f
             foreground = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Color.argb(65,255,255,255)), null, rounded(Color.WHITE,13))
             setOnClickListener { showReportsDialog() }
-            addView(TextView(this@MainActivity).apply { text="▥"; textSize=17f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false; setShadowLayer(dp(1.5f).toFloat(),0f,dp(1).toFloat(),Color.argb(180,0,0,0)) })
-            addView(TextView(this@MainActivity).apply { text="Estatísticas"; textSize=9f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false; setTypeface(typeface, android.graphics.Typeface.BOLD); setShadowLayer(dp(1).toFloat(),0f,dp(0.7f).toFloat(),Color.argb(150,0,0,0)) })
+            addView(TextView(this@MainActivity).apply { text="▥"; textSize=17f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false })
+            addView(TextView(this@MainActivity).apply { text="Estatísticas"; textSize=9f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false; setTypeface(typeface, android.graphics.Typeface.BOLD) })
         }
         addView(statsTile, LinearLayout.LayoutParams(0, -1, 1f))
         val settingsTile = LinearLayout(this@MainActivity).apply {
@@ -655,8 +655,8 @@ class MainActivity : Activity() {
             elevation = 0f; translationZ = 0f
             foreground = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Color.argb(65,255,255,255)), null, rounded(Color.WHITE,13))
             setOnClickListener { showSettingsDialog() }
-            addView(TextView(this@MainActivity).apply { text="⚙"; textSize=17f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false; setShadowLayer(dp(1.5f).toFloat(),0f,dp(1).toFloat(),Color.argb(180,0,0,0)) })
-            addView(TextView(this@MainActivity).apply { text="Configurações"; textSize=9f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false; setTypeface(typeface, android.graphics.Typeface.BOLD); setShadowLayer(dp(1).toFloat(),0f,dp(0.7f).toFloat(),Color.argb(150,0,0,0)) })
+            addView(TextView(this@MainActivity).apply { text="⚙"; textSize=17f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false })
+            addView(TextView(this@MainActivity).apply { text="Configurações"; textSize=9f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false; setTypeface(typeface, android.graphics.Typeface.BOLD) })
         }
         addView(settingsTile, LinearLayout.LayoutParams(0, -1, 1f))
         val countTile = LinearLayout(this@MainActivity).apply {
