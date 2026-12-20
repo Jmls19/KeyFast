@@ -3980,7 +3980,7 @@ class MainActivity : Activity() {
                                     render()
                                 }.show()
                         }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { leftMargin = dp(2); rightMargin = dp(2) })
-                        actions.addView(actionIconButton("edit", Color.rgb(194, 135, 35) {
+                        actions.addView(actionIconButton("edit", Color.rgb(194, 135, 35)) {
                             launchGoogleMapsPicker(
                                 listOf(stop.address, stop.number).filter { it.isNotBlank() }.joinToString(", "),
                                 stopCoordinates["fixed:" + stop.id],
