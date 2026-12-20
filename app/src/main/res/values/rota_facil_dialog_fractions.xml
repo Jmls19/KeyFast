@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <!-- A coluna dos cartões ocupa 70% da tela no modo paisagem. -->
-    <fraction name="rota_dialog_width_landscape">70%</fraction>
-    <fraction name="rota_dialog_height_landscape">88%</fraction>
-</resources>
