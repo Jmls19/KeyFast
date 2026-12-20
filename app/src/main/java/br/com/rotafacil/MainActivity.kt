@@ -145,12 +145,12 @@ class MainActivity : Activity() {
     private inner class AnchoredAlertDialogBuilder(context: Context) : AlertDialog.Builder(context) {
         override fun create(): AlertDialog {
             val dialog = super.create()
-            dialog.setOnShowListener { anchorDialogToAppColumn(dialog) }
+            dialog.setOnShowListener { anchorDialogToAppColumn(dialog, fillAvailableHeight = false) }
             return dialog
         }
     }
 
-    private fun anchorDialogToAppColumn(dialog: android.app.Dialog, heightFraction: Float = 1f) {
+    private fun anchorDialogToAppColumn(dialog: android.app.Dialog, heightFraction: Float = 1f, fillAvailableHeight: Boolean = true) {
         val window = dialog.window ?: return
         val leftAnchor = dialogLeftAnchorView
         val topAnchor = dialogTopAnchorView
@@ -169,7 +169,9 @@ class MainActivity : Activity() {
             val availableHeight = (screenHeight - top - dp(8)).coerceAtLeast(dp(180))
             window.setBackgroundDrawableResource(android.R.color.transparent)
             window.setGravity(Gravity.TOP or Gravity.LEFT)
-            window.setLayout(width, (availableHeight * heightFraction.coerceIn(0.72f, 1f)).toInt())
+            val height = if (fillAvailableHeight) (availableHeight * heightFraction.coerceIn(0.72f, 1f)).toInt()
+                else android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+            window.setLayout(width, height)
             window.attributes = window.attributes.apply { x = left; y = top }
         }
         window.decorView.post { applyPosition() }
