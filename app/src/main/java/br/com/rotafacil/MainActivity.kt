@@ -544,8 +544,9 @@ class MainActivity : Activity() {
         val isLandscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
         val split = LinearLayout(this).apply {
             orientation = if (isLandscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
-            setPadding(dp(4), dp(3), dp(4), dp(3))
-            setBackgroundColor(navy)
+            setPadding(0, 0, 0, 0)
+            background = rounded(navy, 22)
+            clipToOutline = true
         }
         fixedHeader = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -662,9 +663,24 @@ class MainActivity : Activity() {
         }
         addView(settingsTile, LinearLayout.LayoutParams(0, -1, 1f))
         val countTile = LinearLayout(this@MainActivity).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-            addView(TextView(this@MainActivity).apply { text="▤"; textSize=17f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false })
-            addView(TextView(this@MainActivity).apply { text="Paradas $pendingStops"; textSize=9f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false; setTypeface(typeface, android.graphics.Typeface.BOLD) })
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL or Gravity.RIGHT
+            setPadding(0, 0, dp(7), 0)
+            addView(TextView(this@MainActivity).apply {
+                text = "Total $pendingStops"
+                textSize = 10f
+                gravity = Gravity.RIGHT
+                setTextColor(Color.WHITE)
+                includeFontPadding = false
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = "paradas"
+                textSize = 9f
+                gravity = Gravity.RIGHT
+                setTextColor(Color.rgb(213, 226, 245))
+                includeFontPadding = false
+            })
         }
         addView(countTile, LinearLayout.LayoutParams(0, -1, 1f))
     }
@@ -2530,33 +2546,53 @@ class MainActivity : Activity() {
     }
 
     private fun confirmFixedStop(stop: FixedStop, route: RoutePlan, replaceExistingCoordinates: Boolean = false) {
+        val dialog = android.app.Dialog(dialogContext())
         val quantityInput = EditText(this).apply {
-            hint = "Quantidade de objetos coletados"
+            hint = "Quantidade de objetos"
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
             setText("0")
             selectAll()
+            textSize = 18f
+            setTextColor(primaryTextColor)
+            setHintTextColor(secondaryTextColor)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = rounded(if (darkTheme) Color.rgb(31, 48, 73) else Color.rgb(239, 245, 252), 10)
         }
-        val container = LinearLayout(this).apply {
+        val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(8), dp(20), 0)
-            addView(quantityInput, LinearLayout.LayoutParams(-1, -2))
-        }
-        AlertDialog.Builder(dialogContext())
-            .setTitle("Quantidade coletada")
-            .setMessage(stop.name)
-            .setView(container)
-            .setNegativeButton("Cancelar", null)
-            .setPositiveButton("Confirmar coleta") { _, _ ->
-                val quantity = quantityInput.text.toString().toIntOrNull()
-                if (quantity == null || quantity < 0) {
-                    Toast.makeText(this, "Informe uma quantidade válida.", Toast.LENGTH_SHORT).show()
-                    return@setPositiveButton
-                }
-                requestFreshGpsForConfirmation(route) { freshLocation ->
-                    confirmFixedStopWithQuantity(stop, route, quantity, freshLocation, replaceExistingCoordinates)
-                }
+            setPadding(dp(18), dp(16), dp(18), dp(14))
+            background = rounded(cardColor, 20)
+            addView(label("Quantidade coletada", 18f, primaryTextColor, true))
+            addView(label(stop.name, 13f, secondaryTextColor).apply {
+                setPadding(0, dp(5), 0, dp(12))
+                maxLines = 2
+            })
+            addView(quantityInput, LinearLayout.LayoutParams(-1, dp(50)))
+            val actions = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                setPadding(0, dp(14), 0, 0)
+                addView(modernButton("Cancelar", { dialog.dismiss() }), LinearLayout.LayoutParams(0, dp(44), 1f).apply { rightMargin = dp(6) })
+                addView(modernButton("Confirmar", {
+                    val quantity = quantityInput.text.toString().toIntOrNull()
+                    if (quantity == null || quantity < 0) {
+                        quantityInput.error = "Informe uma quantidade válida."
+                    } else {
+                        dialog.dismiss()
+                        requestFreshGpsForConfirmation(route) { freshLocation ->
+                            confirmFixedStopWithQuantity(stop, route, quantity, freshLocation, replaceExistingCoordinates)
+                        }
+                    }
+                }, true), LinearLayout.LayoutParams(0, dp(44), 1f).apply { leftMargin = dp(6) })
             }
-            .show()
+            addView(actions, LinearLayout.LayoutParams(-1, dp(44)))
+        }
+        dialog.setContentView(panel)
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dialog.setOnShowListener { anchorDialogToAppColumn(dialog) }
+        dialog.show()
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        anchorDialogToAppColumn(dialog)
     }
 
     // Solicita uma amostra nova no instante da confirmação. Não usa lastKnownLocation
@@ -3941,7 +3977,7 @@ class MainActivity : Activity() {
                             fixedAddressLine.addView(label(stop.number, 13f, if (darkTheme) primaryTextColor else navy, true).apply {
                                 setPadding(dp(5), dp(3), dp(5), dp(3))
                                 background = rounded(if (darkTheme) Color.rgb(31, 51, 52) else Color.rgb(231, 242, 238), 7)
-                            }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(4) })
+                            }, LinearLayout.LayoutParams(dp(48), -2).apply { leftMargin = dp(4) })
                         }
                         details.addView(fixedAddressLine)
                         details.addView(label((if (stop.cep.isNotBlank()) stop.cep + " / " else "") + stop.name, 12f, if (darkTheme) secondaryTextColor else navy, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
