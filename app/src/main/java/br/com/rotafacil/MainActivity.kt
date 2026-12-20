@@ -115,16 +115,17 @@ internal class ConsistentActionIconDrawable(private val kind: String, iconColor:
 }
 
 class MainActivity : Activity() {
-    private val navy: Int get() = if (darkTheme) Color.rgb(15, 35, 39) else Color.rgb(19, 65, 70)
-    private val blue = Color.rgb(37, 124, 117)
-    private val cyan = Color.rgb(239, 177, 60)
-    private val ink: Int get() = if (darkTheme) Color.rgb(239, 244, 241) else Color.rgb(35, 48, 49)
-    private val muted: Int get() = if (darkTheme) Color.rgb(190, 205, 201) else Color.rgb(105, 122, 119)
+    // Identidade visual Rota Fácil: azul-marinho profundo, azul elétrico e amarelo de alto contraste.
+    private val navy: Int get() = if (darkTheme) Color.rgb(7, 22, 46) else Color.rgb(9, 35, 78)
+    private val blue = Color.rgb(20, 86, 217)
+    private val cyan = Color.rgb(255, 201, 40)
+    private val ink: Int get() = if (darkTheme) Color.rgb(246, 248, 255) else Color.rgb(16, 33, 63)
+    private val muted: Int get() = if (darkTheme) Color.rgb(183, 198, 222) else Color.rgb(82, 98, 124)
     private val darkTheme: Boolean get() = prefs.getBoolean("dark_theme", false)
-    private val screenColor: Int get() = if (darkTheme) Color.rgb(13, 23, 25) else Color.rgb(247, 248, 245)
-    private val cardColor: Int get() = if (darkTheme) Color.rgb(29, 43, 45) else Color.WHITE
-    private val primaryTextColor: Int get() = if (darkTheme) Color.rgb(239, 244, 241) else ink
-    private val secondaryTextColor: Int get() = if (darkTheme) Color.rgb(166, 184, 180) else muted
+    private val screenColor: Int get() = if (darkTheme) Color.rgb(10, 24, 48) else Color.rgb(242, 246, 253)
+    private val cardColor: Int get() = if (darkTheme) Color.rgb(20, 39, 70) else Color.WHITE
+    private val primaryTextColor: Int get() = if (darkTheme) Color.rgb(246, 248, 255) else ink
+    private val secondaryTextColor: Int get() = if (darkTheme) Color.rgb(183, 198, 222) else muted
     private fun dialogContext(): android.content.Context = android.view.ContextThemeWrapper(this, if (darkTheme) android.R.style.Theme_Material else android.R.style.Theme_Material_Light)
 
     private fun anchorDialogToAppColumn(dialog: android.app.Dialog) {
