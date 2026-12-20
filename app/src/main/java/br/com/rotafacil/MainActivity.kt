@@ -2070,7 +2070,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(dp(12), dp(10), dp(12), dp(10))
             background = rounded(cardColor, 12)
-            setTextColor(textColor)
+            setTextColor(primaryTextColor)
         }
         val dialog = android.app.Dialog(dialogContext())
         val outer = LinearLayout(this).apply {
