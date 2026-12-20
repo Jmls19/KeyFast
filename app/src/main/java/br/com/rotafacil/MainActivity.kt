@@ -621,9 +621,9 @@ class MainActivity : Activity() {
         addView(statsTile, LinearLayout.LayoutParams(0, -1, 1f))
         val settingsTile = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; isClickable = true; isFocusable = true
-            background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.rgb(25,55,99), navy)).apply { cornerRadius = dp(9).toFloat(); setStroke(dp(1), Color.argb(105,255,255,255)) }
-            elevation = dp(3).toFloat(); translationZ = dp(1).toFloat()
-            foreground = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Color.argb(65,255,255,255)), null, rounded(Color.WHITE,9))
+            background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.rgb(54,91,145), Color.rgb(12,31,65), navy)).apply { cornerRadius = dp(13).toFloat(); setStroke(dp(1), Color.argb(175,210,229,255)) }
+            elevation = dp(5).toFloat(); translationZ = dp(2).toFloat()
+            foreground = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Color.argb(65,255,255,255)), null, rounded(Color.WHITE,13))
             setOnClickListener { showSettingsDialog() }
             addView(TextView(this@MainActivity).apply { text="⚙"; textSize=17f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false; setShadowLayer(dp(1.5f).toFloat(),0f,dp(1).toFloat(),Color.argb(180,0,0,0)) })
             addView(TextView(this@MainActivity).apply { text="Configurações"; textSize=9f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false; setTypeface(typeface, android.graphics.Typeface.BOLD); setShadowLayer(dp(1).toFloat(),0f,dp(0.7f).toFloat(),Color.argb(150,0,0,0)) })
