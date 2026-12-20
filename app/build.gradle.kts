@@ -2,6 +2,9 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
+
+val releaseKeystore: String? = System.getenv("ROTAFACIL_KEYSTORE")
+
 android {
     namespace = "br.com.rotafacil"
     compileSdk = 35
@@ -11,6 +14,31 @@ android {
         targetSdk = 35
         versionCode = 5
         versionName = "0.4.0"
+        ndk {
+            // x86/x86_64 só existem em emulador e duplicam as bibliotecas nativas pesadas de mapa e OCR.
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
+    }
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = System.getenv("ROTAFACIL_STORE_PASSWORD")
+                keyAlias = System.getenv("ROTAFACIL_KEY_ALIAS")
+                keyPassword = System.getenv("ROTAFACIL_KEY_PASSWORD")
+            }
+        }
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
