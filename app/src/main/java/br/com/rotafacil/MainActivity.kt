@@ -4264,28 +4264,63 @@ class MainActivity : Activity() {
 
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(12), dp(20), dp(8))
-            addView(label(address, 15f, primaryTextColor))
+            setPadding(dp(20), dp(18), dp(20), dp(14))
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(if (darkTheme) Color.rgb(24, 43, 73) else Color.rgb(255, 255, 255),
+                    if (darkTheme) Color.rgb(10, 25, 49) else Color.rgb(237, 243, 252))
+            ).apply {
+                cornerRadius = dp(22).toFloat()
+                setStroke(dp(1), if (darkTheme) Color.rgb(65, 91, 128) else Color.rgb(190, 207, 231))
+            }
+            elevation = dp(12).toFloat()
+            addView(label(if (isCollection) "Registrar coleta" else "Registrar visita",
+                19f, primaryTextColor, true).apply {
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(0, 0, 0, dp(10))
+            })
+            addView(label(address, 15f, primaryTextColor, true))
             addView(label(
                 if (isCollection) "Selecione o resultado da coleta:" else "Selecione o resultado da visita:",
-                13f, muted
-            ).apply { setPadding(0, dp(8), 0, dp(12)) })
+                13f, secondaryTextColor
+            ).apply { setPadding(0, dp(8), 0, dp(14)) })
         }
 
         val dialog = AlertDialog.Builder(dialogContext())
-            .setTitle(if (isCollection) "Registrar coleta" else "Registrar visita")
             .setView(content)
             .setNegativeButton("Fechar", null)
             .create()
 
         fun addResultButton(title: String, color: Int, action: () -> Unit) {
+            val darker = android.graphics.Color.rgb(
+                (Color.red(color) * 0.72f).toInt(),
+                (Color.green(color) * 0.72f).toInt(),
+                (Color.blue(color) * 0.72f).toInt()
+            )
             val resultButton = Button(this).apply {
                 text = title
                 isAllCaps = false
                 textSize = 15f
+                includeFontPadding = false
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
                 setTextColor(Color.WHITE)
-                setBackgroundTintList(android.content.res.ColorStateList.valueOf(color))
+                setShadowLayer(dp(1).toFloat(), 0f, dp(1).toFloat(), Color.argb(115, 0, 0, 0))
+                background = android.graphics.drawable.GradientDrawable(
+                    android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(color, darker)
+                ).apply {
+                    cornerRadius = dp(14).toFloat()
+                    setStroke(dp(1), Color.argb(150, 255, 255, 255))
+                }
+                elevation = dp(5).toFloat()
+                translationZ = dp(1).toFloat()
                 minHeight = dp(48)
+                isClickable = true
+                isFocusable = true
+                foreground = android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(Color.argb(55, 255, 255, 255)),
+                    null, rounded(Color.WHITE, 14)
+                )
                 setOnClickListener {
                     dialog.dismiss()
                     action()
@@ -4293,7 +4328,7 @@ class MainActivity : Activity() {
             }
             content.addView(resultButton, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(52)
-            ).apply { bottomMargin = dp(9) })
+            ).apply { bottomMargin = dp(10) })
         }
 
         addResultButton(
@@ -4339,6 +4374,15 @@ class MainActivity : Activity() {
         }
 
         dialog.show()
+        dialog.window?.apply {
+            setBackgroundDrawable(rounded(Color.TRANSPARENT, 22))
+            decorView.elevation = dp(12).toFloat()
+        }
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.apply {
+            setTextColor(if (darkTheme) Color.rgb(220, 231, 247) else Color.rgb(20, 48, 88))
+            textSize = 14f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }
     }
 
     private fun confirmStop(items: List<Delivery>, route: RoutePlan, replaceExistingCoordinates: Boolean = false) {
