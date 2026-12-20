@@ -641,7 +641,7 @@ class MainActivity : Activity() {
             fixedStops.count { it.routeId == selectedRouteId && !isFixedStopConfirmed(it) && !isFixedStopExcludedToday(it) }
         val statsTile = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; isClickable = true; isFocusable = true
-            background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.rgb(54,91,145), Color.rgb(12,31,65), navy)).apply { cornerRadius = dp(13).toFloat(); setStroke(dp(1), Color.argb(175,210,229,255)) }
+            background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.rgb(54,91,145), Color.rgb(12,31,65), navy)).apply { cornerRadius = dp(13).toFloat(); setStroke(dp(1), Color.rgb(38, 91, 155)) }
             elevation = 0f; translationZ = 0f
             foreground = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Color.argb(65,255,255,255)), null, rounded(Color.WHITE,13))
             setOnClickListener { showReportsDialog() }
@@ -4362,7 +4362,7 @@ class MainActivity : Activity() {
                     if (darkTheme) Color.rgb(10, 25, 49) else Color.rgb(237, 243, 252))
             ).apply {
                 cornerRadius = dp(22).toFloat()
-                setStroke(dp(1), if (darkTheme) Color.rgb(65, 91, 128) else Color.rgb(190, 207, 231))
+                setStroke(dp(1), if (darkTheme) Color.rgb(55, 105, 170) else Color.rgb(35, 91, 160))
             }
             elevation = 0f
             addView(label(if (isCollection) "Registrar coleta" else "Registrar visita",
