@@ -3651,39 +3651,40 @@ class MainActivity : Activity() {
             typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
         }
         private val roadPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
+            color = Color.rgb(255, 201, 40)
             style = android.graphics.Paint.Style.STROKE
-            strokeWidth = dp(1).toFloat()
+            strokeWidth = dp(1.8f).toFloat()
             strokeCap = android.graphics.Paint.Cap.ROUND
+            strokeJoin = android.graphics.Paint.Join.ROUND
         }
         private val dashPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             style = android.graphics.Paint.Style.STROKE
-            strokeWidth = 1.2f * resources.displayMetrics.density
+            strokeWidth = dp(1.35f).toFloat()
             strokeCap = android.graphics.Paint.Cap.ROUND
-            pathEffect = android.graphics.DashPathEffect(floatArrayOf(dp(3).toFloat(), dp(2).toFloat()), 0f)
+            pathEffect = android.graphics.DashPathEffect(floatArrayOf(dp(2.2f).toFloat(), dp(2.4f).toFloat()), 0f)
         }
         override fun onDraw(canvas: android.graphics.Canvas) {
             super.onDraw(canvas)
             val x = dp(1).toFloat()
             titlePaint.textSize = dp(29).toFloat()
-            canvas.drawText("R", x, dp(27).toFloat(), titlePaint)
+            canvas.drawText("R", x, dp(26).toFloat(), titlePaint)
             titlePaint.textSize = dp(17).toFloat()
-            canvas.drawText("ota", dp(23).toFloat(), dp(20).toFloat(), titlePaint)
+            canvas.drawText("ota", dp(22).toFloat(), dp(19).toFloat(), titlePaint)
             val road = android.graphics.Path().apply {
-                moveTo(dp(22).toFloat(), dp(27).toFloat())
-                cubicTo(dp(34).toFloat(), dp(33).toFloat(), dp(48).toFloat(), dp(29).toFloat(), dp(66).toFloat(), dp(29).toFloat())
+                moveTo(dp(21).toFloat(), dp(25).toFloat())
+                cubicTo(dp(33).toFloat(), dp(33).toFloat(), dp(48).toFloat(), dp(28).toFloat(), dp(65).toFloat(), dp(28).toFloat())
             }
             canvas.drawPath(road, roadPaint)
             canvas.drawPath(road, dashPaint)
             val arrow = android.graphics.Path().apply {
-                moveTo(dp(65).toFloat(), dp(25).toFloat())
-                lineTo(dp(72).toFloat(), dp(29).toFloat())
-                lineTo(dp(65).toFloat(), dp(33).toFloat())
+                moveTo(dp(63).toFloat(), dp(23).toFloat())
+                lineTo(dp(73).toFloat(), dp(28).toFloat())
+                lineTo(dp(63).toFloat(), dp(33).toFloat())
             }
             canvas.drawPath(arrow, roadPaint)
-            subPaint.textSize = dp(7).toFloat()
-            canvas.drawText("FÁCIL", dp(24).toFloat(), dp(36).toFloat(), subPaint)
+            subPaint.textSize = dp(7.5f).toFloat()
+            canvas.drawText("FÁCIL", dp(23).toFloat(), dp(36).toFloat(), subPaint)
         }
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             setMeasuredDimension(resolveSize(dp(76), widthMeasureSpec), resolveSize(dp(36), heightMeasureSpec))
@@ -3889,12 +3890,6 @@ class MainActivity : Activity() {
                                 maxLines = 1
                                 ellipsize = android.text.TextUtils.TruncateAt.END
                             }, LinearLayout.LayoutParams(0, -2, 0.8f))
-                            identificationRow.addView(label("CÓDIGO  " + examples, 10f, muted, true).apply {
-                                setPadding(0, 0, 0, 0)
-                                maxLines = 1
-                                ellipsize = android.text.TextUtils.TruncateAt.END
-                                gravity = Gravity.END
-                            }, LinearLayout.LayoutParams(0, -2, 1.2f))
                             details.addView(identificationRow)
                             val barcodeRow = LinearLayout(this).apply {
                                 orientation = LinearLayout.HORIZONTAL
