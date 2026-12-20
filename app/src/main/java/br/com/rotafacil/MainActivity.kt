@@ -104,15 +104,7 @@ internal class ConsistentActionIconDrawable(private val kind: String, iconColor:
                 p.moveTo(6.5f, 17.5f); p.lineTo(17.5f, 6.5f)
             }
         }
-        // Ícone com relevo sutil: sombra deslocada, corpo principal e brilho superior.
-        val shadowPaint = android.graphics.Paint(paint).apply {
-            color = android.graphics.Color.argb(105, 0, 0, 0)
-            strokeWidth = 3.4f
-        }
-        canvas.save()
-        canvas.translate(0.9f, 1.25f)
-        canvas.drawPath(p, shadowPaint)
-        canvas.restore()
+        // Relevo limpo: corpo principal e brilho superior, sem sombra que prejudique a leitura.
         paint.strokeWidth = 3.0f
         canvas.drawPath(p, paint)
         val highlightPaint = android.graphics.Paint(paint).apply {
@@ -538,8 +530,8 @@ class MainActivity : Activity() {
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(4), dp(2), dp(4), dp(4))
-            background = rounded(screenColor, 14)
-            clipToOutline = true
+            background = screenColor
+            clipToOutline = false
         }
         val isLandscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
         val split = LinearLayout(this).apply {
@@ -561,7 +553,7 @@ class MainActivity : Activity() {
         }
         val rightPane = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(screenColor)
+            setBackgroundColor(Color.TRANSPARENT)
             addView(fixedHeader, LinearLayout.LayoutParams(-1, -2))
             addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(createBottomNavigation(), LinearLayout.LayoutParams(-1, dp(52)))
@@ -3798,52 +3790,37 @@ class MainActivity : Activity() {
         }.start()
     }
     private inner class RotaWordmarkView(context: Context) : View(context) {
-        private val titlePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        private val facePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD_ITALIC)
+            typeface = android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD_ITALIC)
+            textAlign = android.graphics.Paint.Align.LEFT
         }
-        private val subPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(255, 184, 77)
-            typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
-        }
-        private val roadPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(255, 201, 40)
+        private val edgePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(8, 25, 54)
             style = android.graphics.Paint.Style.STROKE
-            strokeWidth = dp(1.8f).toFloat()
-            strokeCap = android.graphics.Paint.Cap.ROUND
             strokeJoin = android.graphics.Paint.Join.ROUND
+            strokeWidth = dp(1.1f).toFloat()
+            typeface = android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD_ITALIC)
+            textAlign = android.graphics.Paint.Align.LEFT
         }
-        private val dashPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            style = android.graphics.Paint.Style.STROKE
-            strokeWidth = dp(1.35f).toFloat()
-            strokeCap = android.graphics.Paint.Cap.ROUND
-            pathEffect = android.graphics.DashPathEffect(floatArrayOf(dp(2.2f).toFloat(), dp(2.4f).toFloat()), 0f)
+        private val accentPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(255, 201, 40)
+            typeface = android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD)
+            textAlign = android.graphics.Paint.Align.LEFT
         }
         override fun onDraw(canvas: android.graphics.Canvas) {
             super.onDraw(canvas)
             val x = dp(1).toFloat()
-            titlePaint.textSize = dp(29).toFloat()
-            canvas.drawText("R", x, dp(26).toFloat(), titlePaint)
-            titlePaint.textSize = dp(17).toFloat()
-            canvas.drawText("ota", dp(22).toFloat(), dp(19).toFloat(), titlePaint)
-            val road = android.graphics.Path().apply {
-                moveTo(dp(21).toFloat(), dp(25).toFloat())
-                cubicTo(dp(33).toFloat(), dp(33).toFloat(), dp(48).toFloat(), dp(28).toFloat(), dp(65).toFloat(), dp(28).toFloat())
-            }
-            canvas.drawPath(road, roadPaint)
-            canvas.drawPath(road, dashPaint)
-            val arrow = android.graphics.Path().apply {
-                moveTo(dp(63).toFloat(), dp(23).toFloat())
-                lineTo(dp(73).toFloat(), dp(28).toFloat())
-                lineTo(dp(63).toFloat(), dp(33).toFloat())
-            }
-            canvas.drawPath(arrow, roadPaint)
-            subPaint.textSize = dp(7.5f).toFloat()
-            canvas.drawText("FÁCIL", dp(23).toFloat(), dp(36).toFloat(), subPaint)
+            facePaint.textSize = dp(16).toFloat()
+            edgePaint.textSize = facePaint.textSize
+            canvas.drawText("ROTA", x, dp(16).toFloat(), edgePaint)
+            canvas.drawText("ROTA", x, dp(15).toFloat(), facePaint)
+            accentPaint.textSize = dp(15).toFloat()
+            canvas.drawText("FÁCIL", x, dp(32).toFloat(), edgePaint.apply { textSize = accentPaint.textSize })
+            canvas.drawText("FÁCIL", x, dp(31).toFloat(), accentPaint)
         }
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-            setMeasuredDimension(resolveSize(dp(76), widthMeasureSpec), resolveSize(dp(36), heightMeasureSpec))
+            setMeasuredDimension(resolveSize(dp(46), widthMeasureSpec), resolveSize(dp(36), heightMeasureSpec))
         }
     }
 
@@ -3865,15 +3842,9 @@ class MainActivity : Activity() {
                     setImageResource(R.drawable.rota_facil_logo)
                     scaleType = ImageView.ScaleType.FIT_CENTER
                     contentDescription = "Logotipo Rota Fácil"
-                }, LinearLayout.LayoutParams(dp(32), dp(32)))
-                addView(TextView(this@MainActivity).apply {
-                    text = "ROTA\nFÁCIL"
-                    textSize = 10f
-                    gravity = Gravity.CENTER_VERTICAL
-                    setTextColor(Color.WHITE)
-                    setTypeface(typeface, android.graphics.Typeface.BOLD)
-                    setLineSpacing(0f, 0.92f)
-                }, LinearLayout.LayoutParams(dp(40), -2).apply { leftMargin = dp(3) })
+                }, LinearLayout.LayoutParams(dp(27), dp(30)))
+                addView(RotaWordmarkView(this@MainActivity),
+                    LinearLayout.LayoutParams(dp(46), dp(36)).apply { leftMargin = dp(2) })
             }
             addView(brand, LinearLayout.LayoutParams(dp(76), dp(36)))
             addView(modernButton(selected?.let { it.name + " ▾" } ?: "Selecionar ▾", {
@@ -3946,13 +3917,16 @@ class MainActivity : Activity() {
                     is FixedStop -> {
                         val stop = item
                         val card = LinearLayout(this).apply {
-                            orientation = LinearLayout.HORIZONTAL
-                            gravity = Gravity.CENTER_VERTICAL
-                            setPadding(dp(5), dp(2), dp(4), dp(2))
+                            orientation = LinearLayout.VERTICAL
+                            setPadding(dp(5), dp(3), dp(5), dp(3))
                             background = rounded(cardColor, 15)
                             elevation = 0f
                         }
-                        card.addView(TextView(this).apply {
+                        val addressRow = LinearLayout(this).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                        }
+                        addressRow.addView(TextView(this).apply {
                             text = (index + 1).toString()
                             textSize = 12f
                             gravity = Gravity.CENTER
@@ -3960,31 +3934,41 @@ class MainActivity : Activity() {
                             setTextColor(Color.rgb(31, 37, 34))
                             background = rounded(Color.rgb(239, 177, 60), 40)
                         }, LinearLayout.LayoutParams(dp(27), dp(27)))
-                        val details = LinearLayout(this).apply {
-                            orientation = LinearLayout.VERTICAL
+                        addressRow.addView(label(abbreviateStreet(stop.address), 14f, ink, true).apply {
                             setPadding(dp(8), 0, dp(4), 0)
-                        }
-                        val fixedAddressLine = LinearLayout(this).apply {
-                            orientation = LinearLayout.HORIZONTAL
-                            gravity = Gravity.CENTER_VERTICAL
-                        }
-                        fixedAddressLine.addView(label(abbreviateStreet(stop.address), 14f, ink, true).apply {
-                            setPadding(0, 0, 0, 0)
                             maxLines = 1
                             ellipsize = android.text.TextUtils.TruncateAt.END
                         }, LinearLayout.LayoutParams(0, -2, 1f))
                         if (stop.number.isNotBlank()) {
-                            fixedAddressLine.addView(label(stop.number, 13f, if (darkTheme) primaryTextColor else navy, true).apply {
+                            addressRow.addView(label(stop.number, 13f, if (darkTheme) primaryTextColor else navy, true).apply {
+                                gravity = Gravity.CENTER
                                 setPadding(dp(5), dp(3), dp(5), dp(3))
                                 background = rounded(if (darkTheme) Color.rgb(31, 51, 52) else Color.rgb(231, 242, 238), 7)
                             }, LinearLayout.LayoutParams(dp(48), -2).apply { leftMargin = dp(4) })
                         }
-                        details.addView(fixedAddressLine)
-                        details.addView(label((if (stop.cep.isNotBlank()) stop.cep + " / " else "") + stop.name, 12f, if (darkTheme) secondaryTextColor else navy, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
-                        details.addView(label("A partir de ${stop.startTime}", 10f, secondaryTextColor).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
-                        card.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
-                        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-                        // Cartões mantêm somente navegar, excluir e coordenadas.
+                        card.addView(addressRow, LinearLayout.LayoutParams(-1, -2))
+                        val lowerRow = LinearLayout(this).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                            setPadding(dp(35), dp(1), 0, 0)
+                        }
+                        val details = LinearLayout(this).apply {
+                            orientation = LinearLayout.VERTICAL
+                            setPadding(dp(1), 0, dp(4), 0)
+                        }
+                        details.addView(label((if (stop.cep.isNotBlank()) stop.cep + " / " else "") + stop.name, 12f, if (darkTheme) secondaryTextColor else navy, true).apply {
+                            maxLines = 1
+                            ellipsize = android.text.TextUtils.TruncateAt.END
+                        })
+                        details.addView(label("A partir de ${stop.startTime}", 10f, secondaryTextColor).apply {
+                            maxLines = 1
+                            ellipsize = android.text.TextUtils.TruncateAt.END
+                        })
+                        lowerRow.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
+                        val actions = LinearLayout(this).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER
+                        }
                         actions.addView(actionIconButton("navigate", navy) { navigateToFixedStop(stop) },
                             LinearLayout.LayoutParams(dp(30), dp(30)).apply { leftMargin = dp(2); rightMargin = dp(2) })
                         actions.addView(actionIconButton("delete", Color.rgb(190, 45, 45)) {
@@ -3996,14 +3980,15 @@ class MainActivity : Activity() {
                                     render()
                                 }.show()
                         }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { leftMargin = dp(2); rightMargin = dp(2) })
-                        actions.addView(actionIconButton("edit", Color.rgb(194, 135, 35)) {
+                        actions.addView(actionIconButton("edit", Color.rgb(194, 135, 35) {
                             launchGoogleMapsPicker(
                                 listOf(stop.address, stop.number).filter { it.isNotBlank() }.joinToString(", "),
                                 stopCoordinates["fixed:" + stop.id],
                                 "fixed:" + stop.id
                             )
                         }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { leftMargin = dp(2); rightMargin = dp(2) })
-                        card.addView(actions)
+                        lowerRow.addView(actions)
+                        card.addView(lowerRow, LinearLayout.LayoutParams(-1, -2))
                         card.setOnClickListener { showStopResultDialog(emptyList(), selected, stop) }
                         card.minimumHeight = dp(60)
                         content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
@@ -4494,6 +4479,7 @@ class MainActivity : Activity() {
             setBackgroundDrawable(rounded(Color.TRANSPARENT, 22))
             decorView.elevation = 0f
         }
+        anchorDialogToAppColumn(dialog)
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.apply {
             setTextColor(if (darkTheme) Color.rgb(220, 231, 247) else Color.rgb(20, 48, 88))
             textSize = 14f
