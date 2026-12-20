@@ -882,7 +882,7 @@ class MainActivity : Activity() {
     private fun handleNativeMapTap(lat: Double, lon: Double) {
         runOnUiThread {
             val pending = pendingMapCapture ?: return@runOnUiThread
-            AlertDialog.Builder(dialogContext())
+            AnchoredAlertDialogBuilder(dialogContext())
                 .setTitle("Salvar coordenada")
                 .setMessage("Usar esta posição para ${pending.second}?\\nLat: %.6f  Lon: %.6f".format(Locale.US, lat, lon))
                 .setNegativeButton("Ajustar novamente") { _, _ -> nativeRouteMap?.setCaptureMode(true) }
@@ -923,7 +923,7 @@ class MainActivity : Activity() {
                 Toast.makeText(this, "Aguardando uma posição GPS válida para marcar este ponto.", Toast.LENGTH_LONG).show()
                 return
             }
-            AlertDialog.Builder(dialogContext())
+            AnchoredAlertDialogBuilder(dialogContext())
                 .setTitle("Marcar coordenada pelo GPS")
                 .setMessage("Usar sua posição atual para ${pendingMapCapture?.second}?\nPrecisão informada: ±${location.accuracy.toInt()} m")
                 .setNegativeButton("Cancelar", null)
@@ -944,12 +944,12 @@ class MainActivity : Activity() {
         val available = listOf("Google Maps" to "com.google.android.apps.maps", "Waze" to "com.waze")
             .filter { (_, packageName) -> packageManager.getLaunchIntentForPackage(packageName) != null }
         if (available.isEmpty()) {
-            AlertDialog.Builder(dialogContext()).setTitle("Nenhum navegador encontrado")
+            AnchoredAlertDialogBuilder(dialogContext()).setTitle("Nenhum navegador encontrado")
                 .setMessage("Instale o Google Maps ou o Waze para usar a navegação externa.")
                 .setPositiveButton("OK", null).show()
             return
         }
-        AlertDialog.Builder(dialogContext()).setTitle("Escolher aplicativo de navegação")
+        AnchoredAlertDialogBuilder(dialogContext()).setTitle("Escolher aplicativo de navegação")
             .setItems(available.map { it.first }.toTypedArray()) { _, which ->
                 val packageName = available[which].second
                 prefs.edit().putString("external_navigation_package", packageName)
@@ -1779,7 +1779,7 @@ class MainActivity : Activity() {
 
         val countActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         countActions.addView(modernButton("Zerar contagem", {
-            AlertDialog.Builder(dialogContext()).setTitle("Zerar contagem estatística")
+            AnchoredAlertDialogBuilder(dialogContext()).setTitle("Zerar contagem estatística")
                 .setMessage("Os próximos relatórios começarão a contar a partir de agora. O histórico operacional, cartões, endereços, coordenadas e aprendizagem geográfica serão preservados.")
                 .setNegativeButton("Cancelar", null)
                 .setPositiveButton("Zerar") { _, _ ->
@@ -1794,7 +1794,7 @@ class MainActivity : Activity() {
             val spanDays = when (selectedPeriod) { 0 -> 7; 1 -> 30; 2 -> 90; else -> Int.MAX_VALUE }
             val cutoff = if (selectedPeriod == 4) prefs.getLong("stats_counter_start_" + routeId, 0L)
                 else if (spanDays == Int.MAX_VALUE) 0L else System.currentTimeMillis() - spanDays.toLong() * 86400000L
-            AlertDialog.Builder(dialogContext()).setTitle("Limpar histórico estatístico")
+            AnchoredAlertDialogBuilder(dialogContext()).setTitle("Limpar histórico estatístico")
                 .setMessage("Serão removidos somente os registros estatísticos da Rota " + routeName + " no período selecionado. Os históricos operacionais, cartões, endereços, coordenadas e dados usados pela roteirização não serão alterados.")
                 .setNegativeButton("Cancelar", null)
                 .setPositiveButton("Limpar") { _, _ ->
@@ -1821,7 +1821,7 @@ class MainActivity : Activity() {
         }), LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(4) })
         outer.addView(countActions)
         outer.addView(modernButton("Limpar tudo", {
-            AlertDialog.Builder(dialogContext()).setTitle("Limpar todas as estatísticas")
+            AnchoredAlertDialogBuilder(dialogContext()).setTitle("Limpar todas as estatísticas")
                 .setMessage("Isso apagará somente o histórico estatístico desta rota. Os registros operacionais e todos os dados de cartões, endereços, coordenadas e aprendizagem geográfica permanecerão intactos.")
                 .setNegativeButton("Cancelar", null)
                 .setPositiveButton("Limpar tudo") { _, _ ->
@@ -2197,7 +2197,7 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Não há endereços cadastrados nesta rota.", Toast.LENGTH_LONG).show()
             return
         }
-        AlertDialog.Builder(dialogContext()).setTitle("Selecione o endereço")
+        AnchoredAlertDialogBuilder(dialogContext()).setTitle("Selecione o endereço")
             .setItems(entries.map { it.first }.toTypedArray()) { _, which ->
                 requestQuickOperationQuantity(operation, routeId, entries[which].first, entries[which].second, true)
             }.setNegativeButton("Cancelar", null).show()
@@ -2206,7 +2206,7 @@ class MainActivity : Activity() {
     private fun enterUnlistedQuickOperationAddress(operation: String, routeId: String) {
         val address = EditText(this).apply { hint = "Endereço e número" }
         val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0); addView(address) }
-        AlertDialog.Builder(dialogContext()).setTitle("Novo endereço")
+        AnchoredAlertDialogBuilder(dialogContext()).setTitle("Novo endereço")
             .setView(form).setNegativeButton("Cancelar", null)
             .setPositiveButton("Continuar", null).create().also { dialog ->
                 dialog.setOnShowListener {
@@ -2228,7 +2228,7 @@ class MainActivity : Activity() {
             setText("1")
         }
         val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0); addView(label(address, 13f, secondaryTextColor)); addView(quantity) }
-        AlertDialog.Builder(dialogContext()).setTitle(operation).setView(form)
+        AnchoredAlertDialogBuilder(dialogContext()).setTitle(operation).setView(form)
             .setNegativeButton("Cancelar", null).setPositiveButton("Registrar", null).create().also { dialog ->
                 dialog.setOnShowListener {
                     dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
@@ -2260,7 +2260,7 @@ class MainActivity : Activity() {
         val lat = EditText(this).apply { hint = "Latitude"; inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED; setText(if (prefs.contains("base_lat")) prefs.getFloat("base_lat", 0f).toString() else "") }
         val lon = EditText(this).apply { hint = "Longitude"; inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED; setText(if (prefs.contains("base_lon")) prefs.getFloat("base_lon", 0f).toString() else "") }
         val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), 0); addView(name); addView(address); addView(lat); addView(lon) }
-        AlertDialog.Builder(dialogContext()).setTitle("Cadastrar base")
+        AnchoredAlertDialogBuilder(dialogContext()).setTitle("Cadastrar base")
             .setMessage("Marque a localização exata da base pelo Google Maps e compartilhe o pino com o Rota Fácil. A coordenada será usada para registrar saída e retorno.")
             .setView(form).setNeutralButton("Marcar pelo Maps") { _, _ ->
                 val title = listOf(name.text.toString().trim(), address.text.toString().trim()).filter { it.isNotBlank() }.joinToString(" — ").ifBlank { "Base" }
@@ -2292,7 +2292,7 @@ class MainActivity : Activity() {
             Toast.makeText(this, "A carga atual já está vazia.", Toast.LENGTH_SHORT).show()
             return
         }
-        AlertDialog.Builder(dialogContext())
+        AnchoredAlertDialogBuilder(dialogContext())
             .setTitle("Limpar carga atual?")
             .setMessage("Os objetos desta lista serão removidos da carga selecionada. Coordenadas aprendidas, confirmações e histórico geográfico serão preservados.")
             .setNegativeButton("Cancelar", null)
@@ -2466,7 +2466,7 @@ class MainActivity : Activity() {
                 setPadding(0, dp(10), 0, dp(8))
             })
         }
-        dialog = AlertDialog.Builder(dialogContext()).setView(panel)
+        dialog = AnchoredAlertDialogBuilder(dialogContext()).setView(panel)
             .setPositiveButton("Fechar", null).create()
         dialog.show()
     }
@@ -2497,14 +2497,14 @@ class MainActivity : Activity() {
                     return@showStyledMenu
                 }
                 val entries = current.map { "${it.name} • a partir das ${it.startTime}" }.toTypedArray()
-                AlertDialog.Builder(dialogContext())
+                AnchoredAlertDialogBuilder(dialogContext())
                     .setTitle(if (action == 1) "Editar ponto de coleta" else "Excluir ponto de coleta")
                     .setItems(entries) { _, which ->
                         val item = current[which]
                         if (action == 1) {
                             editFixedStop(item)
                         } else {
-                            AlertDialog.Builder(dialogContext())
+                            AnchoredAlertDialogBuilder(dialogContext())
                                 .setMessage("Excluir o ponto de coleta \"${item.name}\"?")
                                 .setNegativeButton("Cancelar", null)
                                 .setPositiveButton("Excluir") { _, _ ->
@@ -2804,7 +2804,7 @@ class MainActivity : Activity() {
             addView(label("O horário também orienta o melhor momento de passar pelo corredor viário e atender as entregas próximas.", 11f, secondaryTextColor))
             addView(mapButton)
         }
-        AlertDialog.Builder(dialogContext()).setTitle(if (existing == null) "Novo ponto de coleta" else "Editar ponto de coleta").setView(form)
+        AnchoredAlertDialogBuilder(dialogContext()).setTitle(if (existing == null) "Novo ponto de coleta" else "Editar ponto de coleta").setView(form)
             .setNegativeButton("Cancelar", null).setPositiveButton("Salvar") { _, _ ->
                 if (routeId.isNullOrBlank()) { Toast.makeText(this, "Selecione uma rota para cadastrar o ponto de coleta.", Toast.LENGTH_LONG).show(); return@setPositiveButton }
                 if (name.text.isBlank() || address.text.isBlank() || number.text.isBlank()) {
@@ -4026,7 +4026,7 @@ class MainActivity : Activity() {
                         actions.addView(actionIconButton("navigate", navy) { navigateToFixedStop(stop) },
                             LinearLayout.LayoutParams(dp(30), dp(30)).apply { leftMargin = dp(2); rightMargin = dp(2) })
                         actions.addView(actionIconButton("delete", Color.rgb(190, 45, 45)) {
-                            AlertDialog.Builder(dialogContext())
+                            AnchoredAlertDialogBuilder(dialogContext())
                                 .setMessage("Retirar este ponto da lista de hoje? O cadastro permanente e as coordenadas serão preservados.")
                                 .setNegativeButton("Cancelar", null)
                                 .setPositiveButton("Retirar") { _, _ ->
@@ -4141,7 +4141,7 @@ class MainActivity : Activity() {
                             actions.addView(actionIconButton("navigate", navy) { navigateToStop(items) },
                                 LinearLayout.LayoutParams(dp(30), dp(30)).apply { leftMargin = dp(2); rightMargin = dp(2) })
                             actions.addView(actionIconButton("delete", Color.rgb(190, 45, 45)) {
-                                AlertDialog.Builder(dialogContext()).setMessage("Excluir esta parada e seus objetos somente da lista atual? O histórico GPS será preservado.")
+                                AnchoredAlertDialogBuilder(dialogContext()).setMessage("Excluir esta parada e seus objetos somente da lista atual? O histórico GPS será preservado.")
                                     .setNegativeButton("Cancelar", null).setPositiveButton("Excluir") { _, _ ->
                                         val ids = items.map { it.id }.toSet(); deliveries.removeAll { it.id in ids }
                                         saveData(); render()
@@ -4289,7 +4289,7 @@ class MainActivity : Activity() {
         buildDeliveryAddressKey(address, number, cep)
 
     private fun showAllStopsDialog(route: RoutePlan?) {
-        val dialog = AlertDialog.Builder(dialogContext())
+        val dialog = AnchoredAlertDialogBuilder(dialogContext())
             .setTitle("Lista completa" + (route?.let { " · ${it.name}" } ?: ""))
             .setPositiveButton("Fechar", null)
             .create()
@@ -4350,7 +4350,7 @@ class MainActivity : Activity() {
                             }, LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
                         }
                         actions.addView(actionIconButton("delete", Color.rgb(190, 45, 45)) {
-                            AlertDialog.Builder(dialogContext())
+                            AnchoredAlertDialogBuilder(dialogContext())
                                 .setMessage("Excluir este ponto de coleta da lista de pontos cadastrados? A coordenada geográfica será preservada.")
                                 .setNegativeButton("Cancelar", null)
                                 .setPositiveButton("Excluir") { _, _ ->
@@ -4379,7 +4379,7 @@ class MainActivity : Activity() {
                         actions.addView(actionIconButton("navigate", navy) { navigateToStop(group) },
                             LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
                         actions.addView(actionIconButton("delete", Color.rgb(190, 45, 45)) {
-                            AlertDialog.Builder(dialogContext()).setMessage("Excluir esta parada e seus objetos somente da lista atual? O histórico GPS será preservado.")
+                            AnchoredAlertDialogBuilder(dialogContext()).setMessage("Excluir esta parada e seus objetos somente da lista atual? O histórico GPS será preservado.")
                                 .setNegativeButton("Cancelar", null).setPositiveButton("Excluir") { _, _ ->
                                     val ids = group.map { it.id }.toSet(); deliveries.removeAll { it.id in ids }
                                     saveData(); dialog.dismiss(); render()
@@ -4456,7 +4456,7 @@ class MainActivity : Activity() {
             ).apply { setPadding(0, dp(8), 0, dp(14)) })
         }
 
-        val dialog = AlertDialog.Builder(dialogContext())
+        val dialog = AnchoredAlertDialogBuilder(dialogContext())
             .setView(content)
             .setNegativeButton("Fechar", null)
             .create()
@@ -4517,7 +4517,7 @@ class MainActivity : Activity() {
                 recordCollectionWithoutObjects(fixedStop!!, route)
             } else {
                 val reasons = arrayOf("Ausente", "Recusado", "Desconhecido", "Outro Motivo")
-                AlertDialog.Builder(dialogContext())
+                AnchoredAlertDialogBuilder(dialogContext())
                     .setTitle("Motivo da não entrega")
                     .setItems(reasons) { _, reasonIndex ->
                         val reason = reasons[reasonIndex]
@@ -4642,7 +4642,7 @@ class MainActivity : Activity() {
         content.addView(label("Objetos reconhecidos: " + deliveries.size, 16f, primaryTextColor, true))
         if (deliveries.isNotEmpty()) {
             content.addView(button("LIMPAR LISTA DO DIA", {
-                AlertDialog.Builder(dialogContext()).setMessage("Remover os objetos importados desta lista diária?")
+                AnchoredAlertDialogBuilder(dialogContext()).setMessage("Remover os objetos importados desta lista diária?")
                     .setNegativeButton("Cancelar", null)
                     .setPositiveButton("Limpar") { _, _ -> deliveries.clear(); saveData(); render() }.show()
             }))
@@ -4968,7 +4968,7 @@ class MainActivity : Activity() {
             when(which) {
                 0 -> manageFixedStops(route.id)
                 1 -> addRoute(route)
-                2 -> AlertDialog.Builder(dialogContext()).setMessage("Excluir a rota "+route.name+"?").setNegativeButton("Cancelar",null).setPositiveButton("Excluir") { _,_ -> deleteRoute(route) }.show()
+                2 -> AnchoredAlertDialogBuilder(dialogContext()).setMessage("Excluir a rota "+route.name+"?").setNegativeButton("Cancelar",null).setPositiveButton("Excluir") { _,_ -> deleteRoute(route) }.show()
                 3 -> shareRoute(route)
                 4 -> { importRouteTargetId=route.id; importRouteDialog() }
                 5 -> { coordinateImportRouteId=route.id; importRouteCoordinates() }
@@ -4980,7 +4980,7 @@ class MainActivity : Activity() {
         if(existing!=null) { configureRoute(existing); return }
         val name=EditText(this).apply{hint="Nome da rota (ex.: 303)";textSize=16f;setSingleLine(true)}
         val form=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(8),dp(18),0);addView(name)}
-        AlertDialog.Builder(dialogContext()).setTitle("Nova rota").setView(form).setNegativeButton("Cancelar",null)
+        AnchoredAlertDialogBuilder(dialogContext()).setTitle("Nova rota").setView(form).setNegativeButton("Cancelar",null)
             .setPositiveButton("Criar") { _,_ ->
                 val value=name.text.toString().trim()
                 if(value.isBlank()){Toast.makeText(this,"Informe o nome da rota.",Toast.LENGTH_LONG).show();return@setPositiveButton}
@@ -5002,7 +5002,7 @@ class MainActivity : Activity() {
         val form=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(6),dp(16),0)
             addView(label("REFERÊNCIA INICIAL",12f,secondaryTextColor,true));addView(ss);addView(sc);addView(sn);addView(startMap)
             addView(label("REFERÊNCIA FINAL",12f,secondaryTextColor,true));addView(es);addView(ec);addView(en);addView(endMap)}
-        AlertDialog.Builder(dialogContext()).setTitle("Configurar rota "+route.name).setView(ScrollView(this).apply{addView(form)})
+        AnchoredAlertDialogBuilder(dialogContext()).setTitle("Configurar rota "+route.name).setView(ScrollView(this).apply{addView(form)})
             .setNegativeButton("Fechar",null).setNeutralButton("Trechos") { _,_ -> manageRouteSegments(route) }
             .setPositiveButton("Salvar") { _,_ ->
                 val updated=route.copy(startStreet=ss.text.toString().trim(),startCep=sc.text.toString().trim(),startNumber=sn.text.toString().trim(),endStreet=es.text.toString().trim(),endCep=ec.text.toString().trim(),endNumber=en.text.toString().trim())
@@ -5023,7 +5023,7 @@ class MainActivity : Activity() {
                 list.addView(modernButton(segment.street+" • "+segment.first+"–"+segment.last+" • "+segment.direction+" • "+segment.parity,{
                     showStyledMenu(segment.street,listOf("Editar","Excluir")) { action ->
                         if(action==0) addSegment(segment,route.id)
-                        else AlertDialog.Builder(dialogContext()).setMessage("Excluir este trecho?").setNegativeButton("Cancelar",null).setPositiveButton("Excluir"){_,_->segments.removeAll{it.id==segment.id};saveData();refresh()}.show()
+                        else AnchoredAlertDialogBuilder(dialogContext()).setMessage("Excluir este trecho?").setNegativeButton("Cancelar",null).setPositiveButton("Excluir"){_,_->segments.removeAll{it.id==segment.id};saveData();refresh()}.show()
                     }
                 }),LinearLayout.LayoutParams(-1,dp(48)).apply{bottomMargin=dp(6)})
             }
@@ -5039,7 +5039,7 @@ class MainActivity : Activity() {
 
     private fun startDistribution(route: RoutePlan) {
         if (deliveries.isEmpty() || prefs.getString("loaded_route_id", null) != route.id) {
-            AlertDialog.Builder(dialogContext()).setMessage("Carregue o PDF deste roteiro antes de iniciar a distribuição.")
+            AnchoredAlertDialogBuilder(dialogContext()).setMessage("Carregue o PDF deste roteiro antes de iniciar a distribuição.")
                 .setNegativeButton("Cancelar", null).setPositiveButton("Carregar PDF") { _, _ -> choosePdf(route.id) }.show()
             return
         }
@@ -5286,7 +5286,7 @@ class MainActivity : Activity() {
             addView(ScrollView(this@MainActivity).apply { addView(input) },
                 LinearLayout.LayoutParams(-1, dp(230)))
         }
-        AlertDialog.Builder(dialogContext())
+        AnchoredAlertDialogBuilder(dialogContext())
             .setTitle("Colar lista de entregas")
             .setView(wrap)
             .setNegativeButton("Cancelar", null)
@@ -5302,7 +5302,7 @@ class MainActivity : Activity() {
                         }
                         val found = parseDeliveries(raw)
                         if (found.isEmpty()) {
-                            AlertDialog.Builder(dialogContext())
+                            AnchoredAlertDialogBuilder(dialogContext())
                                 .setTitle("Não encontrei códigos de rastreio")
                                 .setMessage("Confira se o texto copiado contém códigos no padrão de duas letras, nove dígitos e duas letras (ex.: LZ123455789CN ou YD123456789BR).")
                                 .setPositiveButton("Voltar", null)
@@ -5406,7 +5406,7 @@ class MainActivity : Activity() {
                         val nativeCodes = codePattern.findAll(read.nativeText).count()
                         val ocrCodes = codePattern.findAll(read.ocrText).count()
                         val sample = text.take(900).ifBlank { "(nenhum texto foi reconhecido)" }
-                        AlertDialog.Builder(dialogContext())
+                        AnchoredAlertDialogBuilder(dialogContext())
                             .setTitle("Ainda não foi possível reconhecer os objetos")
                             .setMessage(
                                 "Páginas: " + read.pages +
@@ -5619,7 +5619,7 @@ class MainActivity : Activity() {
             addView(label("Sentido", 12f, secondaryTextColor)); addView(direction)
             addView(label("Numeração", 12f, secondaryTextColor)); addView(parity)
         }
-        AlertDialog.Builder(dialogContext())
+        AnchoredAlertDialogBuilder(dialogContext())
             .setTitle(if (existing == null) "Novo trecho" else "Editar trecho")
             .setView(form)
             .setNegativeButton("Cancelar", null)
