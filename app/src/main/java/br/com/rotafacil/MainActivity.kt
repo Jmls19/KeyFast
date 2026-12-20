@@ -395,6 +395,36 @@ class MainActivity : Activity() {
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density + 0.5f).toInt()
+    private fun dp(v: Float) = (v * resources.displayMetrics.density + 0.5f).toInt()
+
+    private fun showBrandedMessage(message: String, duration: Int = Toast.LENGTH_SHORT) {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(9), dp(16), dp(9))
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.rgb(31, 65, 116), navy)
+            ).apply { cornerRadius = dp(16).toFloat(); setStroke(dp(1), Color.argb(150, 255, 201, 40)) }
+            elevation = dp(8).toFloat()
+        }
+        panel.addView(ImageView(this).apply {
+            setImageResource(R.drawable.rota_facil_logo)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { rightMargin = dp(10) })
+        panel.addView(TextView(this).apply {
+            text = message
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            maxLines = 3
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        Toast(this).apply {
+            view = panel
+            this.duration = duration
+            setGravity(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, 0, dp(54))
+        }.show()
+    }
     private fun label(value: String, size: Float = 14f, color: Int = primaryTextColor, bold: Boolean = false): TextView =
         TextView(this).apply {
             text = value
@@ -2070,7 +2100,7 @@ class MainActivity : Activity() {
                         appendStatisticsRecord("stats_quick_events", row)
                         prefs.edit().putString("quick_operation_history", history.toString()).apply()
                         dialog.dismiss()
-                        Toast.makeText(this, "$operation registrado.", Toast.LENGTH_LONG).show()
+                        showBrandedMessage("$operation registrado.", Toast.LENGTH_LONG)
                         render()
                     }
                 }
@@ -2633,10 +2663,10 @@ class MainActivity : Activity() {
         activeRoute = route
         selectedRouteId = route.id
         if (location != null) showDistribution(route, location) else render()
-        Toast.makeText(this, "Visita Confirmada", Toast.LENGTH_SHORT).show()
+        showBrandedMessage("Visita confirmada.")
         if (!alreadyKnown && location != null && stopCoordinates.containsKey(key)) {
             Handler(Looper.getMainLooper()).postDelayed({
-                Toast.makeText(this, "Nova Coordenada Recebida", Toast.LENGTH_LONG).show()
+                showBrandedMessage("Nova coordenada recebida.", Toast.LENGTH_LONG)
             }, 1100L)
         }
     }
@@ -3766,7 +3796,24 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(4), dp(2), dp(4), dp(2))
             background = rounded(navy, 0)
-            addView(RotaWordmarkView(this@MainActivity), LinearLayout.LayoutParams(dp(76), dp(36)))
+            val brand = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(ImageView(this@MainActivity).apply {
+                    setImageResource(R.drawable.rota_facil_logo)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    contentDescription = "Logotipo Rota Fácil"
+                }, LinearLayout.LayoutParams(dp(32), dp(32)))
+                addView(TextView(this@MainActivity).apply {
+                    text = "ROTA\\nFÁCIL"
+                    textSize = 8f
+                    gravity = Gravity.CENTER_VERTICAL
+                    setTextColor(Color.WHITE)
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    setLineSpacing(0f, 0.92f)
+                }, LinearLayout.LayoutParams(dp(40), -2).apply { leftMargin = dp(3) })
+            }
+            addView(brand, LinearLayout.LayoutParams(dp(76), dp(36)))
             addView(modernButton(selected?.let { "Rota " + it.name + " ▾" } ?: "Rota ▾", {
                 showActiveRouteSelector()
             }).apply {
@@ -4464,11 +4511,10 @@ class MainActivity : Activity() {
                         deliveryBatchInProgress = false
                         progress.dismiss()
                         render()
-                        Toast.makeText(
-                            this,
+                        showBrandedMessage(
                             "Não foi possível concluir a confirmação. Nenhum lote foi finalizado: ${error.message ?: "erro inesperado"}.",
                             Toast.LENGTH_LONG
-                        ).show()
+                        )
                     }
                 }
             }, "rota-facil-confirm-batch").start()
