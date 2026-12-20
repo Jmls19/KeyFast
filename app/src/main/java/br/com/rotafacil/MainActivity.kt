@@ -136,16 +136,7 @@ class MainActivity : Activity() {
     private val cardColor: Int get() = if (darkTheme) Color.rgb(20, 39, 70) else Color.WHITE
     private val primaryTextColor: Int get() = if (darkTheme) Color.rgb(246, 248, 255) else ink
     private val secondaryTextColor: Int get() = if (darkTheme) Color.rgb(183, 198, 222) else muted
-    private fun dialogContext(): android.content.Context {
-        val landscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
-        val theme = when {
-            landscape && darkTheme -> R.style.RotaFacilDialogLandscapeDark
-            landscape -> R.style.RotaFacilDialogLandscapeLight
-            darkTheme -> android.R.style.Theme_Material
-            else -> android.R.style.Theme_Material_Light
-        }
-        return android.view.ContextThemeWrapper(this, theme)
-    }
+    private fun dialogContext(): android.content.Context = android.view.ContextThemeWrapper(this, if (darkTheme) android.R.style.Theme_Material else android.R.style.Theme_Material_Light)
 
     private fun anchorDialogToAppColumn(dialog: android.app.Dialog, heightFraction: Float = 0.88f) {
         val window = dialog.window ?: return
