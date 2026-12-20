@@ -79,11 +79,10 @@ class NativeRouteMap(
         MapLibre.getInstance(context.applicationContext)
         mapView = MapView(context)
         mapView.onCreate(savedInstanceState)
-        container.background = android.graphics.drawable.GradientDrawable().apply {
-            setColor(Color.rgb(232, 238, 242))
-            cornerRadius = 14f * context.resources.displayMetrics.density
-        }
-        container.clipToOutline = true
+        // O contorno arredondado pertence ao painel dividido inteiro.
+        // O mapa ocupa sua coluna sem criar um segundo retângulo interno.
+        container.setBackgroundColor(Color.rgb(232, 238, 242))
+        container.clipToOutline = false
         container.addView(mapView, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT
@@ -99,7 +98,8 @@ class NativeRouteMap(
                 setColor(Color.WHITE)
                 setStroke((1.5f * context.resources.displayMetrics.density).toInt(), Color.rgb(210, 220, 232))
             }
-            elevation = 10f * context.resources.displayMetrics.density
+            elevation = 0f
+            translationZ = 0f
             contentDescription = "Centralizar minha posição"
             isClickable = true
             isFocusable = true
