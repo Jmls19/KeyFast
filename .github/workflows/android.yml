@@ -14,6 +14,11 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      KEYSTORE_B64: ${{ secrets.ROTAFACIL_KEYSTORE_B64 }}
+      ROTAFACIL_STORE_PASSWORD: ${{ secrets.ROTAFACIL_STORE_PASSWORD }}
+      ROTAFACIL_KEY_ALIAS: ${{ secrets.ROTAFACIL_KEY_ALIAS }}
+      ROTAFACIL_KEY_PASSWORD: ${{ secrets.ROTAFACIL_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
       - name: Set up JDK 17
@@ -35,3 +40,23 @@ jobs:
           name: RotaFacil-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+      - name: Restore release keystore
+        if: env.KEYSTORE_B64 != ''
+        shell: bash
+        run: |
+          echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/rotafacil.jks"
+          echo "ROTAFACIL_KEYSTORE=$RUNNER_TEMP/rotafacil.jks" >> "$GITHUB_ENV"
+      - name: Build release APK
+        run: gradle assembleRelease
+      - name: Upload release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: RotaFacil-release
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+      - name: Upload R8 mapping
+        uses: actions/upload-artifact@v4
+        with:
+          name: RotaFacil-release-mapping
+          path: app/build/outputs/mapping/release/
+          if-no-files-found: warn
