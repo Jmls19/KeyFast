@@ -4297,7 +4297,7 @@ class MainActivity : Activity() {
         }
 
         addResultButton(
-            "Confirmar",
+            "Entregue",
             Color.rgb(22, 145, 78)
         ) {
             if (isCollection) confirmFixedStop(fixedStop!!, route, false)
