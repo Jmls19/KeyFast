@@ -159,7 +159,8 @@ class MainActivity : Activity() {
             val topLocation = IntArray(2)
             leftAnchor?.getLocationOnScreen(leftLocation)
             topAnchor?.getLocationOnScreen(topLocation)
-            val left = if (leftAnchor?.width ?: 0 > 0) leftLocation[0] + leftAnchor!!.width else dp(80)
+            val left = if (leftAnchor is RotaWordmarkView) leftAnchor.textRightEdgeOnScreen()
+                else if ((leftAnchor?.width ?: 0) > 0) leftLocation[0] + leftAnchor!!.width else dp(80)
             // A caixa começa logo abaixo da faixa de ações rápidas (COLETAS/ENTREGA+).
             val top = if (topAnchor?.height ?: 0 > 0) topLocation[1] + topAnchor!!.height else dp(88)
             val screenWidth = resources.displayMetrics.widthPixels
@@ -3870,6 +3871,15 @@ class MainActivity : Activity() {
             canvas.drawText("FÁCIL", x, dp(32).toFloat(), edgePaint.apply { textSize = accentPaint.textSize })
             canvas.drawText("FÁCIL", x, dp(31).toFloat(), accentPaint)
         }
+        fun textRightEdgeOnScreen(): Int {
+            val location = IntArray(2)
+            getLocationOnScreen(location)
+            val measurePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                typeface = android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD)
+                textSize = dp(15).toFloat()
+            }
+            return location[0] + dp(1) + measurePaint.measureText("FÁCIL").toInt()
+        }
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             setMeasuredDimension(resolveSize(dp(46), widthMeasureSpec), resolveSize(dp(36), heightMeasureSpec))
         }
@@ -4564,6 +4574,7 @@ class MainActivity : Activity() {
                 setCancelable(false)
                 setCanceledOnTouchOutside(false)
                 show()
+                anchorDialogToAppColumn(this)
             }
             Thread({
                 val originalDeliveries = deliveries.toList()
