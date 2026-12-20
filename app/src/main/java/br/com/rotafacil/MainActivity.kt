@@ -3822,26 +3822,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(4), dp(2), dp(4), dp(2))
             background = rounded(navy, 0)
-            val brand = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                addView(TextView(this@MainActivity).apply {
-                    text = "🗺️"
-                    textSize = 19f
-                    gravity = Gravity.CENTER
-                    includeFontPadding = false
-                    contentDescription = "Ícone de mapa do Rota Fácil"
-                }, LinearLayout.LayoutParams(-2, dp(22)))
-                addView(TextView(this@MainActivity).apply {
-                    text = "Rota Fácil"
-                    textSize = 8f
-                    gravity = Gravity.CENTER
-                    includeFontPadding = false
-                    setTextColor(Color.WHITE)
-                    setTypeface(typeface, android.graphics.Typeface.BOLD)
-                }, LinearLayout.LayoutParams(-2, dp(11)))
-            }
-            addView(brand, LinearLayout.LayoutParams(dp(58), dp(36)))
+            addView(RotaWordmarkView(this@MainActivity), LinearLayout.LayoutParams(dp(76), dp(36)))
             addView(modernButton(selected?.let { "Rota " + it.name + " ▾" } ?: "Rota ▾", {
                 showActiveRouteSelector()
             }).apply {
