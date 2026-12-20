@@ -4466,7 +4466,6 @@ class MainActivity : Activity() {
 
         val dialog = AnchoredAlertDialogBuilder(dialogContext())
             .setView(content)
-            .setNegativeButton("Fechar", null)
             .create()
 
         fun addResultButton(title: String, color: Int, action: () -> Unit) {
@@ -4478,7 +4477,7 @@ class MainActivity : Activity() {
             val resultButton = Button(this).apply {
                 text = title
                 isAllCaps = false
-                textSize = 15f
+                textSize = 14f
                 includeFontPadding = false
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
                 setTextColor(Color.WHITE)
@@ -4492,7 +4491,7 @@ class MainActivity : Activity() {
                 }
                 elevation = 0f
                 translationZ = 0f
-                minHeight = dp(48)
+                minHeight = dp(42)
                 isClickable = true
                 isFocusable = true
                 foreground = android.graphics.drawable.RippleDrawable(
@@ -4505,8 +4504,8 @@ class MainActivity : Activity() {
                 }
             }
             content.addView(resultButton, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(52)
-            ).apply { bottomMargin = dp(10) })
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(44)
+            ).apply { bottomMargin = dp(6) })
         }
 
         addResultButton(
@@ -4536,17 +4535,29 @@ class MainActivity : Activity() {
             }
         }
 
+        // O botão Fechar faz parte do mesmo painel personalizado; assim ele
+        // permanece dentro da caixa em retrato e paisagem, mesmo quando estreita.
+        content.addView(TextView(this).apply {
+            text = "Fechar"
+            textSize = 13f
+            includeFontPadding = false
+            gravity = Gravity.CENTER
+            setTextColor(if (darkTheme) Color.rgb(220, 231, 247) else Color.rgb(20, 48, 88))
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            isClickable = true
+            isFocusable = true
+            setPadding(dp(12), dp(7), dp(12), dp(7))
+            setOnClickListener { dialog.dismiss() }
+        }, LinearLayout.LayoutParams(-1, dp(34)).apply {
+            topMargin = dp(1)
+        })
+
         dialog.show()
         dialog.window?.apply {
             setBackgroundDrawable(rounded(Color.TRANSPARENT, 22))
             decorView.elevation = 0f
         }
         anchorDialogToAppColumn(dialog)
-        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.apply {
-            setTextColor(if (darkTheme) Color.rgb(220, 231, 247) else Color.rgb(20, 48, 88))
-            textSize = 14f
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
-        }
     }
 
     private fun recordCollectionWithoutObjects(stop: FixedStop, route: RoutePlan) {
