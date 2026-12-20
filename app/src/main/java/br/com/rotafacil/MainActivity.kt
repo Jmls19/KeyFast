@@ -3831,8 +3831,8 @@ class MainActivity : Activity() {
                     contentDescription = "Logotipo Rota Fácil"
                 }, LinearLayout.LayoutParams(dp(32), dp(32)))
                 addView(TextView(this@MainActivity).apply {
-                    text = "ROTA\\nFÁCIL"
-                    textSize = 8f
+                    text = "ROTA\nFÁCIL"
+                    textSize = 10f
                     gravity = Gravity.CENTER_VERTICAL
                     setTextColor(Color.WHITE)
                     setTypeface(typeface, android.graphics.Typeface.BOLD)
@@ -3847,7 +3847,7 @@ class MainActivity : Activity() {
                 minHeight = dp(29)
                 setPadding(dp(3), 0, dp(3), 0)
             }, LinearLayout.LayoutParams(0, dp(31), 1f).apply { leftMargin = dp(3) })
-            addView(modernButton(if (prefs.getBoolean("external_navigation_mode", false)) "Mapa" else "Navegador", {
+            addView(modernButton(if (prefs.getBoolean("external_navigation_mode", false)) "▦" else "NAV", {
                 if (prefs.getBoolean("external_navigation_mode", false)) {
                     prefs.edit().putBoolean("external_navigation_mode", false).apply()
                     render()
@@ -3857,7 +3857,7 @@ class MainActivity : Activity() {
                 minHeight = dp(29)
                 setPadding(dp(3), 0, dp(3), 0)
             }, LinearLayout.LayoutParams(0, dp(31), 0.85f).apply { leftMargin = dp(3) })
-            addView(modernButton("↻ Atualizar", {
+            addView(modernButton("↻", {
                 if (!hasLocationPermission()) requestMapLocationPermission()
                 else { selected?.let { prefs.edit().putBoolean("route_gps_origin_" + it.id, true).apply() }; refreshStopDistances() }
             }, true).apply {
@@ -4422,7 +4422,7 @@ class MainActivity : Activity() {
         }
 
         addResultButton(
-            "Entregue",
+            if (isCollection) "Confirmar" else "Entregue",
             Color.rgb(22, 145, 78)
         ) {
             if (isCollection) confirmFixedStop(fixedStop!!, route, false)
@@ -4430,7 +4430,7 @@ class MainActivity : Activity() {
         }
 
         addResultButton(
-            if (isCollection) "Sem Coleta" else "Não entregue",
+            if (isCollection) "Sem Objeto" else "Não entregue",
             Color.rgb(190, 55, 62)
         ) {
             val reasons = if (isCollection)
