@@ -514,14 +514,16 @@ class MainActivity : Activity() {
         }
 
     private fun render() {
-        window.statusBarColor = if (darkTheme) Color.rgb(12,21,22) else navy
+        // Barra de status integrada à identidade visual, com ícones claros.
+        window.statusBarColor = navy
         window.navigationBarColor = if (darkTheme) Color.rgb(12,21,22) else navy
         window.decorView.systemUiVisibility = 0
+        window.decorView.setBackgroundColor(navy)
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            // Moldura externa arredondada; o conteúdo permanece dentro da área segura
-            // informada pelo Android, sem ocupar a região dos botões do sistema.
-            background = rounded(screenColor, 24)
+            // A área externa/insets usa o mesmo azul-marinho para não criar
+            // uma faixa clara entre a barra do Android e o conteúdo do app.
+            background = rounded(navy, 24)
             clipToOutline = true
             setOnApplyWindowInsetsListener { view, insets ->
                 view.setPadding(
