@@ -489,9 +489,17 @@ class MainActivity : Activity() {
         window.decorView.systemUiVisibility = 0
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(navy)
+            // Moldura externa arredondada; o conteúdo permanece dentro da área segura
+            // informada pelo Android, sem ocupar a região dos botões do sistema.
+            background = rounded(screenColor, 24)
+            clipToOutline = true
             setOnApplyWindowInsetsListener { view, insets ->
-                view.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop, insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+                view.setPadding(
+                    insets.systemWindowInsetLeft,
+                    insets.systemWindowInsetTop,
+                    insets.systemWindowInsetRight,
+                    insets.systemWindowInsetBottom
+                )
                 insets
             }
         }
@@ -571,16 +579,16 @@ class MainActivity : Activity() {
                 isClickable = true; isFocusable = true
                 background = android.graphics.drawable.GradientDrawable(
                     android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                    intArrayOf(Color.rgb(25, 55, 99), navy)
+                    intArrayOf(Color.rgb(54, 91, 145), Color.rgb(12, 31, 65), navy)
                 ).apply {
-                    cornerRadius = dp(9).toFloat()
-                    setStroke(dp(1), Color.argb(105, 255, 255, 255))
+                    cornerRadius = dp(13).toFloat()
+                    setStroke(dp(1), Color.argb(175, 210, 229, 255))
                 }
-                elevation = dp(3).toFloat()
-                translationZ = dp(1).toFloat()
+                elevation = dp(5).toFloat()
+                translationZ = dp(2).toFloat()
                 foreground = android.graphics.drawable.RippleDrawable(
                     android.content.res.ColorStateList.valueOf(Color.argb(65, 255, 255, 255)),
-                    null, rounded(Color.WHITE, 9)
+                    null, rounded(Color.WHITE, 13)
                 )
                 setPadding(0, dp(2), 0, dp(2))
                 setOnClickListener { action() }
@@ -603,9 +611,9 @@ class MainActivity : Activity() {
             fixedStops.count { it.routeId == selectedRouteId && !isFixedStopConfirmed(it) && !isFixedStopExcludedToday(it) }
         val statsTile = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; isClickable = true; isFocusable = true
-            background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.rgb(25,55,99), navy)).apply { cornerRadius = dp(9).toFloat(); setStroke(dp(1), Color.argb(105,255,255,255)) }
-            elevation = dp(3).toFloat(); translationZ = dp(1).toFloat()
-            foreground = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Color.argb(65,255,255,255)), null, rounded(Color.WHITE,9))
+            background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.rgb(54,91,145), Color.rgb(12,31,65), navy)).apply { cornerRadius = dp(13).toFloat(); setStroke(dp(1), Color.argb(175,210,229,255)) }
+            elevation = dp(5).toFloat(); translationZ = dp(2).toFloat()
+            foreground = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Color.argb(65,255,255,255)), null, rounded(Color.WHITE,13))
             setOnClickListener { showReportsDialog() }
             addView(TextView(this@MainActivity).apply { text="▥"; textSize=17f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false; setShadowLayer(dp(1.5f).toFloat(),0f,dp(1).toFloat(),Color.argb(180,0,0,0)) })
             addView(TextView(this@MainActivity).apply { text="Estatísticas"; textSize=9f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false; setTypeface(typeface, android.graphics.Typeface.BOLD); setShadowLayer(dp(1).toFloat(),0f,dp(0.7f).toFloat(),Color.argb(150,0,0,0)) })
@@ -2701,15 +2709,17 @@ class MainActivity : Activity() {
             background = android.graphics.drawable.GradientDrawable(
                 android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(
-                    if (primary) Color.rgb(48, 119, 239) else if (darkTheme) Color.rgb(48, 62, 86) else Color.rgb(250, 253, 255),
-                    face
+                    if (primary) Color.rgb(76, 145, 255) else if (darkTheme) Color.rgb(62, 80, 108) else Color.rgb(255, 255, 255),
+                    face,
+                    if (primary) Color.rgb(10, 57, 151) else if (darkTheme) Color.rgb(17, 30, 49) else Color.rgb(194, 211, 225)
                 )
             ).apply {
-                cornerRadius = dp(14).toFloat()
-                setStroke(dp(1), if (darkTheme) Color.argb(150, 190, 210, 230) else Color.argb(190, 255, 255, 255))
+                cornerRadius = dp(15).toFloat()
+                setStroke(dp(1), if (darkTheme) Color.argb(190, 205, 224, 245) else Color.argb(220, 255, 255, 255))
             }
-            elevation = dp(4).toFloat()
-            translationZ = dp(1).toFloat()
+            elevation = dp(6).toFloat()
+            translationZ = dp(2).toFloat()
+            setShadowLayer(dp(1.5f).toFloat(), 0f, dp(2).toFloat(), Color.argb(105, 0, 0, 0))
             isClickable = true
             isFocusable = true
             foreground = android.graphics.drawable.RippleDrawable(
@@ -3790,7 +3800,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(dp(3), dp(2), dp(3), dp(2))
             addView(modernButton("COLETAS", { showQuickOperationMenu(true) }, false), LinearLayout.LayoutParams(0, dp(32), 1f).apply { rightMargin = dp(4) })
-            addView(modernButton("ENTREGA", { showQuickOperationMenu(false) }, true), LinearLayout.LayoutParams(0, dp(32), 1f).apply { leftMargin = dp(4) })
+            addView(modernButton("ENTREGA+", { showQuickOperationMenu(false) }, true), LinearLayout.LayoutParams(0, dp(32), 1f).apply { leftMargin = dp(4) })
         }, LinearLayout.LayoutParams(-1, dp(36)).apply { bottomMargin = dp(2) })
 
         liveLocationTextView = null
