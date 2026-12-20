@@ -1601,7 +1601,7 @@ class MainActivity : Activity() {
 
     private fun routesPageDialog() {
         val dialog=android.app.Dialog(dialogContext())
-        val outer=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(14),dp(16),dp(14));background=rounded(screenColor,18) }
+        val outer=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(8),dp(16),dp(2));background=rounded(screenColor,18) }
         outer.addView(label("Rotas cadastradas",20f,primaryTextColor,true))
         outer.addView(modernButton("＋  Novo +",{dialog.dismiss();addRoute()},true),LinearLayout.LayoutParams(-1,dp(48)).apply{topMargin=dp(10);bottomMargin=dp(8)})
         val ordered=routes.sortedWith(compareBy<RoutePlan>{it.name.trim().toIntOrNull()?:Int.MAX_VALUE}.thenBy{it.name.trim().lowercase(Locale.ROOT)})
@@ -1763,7 +1763,7 @@ class MainActivity : Activity() {
         val dialog = android.app.Dialog(dialogContext())
         val outer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setPadding(dp(14), dp(8), dp(14), dp(2))
             background = rounded(screenColor, 18)
         }
         outer.addView(label("Estatísticas • Rota " + routeName, 19f, primaryTextColor, true))
@@ -2023,11 +2023,11 @@ class MainActivity : Activity() {
         val dialog = android.app.Dialog(dialogContext())
         val outer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(14), dp(16), dp(14))
+            setPadding(dp(16), dp(8), dp(16), dp(2))
             background = rounded(screenColor, 20)
         }
         outer.addView(label(title, 19f, Color.WHITE, true).apply {
-            setPadding(dp(16), dp(14), dp(16), dp(14))
+            setPadding(dp(16), dp(8), dp(16), dp(2))
             background = rounded(if (darkTheme) Color.rgb(22, 43, 43) else navy, 14)
         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
         options.forEachIndexed { index, option ->
@@ -2131,7 +2131,7 @@ class MainActivity : Activity() {
         val dialog = android.app.Dialog(dialogContext())
         val outer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(16), dp(18), dp(16))
+            setPadding(dp(18), dp(8), dp(18), dp(2))
             background = rounded(screenColor, 20)
         }
         outer.addView(label("Quantidade?", 19f, Color.WHITE, true).apply {
@@ -2877,7 +2877,7 @@ class MainActivity : Activity() {
     private fun panel(title: String, subtitle: String? = null) {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setPadding(dp(14), dp(8), dp(14), dp(2))
             setBackgroundColor(cardColor)
         }
         box.addView(label(title, 17f, primaryTextColor, true))
@@ -4227,7 +4227,7 @@ class MainActivity : Activity() {
         val ordered=routes.sortedWith(compareBy<RoutePlan>{it.name.trim().toIntOrNull()?:Int.MAX_VALUE}.thenBy{it.name.trim().lowercase(Locale.ROOT)})
         if(ordered.isEmpty()){Toast.makeText(this,"Cadastre ou importe uma rota primeiro.",Toast.LENGTH_SHORT).show();return}
         val dialog=android.app.Dialog(dialogContext())
-        val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(14),dp(16),dp(14));background=rounded(screenColor,18)}
+        val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(8),dp(16),dp(2));background=rounded(screenColor,18)}
         box.addView(label("Selecionar rota ativa",18f,primaryTextColor,true))
         val list=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
         ordered.forEach { route ->
@@ -5026,7 +5026,7 @@ class MainActivity : Activity() {
 
     private fun manageRouteSegments(route: RoutePlan) {
         val dialog=android.app.Dialog(dialogContext())
-        val outer=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(14),dp(16),dp(14));background=rounded(screenColor,18)}
+        val outer=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(8),dp(16),dp(2));background=rounded(screenColor,18)}
         outer.addView(label("Trechos • Rota "+route.name,18f,primaryTextColor,true))
         val list=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
         fun refresh() {
