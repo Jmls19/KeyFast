@@ -1608,7 +1608,7 @@ class MainActivity : Activity() {
             .sumOf { it.optInt("quantity", 0).coerceAtLeast(0) }
         val mailbagsDelivered = quickTotal("Malote entregue")
         val mailbagsCollected = quickTotal("Malote recebido")
-        val reverseObjects = quickTotal("Logística Reversa") + casualObjects
+        val reverseObjects = quickTotal("Logística Reversa (recebimento de objetos)") + casualObjects
         val simpleObjects = quickTotal("Objeto simples")
         fun normalizedStop(address: String, number: String): String =
             java.text.Normalizer.normalize((address + " " + number).trim().lowercase(Locale.ROOT), java.text.Normalizer.Form.NFD)
@@ -1998,7 +1998,7 @@ class MainActivity : Activity() {
         val choices = if (collection) listOf("Malote recebido", "Logística Reversa")
             else listOf("Malote entregue", "Objeto simples")
         showStyledMenu(if (collection) "COLETAS" else "ENTREGA", choices) { index ->
-            val operation = choices[index]
+            val operation = if (choices[index] == "Logística Reversa") "Logística Reversa (recebimento de objetos)" else choices[index]
             chooseQuickOperationAddress(operation)
         }
     }
@@ -2246,7 +2246,7 @@ class MainActivity : Activity() {
             .put("mailbagsDelivered", todayQuick.filter { it.optString("operation") == "Malote entregue" }.sumOf { it.optInt("quantity", 0).coerceAtLeast(0) })
             .put("mailbagsCollected", todayQuick.filter { it.optString("operation") == "Malote recebido" }.sumOf { it.optInt("quantity", 0).coerceAtLeast(0) })
             .put("mailbagPoints", todayQuick.filter { it.optString("operation") == "Malote entregue" || it.optString("operation") == "Malote recebido" }.map { it.optString("stopKey") }.filter { it.isNotBlank() }.distinct().size)
-            .put("casualCollections", todayQuick.filter { it.optString("operation") == "Logística Reversa" }.sumOf { it.optInt("quantity", 0).coerceAtLeast(0) })
+            .put("casualCollections", todayQuick.filter { it.optString("operation") == "Logística Reversa (recebimento de objetos)" }.sumOf { it.optInt("quantity", 0).coerceAtLeast(0) })
             .put("casualCollectionPoints", todayQuick.filter { it.optString("operation") == "Logística Reversa" && (it.optBoolean("extraStop", it.optString("listedAddress") == "false")) }.map { it.optString("stopKey") }.filter { it.isNotBlank() }.distinct().size)
         closing.put("durationMinutes", if (journeyStartedAt > 0L) ((now - journeyStartedAt) / 60000L).coerceAtLeast(0L) else 0L)
         history.put(closing)
