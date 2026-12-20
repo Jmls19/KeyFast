@@ -4029,6 +4029,13 @@ class MainActivity : Activity() {
                                 maxLines = 1
                                 ellipsize = android.text.TextUtils.TruncateAt.END
                             }, LinearLayout.LayoutParams(0, -2, 1f))
+                            if (examples.isNotBlank()) {
+                                identificationRow.addView(label(examples, 9f, secondaryTextColor, true).apply {
+                                    maxLines = 1
+                                    ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+                                    gravity = Gravity.END
+                                }, LinearLayout.LayoutParams(0, -2, 1f))
+                            }
                             details.addView(identificationRow)
                             val barcodeRow = LinearLayout(this).apply {
                                 orientation = LinearLayout.HORIZONTAL
