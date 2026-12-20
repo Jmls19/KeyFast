@@ -3823,33 +3823,25 @@ class MainActivity : Activity() {
             setPadding(dp(4), dp(2), dp(4), dp(2))
             background = rounded(navy, 0)
             val brand = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                addView(ImageView(this@MainActivity).apply {
-                    setImageResource(R.drawable.rota_facil_logo)
-                    scaleType = ImageView.ScaleType.FIT_CENTER
-                    contentDescription = "Símbolo Rota Fácil: R integrado à estrada"
-                }, LinearLayout.LayoutParams(dp(32), dp(32)))
-                addView(LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    addView(TextView(this@MainActivity).apply {
-                        text = "ota"
-                        textSize = 13f
-                        gravity = Gravity.CENTER_VERTICAL
-                        setTextColor(Color.WHITE)
-                        setTypeface(typeface, android.graphics.Typeface.BOLD_ITALIC)
-                    })
-                    addView(TextView(this@MainActivity).apply {
-                        text = "FÁCIL"
-                        textSize = 8f
-                        gravity = Gravity.CENTER_VERTICAL
-                        setTextColor(Color.rgb(255, 201, 40))
-                        setTypeface(typeface, android.graphics.Typeface.BOLD)
-                    })
-                }, LinearLayout.LayoutParams(dp(42), -2).apply { leftMargin = dp(2) })
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                addView(TextView(this@MainActivity).apply {
+                    text = "🗺️"
+                    textSize = 19f
+                    gravity = Gravity.CENTER
+                    includeFontPadding = false
+                    contentDescription = "Ícone de mapa do Rota Fácil"
+                }, LinearLayout.LayoutParams(-2, dp(22)))
+                addView(TextView(this@MainActivity).apply {
+                    text = "Rota Fácil"
+                    textSize = 8f
+                    gravity = Gravity.CENTER
+                    includeFontPadding = false
+                    setTextColor(Color.WHITE)
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                }, LinearLayout.LayoutParams(-2, dp(11)))
             }
-            addView(brand, LinearLayout.LayoutParams(dp(76), dp(36)))
+            addView(brand, LinearLayout.LayoutParams(dp(58), dp(36)))
             addView(modernButton(selected?.let { "Rota " + it.name + " ▾" } ?: "Rota ▾", {
                 showActiveRouteSelector()
             }).apply {
