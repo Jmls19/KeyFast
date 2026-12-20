@@ -104,7 +104,25 @@ internal class ConsistentActionIconDrawable(private val kind: String, iconColor:
                 p.moveTo(6.5f, 17.5f); p.lineTo(17.5f, 6.5f)
             }
         }
+        // Ícone com relevo sutil: sombra deslocada, corpo principal e brilho superior.
+        val shadowPaint = android.graphics.Paint(paint).apply {
+            color = android.graphics.Color.argb(105, 0, 0, 0)
+            strokeWidth = 3.4f
+        }
+        canvas.save()
+        canvas.translate(0.9f, 1.25f)
+        canvas.drawPath(p, shadowPaint)
+        canvas.restore()
+        paint.strokeWidth = 3.0f
         canvas.drawPath(p, paint)
+        val highlightPaint = android.graphics.Paint(paint).apply {
+            color = android.graphics.Color.argb(115, 255, 255, 255)
+            strokeWidth = 1.15f
+        }
+        canvas.save()
+        canvas.translate(-0.35f, -0.45f)
+        canvas.drawPath(p, highlightPaint)
+        canvas.restore()
         canvas.restoreToCount(save)
     }
     override fun setAlpha(alpha: Int) { paint.alpha = alpha }
@@ -389,10 +407,10 @@ class MainActivity : Activity() {
 
     private fun actionIconButton(kind: String, backgroundColor: Int, action: () -> Unit): FrameLayout {
         val iconColor = when (kind) {
-            "navigate" -> if (darkTheme) Color.rgb(91, 196, 178) else Color.rgb(37, 124, 117)
-            "delete" -> if (darkTheme) Color.rgb(244, 125, 130) else Color.rgb(190, 55, 62)
-            "confirm" -> if (darkTheme) Color.rgb(105, 210, 145) else Color.rgb(22, 145, 78)
-            "edit" -> if (darkTheme) Color.rgb(245, 194, 91) else Color.rgb(194, 135, 35)
+            "navigate" -> Color.rgb(20, 86, 217)
+            "delete" -> Color.rgb(220, 48, 55)
+            "confirm" -> Color.rgb(20, 145, 76)
+            "edit" -> Color.rgb(181, 119, 0)
             else -> navy
         }
         val softBackground = when (kind) {
