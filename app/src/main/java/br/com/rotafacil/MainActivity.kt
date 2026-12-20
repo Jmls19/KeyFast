@@ -469,7 +469,17 @@ class MainActivity : Activity() {
             text = value
             isAllCaps = false
             setTextColor(Color.WHITE)
-            setBackgroundColor(if (primary) blue else navy)
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(if (primary) Color.rgb(42, 112, 235) else Color.rgb(24, 55, 99),
+                    if (primary) blue else navy)
+            ).apply {
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), Color.argb(95, 255, 255, 255))
+            }
+            elevation = dp(4).toFloat()
+            translationZ = dp(1).toFloat()
+            setShadowLayer(dp(1).toFloat(), 0f, dp(1).toFloat(), Color.argb(90, 0, 0, 0))
             setOnClickListener { action() }
         }
 
@@ -557,10 +567,32 @@ class MainActivity : Activity() {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(dp(4), dp(3), dp(4), dp(3)); setBackgroundColor(navy)
         fun item(icon: String, title: String, action: () -> Unit) {
             val tile = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; isClickable = true; isFocusable = true
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                isClickable = true; isFocusable = true
+                background = android.graphics.drawable.GradientDrawable(
+                    android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(Color.rgb(25, 55, 99), navy)
+                ).apply {
+                    cornerRadius = dp(9).toFloat()
+                    setStroke(dp(1), Color.argb(105, 255, 255, 255))
+                }
+                elevation = dp(3).toFloat()
+                translationZ = dp(1).toFloat()
+                foreground = android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(Color.argb(65, 255, 255, 255)),
+                    null, rounded(Color.WHITE, 9)
+                )
+                setPadding(0, dp(2), 0, dp(2))
                 setOnClickListener { action() }
-                addView(TextView(this@MainActivity).apply { text=icon; textSize=17f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false })
-                addView(TextView(this@MainActivity).apply { text=title; textSize=9f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false; setTypeface(typeface, android.graphics.Typeface.BOLD) })
+                addView(TextView(this@MainActivity).apply {
+                    text=icon; textSize=17f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false
+                    setShadowLayer(dp(1.5f).toFloat(), 0f, dp(1).toFloat(), Color.argb(180, 0, 0, 0))
+                })
+                addView(TextView(this@MainActivity).apply {
+                    text=title; textSize=9f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    setShadowLayer(dp(1).toFloat(), 0f, dp(0.7f).toFloat(), Color.argb(150, 0, 0, 0))
+                })
             }
             addView(tile, LinearLayout.LayoutParams(0, -1, 1f))
         }
@@ -571,16 +603,22 @@ class MainActivity : Activity() {
             fixedStops.count { it.routeId == selectedRouteId && !isFixedStopConfirmed(it) && !isFixedStopExcludedToday(it) }
         val statsTile = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; isClickable = true; isFocusable = true
+            background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.rgb(25,55,99), navy)).apply { cornerRadius = dp(9).toFloat(); setStroke(dp(1), Color.argb(105,255,255,255)) }
+            elevation = dp(3).toFloat(); translationZ = dp(1).toFloat()
+            foreground = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Color.argb(65,255,255,255)), null, rounded(Color.WHITE,9))
             setOnClickListener { showReportsDialog() }
-            addView(TextView(this@MainActivity).apply { text="▥"; textSize=17f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false })
-            addView(TextView(this@MainActivity).apply { text="Estatísticas"; textSize=9f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false; setTypeface(typeface, android.graphics.Typeface.BOLD) })
+            addView(TextView(this@MainActivity).apply { text="▥"; textSize=17f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false; setShadowLayer(dp(1.5f).toFloat(),0f,dp(1).toFloat(),Color.argb(180,0,0,0)) })
+            addView(TextView(this@MainActivity).apply { text="Estatísticas"; textSize=9f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false; setTypeface(typeface, android.graphics.Typeface.BOLD); setShadowLayer(dp(1).toFloat(),0f,dp(0.7f).toFloat(),Color.argb(150,0,0,0)) })
         }
         addView(statsTile, LinearLayout.LayoutParams(0, -1, 1f))
         val settingsTile = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; isClickable = true; isFocusable = true
+            background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.rgb(25,55,99), navy)).apply { cornerRadius = dp(9).toFloat(); setStroke(dp(1), Color.argb(105,255,255,255)) }
+            elevation = dp(3).toFloat(); translationZ = dp(1).toFloat()
+            foreground = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Color.argb(65,255,255,255)), null, rounded(Color.WHITE,9))
             setOnClickListener { showSettingsDialog() }
-            addView(TextView(this@MainActivity).apply { text="⚙"; textSize=17f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false })
-            addView(TextView(this@MainActivity).apply { text="Configurações"; textSize=9f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false; setTypeface(typeface, android.graphics.Typeface.BOLD) })
+            addView(TextView(this@MainActivity).apply { text="⚙"; textSize=17f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false; setShadowLayer(dp(1.5f).toFloat(),0f,dp(1).toFloat(),Color.argb(180,0,0,0)) })
+            addView(TextView(this@MainActivity).apply { text="Configurações"; textSize=9f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false; setTypeface(typeface, android.graphics.Typeface.BOLD); setShadowLayer(dp(1).toFloat(),0f,dp(0.7f).toFloat(),Color.argb(150,0,0,0)) })
         }
         addView(settingsTile, LinearLayout.LayoutParams(0, -1, 1f))
         val countTile = LinearLayout(this@MainActivity).apply {
@@ -1570,7 +1608,7 @@ class MainActivity : Activity() {
             .sumOf { it.optInt("quantity", 0).coerceAtLeast(0) }
         val mailbagsDelivered = quickTotal("Malote entregue")
         val mailbagsCollected = quickTotal("Malote recebido")
-        val reverseObjects = quickTotal("Logística Reversa (recebimento de objetos)") + casualObjects
+        val reverseObjects = quickTotal("Logística Reversa") + casualObjects
         val simpleObjects = quickTotal("Objeto simples")
         fun normalizedStop(address: String, number: String): String =
             java.text.Normalizer.normalize((address + " " + number).trim().lowercase(Locale.ROOT), java.text.Normalizer.Form.NFD)
@@ -1957,7 +1995,7 @@ class MainActivity : Activity() {
 
 
     private fun showQuickOperationMenu(collection: Boolean) {
-        val choices = if (collection) listOf("Malote recebido", "Logística Reversa (recebimento de objetos)")
+        val choices = if (collection) listOf("Malote recebido", "Logística Reversa")
             else listOf("Malote entregue", "Objeto simples")
         showStyledMenu(if (collection) "COLETAS" else "ENTREGA", choices) { index ->
             val operation = choices[index]
@@ -2208,8 +2246,8 @@ class MainActivity : Activity() {
             .put("mailbagsDelivered", todayQuick.filter { it.optString("operation") == "Malote entregue" }.sumOf { it.optInt("quantity", 0).coerceAtLeast(0) })
             .put("mailbagsCollected", todayQuick.filter { it.optString("operation") == "Malote recebido" }.sumOf { it.optInt("quantity", 0).coerceAtLeast(0) })
             .put("mailbagPoints", todayQuick.filter { it.optString("operation") == "Malote entregue" || it.optString("operation") == "Malote recebido" }.map { it.optString("stopKey") }.filter { it.isNotBlank() }.distinct().size)
-            .put("casualCollections", todayQuick.filter { it.optString("operation") == "Logística Reversa (recebimento de objetos)" }.sumOf { it.optInt("quantity", 0).coerceAtLeast(0) })
-            .put("casualCollectionPoints", todayQuick.filter { it.optString("operation") == "Logística Reversa (recebimento de objetos)" && (it.optBoolean("extraStop", it.optString("listedAddress") == "false")) }.map { it.optString("stopKey") }.filter { it.isNotBlank() }.distinct().size)
+            .put("casualCollections", todayQuick.filter { it.optString("operation") == "Logística Reversa" }.sumOf { it.optInt("quantity", 0).coerceAtLeast(0) })
+            .put("casualCollectionPoints", todayQuick.filter { it.optString("operation") == "Logística Reversa" && (it.optBoolean("extraStop", it.optString("listedAddress") == "false")) }.map { it.optString("stopKey") }.filter { it.isNotBlank() }.distinct().size)
         closing.put("durationMinutes", if (journeyStartedAt > 0L) ((now - journeyStartedAt) / 60000L).coerceAtLeast(0L) else 0L)
         history.put(closing)
         appendStatisticsRecord("stats_journey_closings", closing)
@@ -2659,9 +2697,25 @@ class MainActivity : Activity() {
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             setTextColor(if (primary) Color.WHITE else if (darkTheme) primaryTextColor else navy)
             setPadding(dp(12), dp(7), dp(12), dp(7))
-            background = rounded(if (primary) blue else if (darkTheme) Color.rgb(31, 43, 64) else Color.rgb(231, 242, 238), 14)
+            val face = if (primary) blue else if (darkTheme) Color.rgb(31, 43, 64) else Color.rgb(231, 242, 238)
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(
+                    if (primary) Color.rgb(48, 119, 239) else if (darkTheme) Color.rgb(48, 62, 86) else Color.rgb(250, 253, 255),
+                    face
+                )
+            ).apply {
+                cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), if (darkTheme) Color.argb(150, 190, 210, 230) else Color.argb(190, 255, 255, 255))
+            }
+            elevation = dp(4).toFloat()
+            translationZ = dp(1).toFloat()
             isClickable = true
             isFocusable = true
+            foreground = android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(if (darkTheme) Color.argb(55, 255, 255, 255) else Color.argb(45, 7, 22, 46)),
+                null, rounded(Color.WHITE, 14)
+            )
             setOnClickListener { action() }
         }
 
