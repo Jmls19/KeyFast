@@ -406,7 +406,7 @@ class MainActivity : Activity() {
                 android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(Color.rgb(31, 65, 116), navy)
             ).apply { cornerRadius = dp(16).toFloat(); setStroke(dp(1), Color.argb(150, 255, 201, 40)) }
-            elevation = dp(8).toFloat()
+            elevation = 0f
         }
         panel.addView(ImageView(this).apply {
             setImageResource(R.drawable.rota_facil_logo)
@@ -468,10 +468,10 @@ class MainActivity : Activity() {
                 )
             ).apply {
                 cornerRadius = dp(11).toFloat()
-                setStroke(dp(1), if (darkTheme) Color.argb(175, 170, 195, 190) else Color.argb(150, 255, 255, 255))
+                setStroke(dp(1), if (darkTheme) Color.rgb(55, 105, 170) else Color.rgb(35, 91, 160))
             }
-            elevation = dp(3).toFloat()
-            translationZ = dp(1).toFloat()
+            elevation = 0f
+            translationZ = 0f
             contentDescription = when (kind) {
                 "navigate" -> "Navegar"
                 "delete" -> "Excluir"
@@ -505,11 +505,11 @@ class MainActivity : Activity() {
                     if (primary) blue else navy)
             ).apply {
                 cornerRadius = dp(12).toFloat()
-                setStroke(dp(1), Color.argb(95, 255, 255, 255))
+                setStroke(dp(1), Color.rgb(35, 91, 160))
             }
-            elevation = dp(4).toFloat()
-            translationZ = dp(1).toFloat()
-            setShadowLayer(dp(1).toFloat(), 0f, dp(1).toFloat(), Color.argb(90, 0, 0, 0))
+            elevation = 0f
+            translationZ = 0f
+
             setOnClickListener { action() }
         }
 
@@ -612,10 +612,10 @@ class MainActivity : Activity() {
                     intArrayOf(Color.rgb(54, 91, 145), Color.rgb(12, 31, 65), navy)
                 ).apply {
                     cornerRadius = dp(13).toFloat()
-                    setStroke(dp(1), Color.argb(175, 210, 229, 255))
+                    setStroke(dp(1), Color.rgb(38, 91, 155))
                 }
-                elevation = dp(5).toFloat()
-                translationZ = dp(2).toFloat()
+                elevation = 0f
+                translationZ = 0f
                 foreground = android.graphics.drawable.RippleDrawable(
                     android.content.res.ColorStateList.valueOf(Color.argb(65, 255, 255, 255)),
                     null, rounded(Color.WHITE, 13)
@@ -624,12 +624,12 @@ class MainActivity : Activity() {
                 setOnClickListener { action() }
                 addView(TextView(this@MainActivity).apply {
                     text=icon; textSize=17f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false
-                    setShadowLayer(dp(1.5f).toFloat(), 0f, dp(1).toFloat(), Color.argb(180, 0, 0, 0))
+
                 })
                 addView(TextView(this@MainActivity).apply {
                     text=title; textSize=9f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false
                     setTypeface(typeface, android.graphics.Typeface.BOLD)
-                    setShadowLayer(dp(1).toFloat(), 0f, dp(0.7f).toFloat(), Color.argb(150, 0, 0, 0))
+
                 })
             }
             addView(tile, LinearLayout.LayoutParams(0, -1, 1f))
@@ -642,7 +642,7 @@ class MainActivity : Activity() {
         val statsTile = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; isClickable = true; isFocusable = true
             background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.rgb(54,91,145), Color.rgb(12,31,65), navy)).apply { cornerRadius = dp(13).toFloat(); setStroke(dp(1), Color.argb(175,210,229,255)) }
-            elevation = dp(5).toFloat(); translationZ = dp(2).toFloat()
+            elevation = 0f; translationZ = 0f
             foreground = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Color.argb(65,255,255,255)), null, rounded(Color.WHITE,13))
             setOnClickListener { showReportsDialog() }
             addView(TextView(this@MainActivity).apply { text="▥"; textSize=17f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false; setShadowLayer(dp(1.5f).toFloat(),0f,dp(1).toFloat(),Color.argb(180,0,0,0)) })
@@ -652,7 +652,7 @@ class MainActivity : Activity() {
         val settingsTile = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; isClickable = true; isFocusable = true
             background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.rgb(54,91,145), Color.rgb(12,31,65), navy)).apply { cornerRadius = dp(13).toFloat(); setStroke(dp(1), Color.argb(175,210,229,255)) }
-            elevation = dp(5).toFloat(); translationZ = dp(2).toFloat()
+            elevation = 0f; translationZ = 0f
             foreground = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Color.argb(65,255,255,255)), null, rounded(Color.WHITE,13))
             setOnClickListener { showSettingsDialog() }
             addView(TextView(this@MainActivity).apply { text="⚙"; textSize=17f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false; setShadowLayer(dp(1.5f).toFloat(),0f,dp(1).toFloat(),Color.argb(180,0,0,0)) })
@@ -1983,7 +1983,7 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(16), dp(12), dp(12), dp(12))
                 background = rounded(cardColor, 13)
-                elevation = dp(1).toFloat()
+                elevation = 0f
             }
             outer.addView(item, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(7) })
         }
@@ -2329,7 +2329,7 @@ class MainActivity : Activity() {
     private fun journeyEventCard(kind: String, arrival: Boolean, route: RoutePlan): LinearLayout {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(5), dp(2), dp(4), dp(2)); background = rounded(cardColor, 15); elevation = dp(2).toFloat()
+            setPadding(dp(5), dp(2), dp(4), dp(2)); background = rounded(cardColor, 15); elevation = 0f
         }
         card.addView(TextView(this).apply {
             text = if (arrival) "⌂⚑" else "⌂"; textSize = if (arrival) 15f else 19f
@@ -2769,11 +2769,11 @@ class MainActivity : Activity() {
                 )
             ).apply {
                 cornerRadius = dp(15).toFloat()
-                setStroke(dp(1), if (darkTheme) Color.argb(190, 205, 224, 245) else Color.argb(220, 255, 255, 255))
+                setStroke(dp(1), if (darkTheme) Color.rgb(55, 105, 170) else Color.rgb(35, 91, 160))
             }
-            elevation = dp(6).toFloat()
-            translationZ = dp(2).toFloat()
-            setShadowLayer(dp(1.5f).toFloat(), 0f, dp(2).toFloat(), Color.argb(105, 0, 0, 0))
+            elevation = 0f
+            translationZ = 0f
+
             isClickable = true
             isFocusable = true
             foreground = android.graphics.drawable.RippleDrawable(
@@ -2787,7 +2787,7 @@ class MainActivity : Activity() {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(14), dp(14), dp(14), dp(14))
         background = rounded(cardColor, 20)
-        elevation = dp(2).toFloat()
+        elevation = 0f
     }
 
     private fun panel(title: String, subtitle: String? = null) {
@@ -3917,7 +3917,7 @@ class MainActivity : Activity() {
                             gravity = Gravity.CENTER_VERTICAL
                             setPadding(dp(5), dp(2), dp(4), dp(2))
                             background = rounded(cardColor, 15)
-                            elevation = dp(2).toFloat()
+                            elevation = 0f
                         }
                         card.addView(TextView(this).apply {
                             text = (index + 1).toString()
@@ -3983,7 +3983,7 @@ class MainActivity : Activity() {
                                 orientation = LinearLayout.VERTICAL
                                 setPadding(dp(6), dp(4), dp(5), dp(4))
                                 background = rounded(cardColor, 16)
-                                elevation = dp(2).toFloat()
+                                elevation = 0f
                             }
                             // Endereço ocupa toda a primeira linha; os demais dados e ações permanecem abaixo.
                             val addressRow = LinearLayout(this).apply {
@@ -4364,7 +4364,7 @@ class MainActivity : Activity() {
                 cornerRadius = dp(22).toFloat()
                 setStroke(dp(1), if (darkTheme) Color.rgb(65, 91, 128) else Color.rgb(190, 207, 231))
             }
-            elevation = dp(12).toFloat()
+            elevation = 0f
             addView(label(if (isCollection) "Registrar coleta" else "Registrar visita",
                 19f, primaryTextColor, true).apply {
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
@@ -4395,16 +4395,16 @@ class MainActivity : Activity() {
                 includeFontPadding = false
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
                 setTextColor(Color.WHITE)
-                setShadowLayer(dp(1).toFloat(), 0f, dp(1).toFloat(), Color.argb(115, 0, 0, 0))
+
                 background = android.graphics.drawable.GradientDrawable(
                     android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
                     intArrayOf(color, darker)
                 ).apply {
                     cornerRadius = dp(14).toFloat()
-                    setStroke(dp(1), Color.argb(150, 255, 255, 255))
+                    setStroke(dp(1), Color.rgb(35, 91, 160))
                 }
-                elevation = dp(5).toFloat()
-                translationZ = dp(1).toFloat()
+                elevation = 0f
+                translationZ = 0f
                 minHeight = dp(48)
                 isClickable = true
                 isFocusable = true
@@ -4467,7 +4467,7 @@ class MainActivity : Activity() {
         dialog.show()
         dialog.window?.apply {
             setBackgroundDrawable(rounded(Color.TRANSPARENT, 22))
-            decorView.elevation = dp(12).toFloat()
+            decorView.elevation = 0f
         }
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.apply {
             setTextColor(if (darkTheme) Color.rgb(220, 231, 247) else Color.rgb(20, 48, 88))
