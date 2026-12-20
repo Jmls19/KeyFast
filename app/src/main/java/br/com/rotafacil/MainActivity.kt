@@ -4475,22 +4475,18 @@ class MainActivity : Activity() {
             Color.rgb(190, 55, 62)
         ) {
             if (isCollection) {
-                val stop = fixedStop!!
-                requestFreshGpsForConfirmation(route) { freshLocation ->
-                    confirmFixedStopWithQuantity(stop, route, 0, freshLocation, false)
-                    showBrandedMessage("Parada registrada • nenhum objeto coletado.")
-                }
-                return@addResultButton
+                recordCollectionWithoutObjects(fixedStop!!, route)
+            } else {
+                val reasons = arrayOf("Ausente", "Recusado", "Desconhecido", "Outro Motivo")
+                AlertDialog.Builder(dialogContext())
+                    .setTitle("Motivo da não entrega")
+                    .setItems(reasons) { _, reasonIndex ->
+                        val reason = reasons[reasonIndex]
+                        items.forEach { item -> confirmDelivery(item, route, false, null, false, false, reason) }
+                        render()
+                        Toast.makeText(this, "Não entregue registrado", Toast.LENGTH_SHORT).show()
+                    }.show()
             }
-            val reasons = arrayOf("Ausente", "Recusado", "Desconhecido", "Outro Motivo")
-            AlertDialog.Builder(dialogContext())
-                .setTitle("Motivo da não entrega")
-                .setItems(reasons) { _, reasonIndex ->
-                    val reason = reasons[reasonIndex]
-                    items.forEach { item -> confirmDelivery(item, route, false, null, false, false, reason) }
-                    render()
-                    Toast.makeText(this, "Não entregue registrado", Toast.LENGTH_SHORT).show()
-                }.show()
         }
 
         dialog.show()
@@ -4502,6 +4498,13 @@ class MainActivity : Activity() {
             setTextColor(if (darkTheme) Color.rgb(220, 231, 247) else Color.rgb(20, 48, 88))
             textSize = 14f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }
+    }
+
+    private fun recordCollectionWithoutObjects(stop: FixedStop, route: RoutePlan) {
+        requestFreshGpsForConfirmation(route) { freshLocation ->
+            confirmFixedStopWithQuantity(stop, route, 0, freshLocation, false)
+            showBrandedMessage("Parada registrada • nenhum objeto coletado.")
         }
     }
 
