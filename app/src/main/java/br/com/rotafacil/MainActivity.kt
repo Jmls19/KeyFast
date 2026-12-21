@@ -161,8 +161,10 @@ class MainActivity : Activity() {
             topAnchor?.getLocationOnScreen(topLocation)
             val left = if (leftAnchor is RotaWordmarkView) leftAnchor.textRightEdgeOnScreen()
                 else if ((leftAnchor?.width ?: 0) > 0) leftLocation[0] + leftAnchor!!.width else dp(80)
-            // A caixa começa logo abaixo da faixa de ações rápidas (COLETAS/ENTREGA+).
-            val top = if (topAnchor?.height ?: 0 > 0) topLocation[1] + topAnchor!!.height else dp(88)
+            // Todas as janelas começam na mesma linha do topo visível da palavra ROTA.
+            // O wordmark fornece a posição real do texto, sem usar a altura do cabeçalho.
+            val top = if (topAnchor is RotaWordmarkView) topAnchor.textTopOnScreen()
+                else if ((topAnchor?.height ?: 0) > 0) topLocation[1] else dp(88)
             val screenWidth = resources.displayMetrics.widthPixels
             val screenHeight = resources.displayMetrics.heightPixels
             val width = (screenWidth - left - dp(6)).coerceAtLeast(dp(180))
@@ -3879,6 +3881,18 @@ class MainActivity : Activity() {
             }
             return location[0] + dp(1) + measurePaint.measureText("FÁCIL").toInt()
         }
+        fun textTopOnScreen(): Int {
+            val location = IntArray(2)
+            getLocationOnScreen(location)
+            val measurePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                typeface = android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD_ITALIC)
+                textSize = dp(16).toFloat()
+            }
+            val bounds = android.graphics.Rect()
+            measurePaint.getTextBounds("ROTA", 0, 4, bounds)
+            // O texto é desenhado com a linha de base em dp(15) dentro da view.
+            return location[1] + dp(15) + bounds.top
+        }
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             setMeasuredDimension(resolveSize(dp(46), widthMeasureSpec), resolveSize(dp(36), heightMeasureSpec))
         }
@@ -3905,6 +3919,7 @@ class MainActivity : Activity() {
                 }, LinearLayout.LayoutParams(dp(27), dp(30)))
                 val wordmark = RotaWordmarkView(this@MainActivity)
                 dialogLeftAnchorView = wordmark
+                dialogTopAnchorView = wordmark
                 addView(wordmark, LinearLayout.LayoutParams(dp(46), dp(36)).apply { leftMargin = dp(2) })
             }
             addView(brand, LinearLayout.LayoutParams(dp(76), dp(36)))
@@ -3949,9 +3964,8 @@ class MainActivity : Activity() {
             addView(collectButton, LinearLayout.LayoutParams(0, dp(32), 1f).apply { rightMargin = dp(4) })
             addView(modernButton("ENTREGA+", { showQuickOperationMenu(false) }, true), LinearLayout.LayoutParams(0, dp(32), 1f).apply { leftMargin = dp(4) })
         }, LinearLayout.LayoutParams(-1, dp(36)).apply { bottomMargin = dp(2) })
-        // Os modais começam abaixo das duas fileiras do cabeçalho, preservando
-        // os botões de rota, navegação, atualização, COLETAS e ENTREGA+ visíveis.
-        dialogTopAnchorView = fixedHeader
+        // A borda superior de menus, diálogos e janelas fica alinhada ao topo
+        // da palavra ROTA; a borda esquerda continua alinhada ao fim de FÁCIL.
 
         liveLocationTextView = null
         updateLiveMap(selectedRouteId)
