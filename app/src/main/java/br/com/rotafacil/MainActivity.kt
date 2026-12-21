@@ -3936,7 +3936,7 @@ class MainActivity : Activity() {
                     render()
                 } else showExternalNavigationChooser()
             }).apply {
-                textSize = if (prefs.getBoolean("external_navigation_mode", false)) 9.5f else 13f
+                textSize = if (prefs.getBoolean("external_navigation_mode", false)) 9.5f else 17f
                 minHeight = dp(29)
                 setPadding(dp(3), 0, dp(3), 0)
             }, LinearLayout.LayoutParams(0, dp(31), 0.85f).apply { leftMargin = dp(3) })
@@ -3944,7 +3944,7 @@ class MainActivity : Activity() {
                 if (!hasLocationPermission()) requestMapLocationPermission()
                 else { selected?.let { prefs.edit().putBoolean("route_gps_origin_" + it.id, true).apply() }; refreshStopDistances() }
             }, false).apply {
-                textSize = 14f
+                textSize = 19f
                 minHeight = dp(29)
                 setPadding(dp(3), 0, dp(3), 0)
                 background = android.graphics.drawable.GradientDrawable(
