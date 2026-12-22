@@ -615,6 +615,7 @@ class MainActivity : Activity() {
 
     private fun updateLiveMap(routeId: String?) {
         val id = routeId ?: return
+        updateJourneyTrackOnMap(id)
         val location = latestFreshRouteLocation(id, 20000L) ?: return
         runOnUiThread {
             nativeRouteMap?.updateVehicle(
@@ -625,6 +626,52 @@ class MainActivity : Activity() {
                 if (android.os.Build.VERSION.SDK_INT >= 26 && location.hasSpeed()) location.speed else null
             )
         }
+    }
+
+    /**
+     * Mostra o rastro GPS da jornada atual ou, após a Chegada, o último percurso
+     * concluído da rota selecionada. O desenho usa somente pontos efetivamente registrados.
+     */
+    private fun updateJourneyTrackOnMap(routeId: String) {
+        val startedAt = prefs.getLong("journey_started_" + routeId, 0L)
+        if (startedAt > 0L) {
+            val gpsHistory = runCatching {
+                JSONArray(prefs.getString("gps_observations", "[]"))
+            }.getOrDefault(JSONArray())
+            val samples = (0 until gpsHistory.length()).mapNotNull { gpsHistory.optJSONObject(it) }
+                .filter { it.optString("routeId") == routeId && it.optLong("time") in startedAt..System.currentTimeMillis() }
+                .map { row ->
+                    JourneyGpsSample(
+                        row.optDouble("lat", Double.NaN),
+                        row.optDouble("lon", Double.NaN),
+                        row.optDouble("accuracy", Double.NaN),
+                        row.optLong("time")
+                    )
+                }
+            val result = JourneyDistance.analyze(samples)
+            nativeRouteMap?.setJourneyTrack(result.segments.map { segment ->
+                segment.map { it.latitude to it.longitude }
+            })
+            return
+        }
+
+        val closings = runCatching {
+            JSONArray(prefs.getString("daily_closings", "[]"))
+        }.getOrDefault(JSONArray())
+        val lastClosing = (0 until closings.length()).mapNotNull { closings.optJSONObject(it) }
+            .lastOrNull { it.optString("routeId") == routeId && it.optJSONArray("journeyTrack") != null }
+        val storedSegments = lastClosing?.optJSONArray("journeyTrack") ?: JSONArray()
+        val segments = (0 until storedSegments.length()).mapNotNull { segmentIndex ->
+            val storedSegment = storedSegments.optJSONArray(segmentIndex) ?: return@mapNotNull null
+            val points = (0 until storedSegment.length()).mapNotNull { pointIndex ->
+                val point = storedSegment.optJSONObject(pointIndex) ?: return@mapNotNull null
+                val lat = point.optDouble("lat", Double.NaN)
+                val lon = point.optDouble("lon", Double.NaN)
+                if (lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0) lat to lon else null
+            }
+            points.takeIf { it.size >= 2 }
+        }
+        nativeRouteMap?.setJourneyTrack(segments)
     }
 
     private fun createBottomNavigation(): View = LinearLayout(this).apply {
@@ -2349,13 +2396,31 @@ class MainActivity : Activity() {
                 JourneyGpsSample(row.optDouble("lat", Double.NaN), row.optDouble("lon", Double.NaN),
                     row.optDouble("accuracy", Double.NaN), row.optLong("time"))
             }
-        val journeyMeters = if (journeyStartedAt > 0L) JourneyDistance.calculateMeters(journeySamples) else 0.0
+        val journeyAnalysis = if (journeyStartedAt > 0L) {
+            JourneyDistance.analyze(journeySamples)
+        } else {
+            JourneyDistanceResult(0.0, emptyList())
+        }
+        val journeyTrack = JSONArray()
+        journeyAnalysis.segments.forEach { segment ->
+            val storedSegment = JSONArray()
+            segment.forEach { sample ->
+                storedSegment.put(JSONObject()
+                    .put("lat", sample.latitude)
+                    .put("lon", sample.longitude)
+                    .put("accuracy", sample.accuracyMeters)
+                    .put("time", sample.timeMillis))
+            }
+            journeyTrack.put(storedSegment)
+        }
+        val journeyMeters = journeyAnalysis.distanceMeters
         val baseConfigured = prefs.contains("base_lat") && prefs.contains("base_lon")
         val history = JSONArray(prefs.getString("daily_closings", "[]"))
         val closing = JSONObject().put("routeId", routeId).put("routeName", routeName)
             .put("dayKey", fixedStopDayKey()).put("loadId", currentDailyLoadId())
             .put("closedAt", now).put("journeyStartedAt", journeyStartedAt)
             .put("distanceMeters", journeyMeters).put("gpsSampleCount", journeySamples.size)
+            .put("journeyTrack", journeyTrack)
             .put("baseConfigured", baseConfigured).put("distanceComplete", baseConfigured).put("quickOperationCount", todayQuick.size)
             .put("deliveryCount", (0 until JSONArray(prefs.getString("delivery_confirmations", "[]")).length()).count { i -> JSONArray(prefs.getString("delivery_confirmations", "[]")).optJSONObject(i)?.let { it.optString("routeId") == routeId && it.optString("dayKey") == fixedStopDayKey() && it.optString("outcome") == "delivered" } == true })
             .put("notDeliveredCount", (0 until JSONArray(prefs.getString("delivery_confirmations", "[]")).length()).count { i -> JSONArray(prefs.getString("delivery_confirmations", "[]")).optJSONObject(i)?.let { it.optString("routeId") == routeId && it.optString("dayKey") == fixedStopDayKey() && it.optString("outcome") == "not_delivered" } == true })
@@ -2411,6 +2476,8 @@ class MainActivity : Activity() {
             if (!arrival) {
                 prefs.edit().putBoolean("journey_departure_confirmed_" + loadId, true)
                     .putLong("journey_started_" + route.id, System.currentTimeMillis()).apply()
+                nativeRouteMap?.setJourneyTrack(emptyList())
+                startGpsLearning(route.id)
                 Toast.makeText(this, "Partida confirmada. Jornada iniciada.", Toast.LENGTH_SHORT).show()
                 render()
             } else {
@@ -5091,8 +5158,7 @@ class MainActivity : Activity() {
         if (loc == null) { Toast.makeText(this, "GPS sem posição recente. Ative a localização e tente novamente.", Toast.LENGTH_LONG).show(); return }
         activeRoute = route
         saveGpsSample(route.id, loc)
-        val serviceIntent = Intent(this, GpsLearningService::class.java).putExtra("route_id", route.id)
-        if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(serviceIntent) else startService(serviceIntent)
+        startGpsLearning(route.id)
         showDistribution(route, loc)
     }
 
@@ -5253,7 +5319,21 @@ class MainActivity : Activity() {
         if (stops.size > 9) Toast.makeText(this, "O Google Maps recebeu os primeiros 9 pontos. Os demais continuam na lista do Rota Fácil.", Toast.LENGTH_LONG).show()
     }
 
-    private fun stopGpsLearning() { stopService(Intent(this, GpsLearningService::class.java)) }
+    private fun startGpsLearning(routeId: String) {
+        if (!prefs.getBoolean("location_enabled", true) || !hasLocationPermission()) return
+        prefs.edit().putString("gps_active_route_id", routeId).apply()
+        val serviceIntent = Intent(this, GpsLearningService::class.java).putExtra("route_id", routeId)
+        runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(serviceIntent) else startService(serviceIntent)
+        }.onFailure {
+            Toast.makeText(this, "Não foi possível iniciar o registro GPS da jornada.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun stopGpsLearning() {
+        prefs.edit().remove("gps_active_route_id").apply()
+        stopService(Intent(this, GpsLearningService::class.java))
+    }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
