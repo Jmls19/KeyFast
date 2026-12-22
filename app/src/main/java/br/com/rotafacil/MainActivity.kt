@@ -661,10 +661,10 @@ class MainActivity : Activity() {
         val lastClosing = (0 until closings.length()).mapNotNull { closings.optJSONObject(it) }
             .lastOrNull { it.optString("routeId") == routeId && it.optJSONArray("journeyTrack") != null }
         val storedSegments = lastClosing?.optJSONArray("journeyTrack") ?: JSONArray()
-        val segments = (0 until storedSegments.length()).mapNotNull { segmentIndex ->
-            val storedSegment = storedSegments.optJSONArray(segmentIndex) ?: return@mapNotNull null
-            val points = (0 until storedSegment.length()).mapNotNull { pointIndex ->
-                val point = storedSegment.optJSONObject(pointIndex) ?: return@mapNotNull null
+        val segments = (0 until storedSegments.length()).mapNotNull segmentLoop@ { segmentIndex ->
+            val storedSegment = storedSegments.optJSONArray(segmentIndex) ?: return@segmentLoop null
+            val points = (0 until storedSegment.length()).mapNotNull pointLoop@ { pointIndex ->
+                val point = storedSegment.optJSONObject(pointIndex) ?: return@pointLoop null
                 val lat = point.optDouble("lat", Double.NaN)
                 val lon = point.optDouble("lon", Double.NaN)
                 if (lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0) lat to lon else null
