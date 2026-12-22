@@ -63,6 +63,8 @@ class NativeRouteMap(
     private var stopMarkers = mutableMapOf<String, Marker>()
     private var pendingStops: List<MapStopMarker> = emptyList()
     private var routeLine: Polyline? = null
+    private val journeyTrackLines = mutableListOf<Polyline>()
+    private var pendingJourneyTrack: List<List<LatLng>> = emptyList()
     private var vehiclePosition: LatLng? = null
     private var destinationPosition: LatLng? = null
     private var destinationTitle: String = ""
@@ -150,6 +152,7 @@ class NativeRouteMap(
                 }
                 isReady = true
                 renderStops()
+                renderJourneyTrack()
                 vehiclePosition?.let { updateVehicle(it.latitude, it.longitude, 0f) }
                 destinationPosition?.let { showDestination(it.latitude, it.longitude, destinationTitle) }
             }
@@ -271,6 +274,37 @@ class NativeRouteMap(
     fun setStops(stops: List<MapStopMarker>) {
         pendingStops = stops
         renderStops()
+    }
+
+    /**
+     * Desenha o caminho efetivamente registrado pelo GPS. Segmentos separados
+     * permanecem separados quando houve uma lacuna longa na localização.
+     */
+    fun setJourneyTrack(segments: List<List<Pair<Double, Double>>>) {
+        pendingJourneyTrack = segments.mapNotNull { segment ->
+            val points = segment.mapNotNull { (latitude, longitude) ->
+                if (latitude.isFinite() && longitude.isFinite() &&
+                    latitude in -90.0..90.0 && longitude in -180.0..180.0) {
+                    LatLng(latitude, longitude)
+                } else null
+            }
+            points.takeIf { it.size >= 2 }
+        }
+        renderJourneyTrack()
+    }
+
+    private fun renderJourneyTrack() {
+        val currentMap = map ?: return
+        if (!isReady) return
+        journeyTrackLines.forEach { currentMap.removePolyline(it) }
+        journeyTrackLines.clear()
+        pendingJourneyTrack.forEach { points ->
+            journeyTrackLines.add(
+                currentMap.addPolyline(
+                    PolylineOptions().addAll(points).color(Color.rgb(255, 165, 0)).width(5f)
+                )
+            )
+        }
     }
 
     private fun renderStops() {
