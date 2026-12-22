@@ -41,7 +41,14 @@ class GpsLearningService : Service(), LocationListener {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        routeId = intent?.getStringExtra("route_id") ?: routeId
+        val prefs = getSharedPreferences("rota_facil_data", MODE_PRIVATE)
+        routeId = intent?.getStringExtra("route_id")?.takeIf { it.isNotBlank() }
+            ?: prefs.getString("gps_active_route_id", "").orEmpty()
+        if (routeId.isBlank()) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        prefs.edit().putString("gps_active_route_id", routeId).apply()
         if (checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
             checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
             stopSelf()
@@ -77,13 +84,22 @@ class GpsLearningService : Service(), LocationListener {
         var acceptanceRadius = 50f
         while (location.accuracy > acceptanceRadius) acceptanceRadius += 50f
         val samples = JSONArray(prefs.getString("gps_observations", "[]"))
-        val last = if (samples.length() > 0) samples.optJSONObject(samples.length() - 1) else null
-        if (last != null && last.optString("routeId") == routeId &&
-            System.currentTimeMillis() - last.optLong("time") < 2500L) return
+        val lastIndex = samples.length() - 1
+        val last = if (lastIndex >= 0) samples.optJSONObject(lastIndex) else null
+        if (last != null && last.optString("routeId") == routeId) {
+            val elapsed = location.time - last.optLong("time")
+            if (elapsed <= 0L) return
+            if (elapsed < 2500L) {
+                val previousAccuracy = last.optDouble("accuracy", Double.POSITIVE_INFINITY)
+                if (previousAccuracy <= location.accuracy.toDouble()) return
+                samples.remove(lastIndex)
+            }
+        }
         samples.put(JSONObject().put("routeId", routeId).put("lat", location.latitude)
             .put("lon", location.longitude).put("accuracy", location.accuracy)
             .put("acceptanceRadius", acceptanceRadius)
             .put("speed", location.speed).put("bearing", location.bearing)
+            .put("provider", location.provider ?: "")
             .put("time", location.time))
         while (samples.length() > 10000) samples.remove(0)
         prefs.edit().putString("gps_observations", samples.toString()).apply()
