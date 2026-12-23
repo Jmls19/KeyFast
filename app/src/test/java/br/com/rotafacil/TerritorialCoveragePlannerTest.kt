@@ -32,12 +32,12 @@ class TerritorialCoveragePlannerTest {
         val unreachable = Double.POSITIVE_INFINITY
         val distances = arrayOf(
             doubleArrayOf(0.0, 100.0, 100.0),
-            doubleArrayOf(100.0, 0.0, 700.0),
+            doubleArrayOf(100.0, 0.0, 300.0),
             doubleArrayOf(100.0, unreachable, 0.0)
         )
         val durations = arrayOf(
             doubleArrayOf(0.0, 20.0, 20.0),
-            doubleArrayOf(20.0, 0.0, 90.0),
+            doubleArrayOf(20.0, 0.0, 60.0),
             doubleArrayOf(20.0, unreachable, 0.0)
         )
 
