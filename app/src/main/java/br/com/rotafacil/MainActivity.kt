@@ -3466,31 +3466,34 @@ class MainActivity : Activity() {
                     }
                 }
 
-                val regionParent = IntArray(nodes.size) { it }
-                fun regionRoot(value: Int): Int {
-                    var root = value
-                    while (regionParent[root] != root) root = regionParent[root]
-                    var current = value
-                    while (regionParent[current] != current) {
-                        val next = regionParent[current]
-                        regionParent[current] = root
-                        current = next
-                    }
-                    return root
-                }
-                for (i in nodes.indices) for (j in i + 1 until nodes.size) {
-                    if (directMeters(nodes[i].point, nodes[j].point) <= 200.0) {
-                        val a = regionRoot(i)
-                        val b = regionRoot(j)
-                        if (a != b) regionParent[b] = a
+                // A divisão territorial usa a distância REAL pela malha viária.
+                // Isso evita agrupar pontos apenas porque parecem próximos em linha reta,
+                // mesmo quando uma divisória, mão única ou falta de acesso os separa.
+                val roadDistanceMatrix = Array(nodes.size + 2) { row ->
+                    DoubleArray(nodes.size + 2) { column ->
+                        distances.optJSONArray(row)?.optDouble(column, Double.NaN) ?: Double.NaN
                     }
                 }
+                val roadDurationMatrix = Array(nodes.size + 2) { row ->
+                    DoubleArray(nodes.size + 2) { column ->
+                        durations.optJSONArray(row)?.optDouble(column, Double.NaN) ?: Double.NaN
+                    }
+                }
+                val territorialSectors = TerritorialCoveragePlanner.buildSectors(
+                    stopCount = nodes.size,
+                    roadDistancesMeters = roadDistanceMatrix,
+                    roadDurationsSeconds = roadDurationMatrix
+                )
 
                 // Pontos de coleta mantêm o agrupamento com entregas próximas;
                 // cada um respeita seu próprio horário de liberação.
-                val regionOf = IntArray(nodes.size) { regionRoot(it) }
-                val initialRegion = nodes.indices.minByOrNull { directMeters(originPoint, nodes[it].point) }
-                    ?.let { regionOf[it] }
+                val regionOf = territorialSectors.sectorByStop
+                val nearestRoadStop = TerritorialCoveragePlanner.nearestReachableStop(
+                    roadDistanceMatrix[0], nodes.size
+                )
+                val initialRegion = nearestRoadStop?.let { regionOf[it] }
+                    ?: nodes.indices.minByOrNull { directMeters(originPoint, nodes[it].point) }
+                        ?.let { regionOf[it] }
 
                 // O perfil de tempo de atendimento é consultado repetidamente durante
                 // as avaliações 2-opt/Or-opt. Carrega cada endereço uma única vez
@@ -3691,7 +3694,13 @@ class MainActivity : Activity() {
                                 if (!lat.isFinite() || !lon.isFinite()) continue
                                 val current = String.format(Locale.US, "%.4f,%.4f", lon, lat)
                                 if (previous != null && previous != current) {
-                                    val segment = if (previous < current) previous + "|" + current else current + "|" + previous
+                                    // A aresta é direcional e vinculada ao nome da via.
+                                    // Percorrer a pista oposta ou o mesmo eixo em sentido
+                                    // contrário não é repetição automática nem desperdício.
+                                    val roadName = normalizeAddressPart(
+                                        steps.optJSONObject(stepIndex)?.optString("name").orEmpty()
+                                    )
+                                    val segment = roadName + "|" + previous + ">" + current
                                     segmentsForLeg.add(segment)
                                     if (!seen.add(segment)) repeated++
                                 }
