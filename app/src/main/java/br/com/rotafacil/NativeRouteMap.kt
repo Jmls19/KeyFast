@@ -60,6 +60,9 @@ class NativeRouteMap(
     private var streetLookupAt = 0L
     @Volatile private var streetLookupRunning = false
     private var destinationMarker: Marker? = null
+    private var baseMarker: Marker? = null
+    private var basePosition: LatLng? = null
+    private var baseTitle: String = "Base"
     private var stopMarkers = mutableMapOf<String, Marker>()
     private var pendingStops: List<MapStopMarker> = emptyList()
     private var routeLine: Polyline? = null
@@ -154,6 +157,7 @@ class NativeRouteMap(
                 renderStops()
                 renderJourneyTrack()
                 vehiclePosition?.let { updateVehicle(it.latitude, it.longitude, 0f) }
+                renderBaseLocation()
                 destinationPosition?.let { showDestination(it.latitude, it.longitude, destinationTitle) }
             }
         }
@@ -269,6 +273,25 @@ class NativeRouteMap(
         val start = vehiclePosition
         if (start != null) requestRoute(start, point)
         else currentMap.animateCamera(CameraUpdateFactory.newLatLngZoom(point, 16.0))
+    }
+
+    /** Marca a base sem alterar o enquadramento nem a rota em navegação. */
+    fun showBaseLocation(latitude: Double, longitude: Double, title: String = "Base") {
+        if (!latitude.isFinite() || !longitude.isFinite() ||
+            latitude !in -90.0..90.0 || longitude !in -180.0..180.0) return
+        basePosition = LatLng(latitude, longitude)
+        baseTitle = title.ifBlank { "Base" }
+        renderBaseLocation()
+    }
+
+    private fun renderBaseLocation() {
+        val currentMap = map ?: return
+        if (!isReady) return
+        val point = basePosition ?: return
+        baseMarker?.let { currentMap.removeMarker(it) }
+        baseMarker = currentMap.addMarker(
+            MarkerOptions().position(point).title(baseTitle).snippet("Ponto de partida e retorno")
+        )
     }
 
     fun setStops(stops: List<MapStopMarker>) {
