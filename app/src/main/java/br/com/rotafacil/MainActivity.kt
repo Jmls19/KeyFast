@@ -1806,30 +1806,35 @@ class MainActivity : Activity() {
         val dialog = android.app.Dialog(dialogContext())
         val outer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(8), dp(14), dp(2))
+            setPadding(dp(14), dp(10), dp(14), dp(8))
             background = rounded(screenColor, 18)
         }
-        outer.addView(label("Estatísticas • Rota " + routeName, 19f, primaryTextColor, true))
-        outer.addView(label("Período", 12f, secondaryTextColor, true))
-        val startCalendar = java.util.Calendar.getInstance()
-        startCalendar.set(java.util.Calendar.HOUR_OF_DAY, 0)
-        startCalendar.set(java.util.Calendar.MINUTE, 0)
-        startCalendar.set(java.util.Calendar.SECOND, 0)
-        startCalendar.set(java.util.Calendar.MILLISECOND, 0)
-        val endCalendar = java.util.Calendar.getInstance()
-        endCalendar.set(java.util.Calendar.HOUR_OF_DAY, 0)
-        endCalendar.set(java.util.Calendar.MINUTE, 0)
-        endCalendar.set(java.util.Calendar.SECOND, 0)
-        endCalendar.set(java.util.Calendar.MILLISECOND, 0)
+        outer.addView(label("Estatísticas", 20f, primaryTextColor, true))
+        outer.addView(label("Rota " + routeName, 12f, secondaryTextColor))
+        outer.addView(label("Período", 12f, secondaryTextColor, true).apply {
+            setPadding(0, dp(10), 0, dp(4))
+        })
+
+        val startCalendar = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val endCalendar = (startCalendar.clone() as java.util.Calendar)
         fun dateLabel(calendar: java.util.Calendar): String =
             java.text.SimpleDateFormat("dd/MM/yyyy", Locale("pt", "BR")).format(calendar.time)
+        lateinit var updateDateButtons: () -> Unit
+        lateinit var renderReport: () -> Unit
         val dateActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val startButton = modernButton("De: " + dateLabel(startCalendar), {
             android.app.DatePickerDialog(this, { _, year, month, day ->
                 startCalendar.set(year, month, day, 0, 0, 0)
                 startCalendar.set(java.util.Calendar.MILLISECOND, 0)
-                if (startCalendar.timeInMillis > endCalendar.timeInMillis) endCalendar.timeInMillis = startCalendar.timeInMillis
-                startButtonUpdate()
+                if (startCalendar.timeInMillis > endCalendar.timeInMillis) {
+                    endCalendar.timeInMillis = startCalendar.timeInMillis
+                }
+                updateDateButtons()
                 renderReport()
             }, startCalendar.get(java.util.Calendar.YEAR), startCalendar.get(java.util.Calendar.MONTH),
                 startCalendar.get(java.util.Calendar.DAY_OF_MONTH)).show()
@@ -1838,24 +1843,77 @@ class MainActivity : Activity() {
             android.app.DatePickerDialog(this, { _, year, month, day ->
                 endCalendar.set(year, month, day, 0, 0, 0)
                 endCalendar.set(java.util.Calendar.MILLISECOND, 0)
-                if (endCalendar.timeInMillis < startCalendar.timeInMillis) startCalendar.timeInMillis = endCalendar.timeInMillis
-                startButtonUpdate()
+                if (endCalendar.timeInMillis < startCalendar.timeInMillis) {
+                    startCalendar.timeInMillis = endCalendar.timeInMillis
+                }
+                updateDateButtons()
                 renderReport()
             }, endCalendar.get(java.util.Calendar.YEAR), endCalendar.get(java.util.Calendar.MONTH),
                 endCalendar.get(java.util.Calendar.DAY_OF_MONTH)).show()
         })
-        fun startButtonUpdate() {
+        updateDateButtons = {
             startButton.text = "De: " + dateLabel(startCalendar)
             endButton.text = "Até: " + dateLabel(endCalendar)
         }
         dateActions.addView(startButton, LinearLayout.LayoutParams(0, dp(44), 1f).apply { rightMargin = dp(4) })
         dateActions.addView(endButton, LinearLayout.LayoutParams(0, dp(44), 1f).apply { leftMargin = dp(4) })
         outer.addView(dateActions)
+
+        val report = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        outer.addView(ScrollView(this).apply {
+            isFillViewport = true
+            addView(report)
+        }, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(8) })
+
+        fun fmt(value: Double, decimals: Int = 1): String =
+            String.format(Locale("pt", "BR"), "%." + decimals + "f", value)
+        fun section(title: String) {
+            report.addView(label(title, 13f, primaryTextColor, true).apply {
+                setPadding(0, dp(12), 0, dp(5))
+            })
+        }
+        fun metric(title: String, total: String, average: String) {
+            val line = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(9), dp(8), dp(9), dp(8))
+                background = rounded(cardColor, 9)
+            }
+            line.addView(label(title, 12f, primaryTextColor, true),
+                LinearLayout.LayoutParams(0, -2, 1.35f))
+            line.addView(label(total, 12f, primaryTextColor, true).apply { gravity = Gravity.END },
+                LinearLayout.LayoutParams(0, -2, 0.8f))
+            line.addView(label(average, 11f, secondaryTextColor).apply { gravity = Gravity.END },
+                LinearLayout.LayoutParams(0, -2, 0.8f))
+            report.addView(line, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(3) })
+        }
+        fun highlightRow(leftTitle: String, leftValue: String, rightTitle: String, rightValue: String) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            fun tile(title: String, value: String): LinearLayout = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(10), dp(10), dp(8), dp(10))
+                background = rounded(cardColor, 11)
+                addView(label(title, 11f, secondaryTextColor, true))
+                addView(label(value, 19f, primaryTextColor, true).apply {
+                    setPadding(0, dp(3), 0, 0)
+                })
+            }
+            row.addView(tile(leftTitle, leftValue),
+                LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(4) })
+            row.addView(tile(rightTitle, rightValue),
+                LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(4) })
+            report.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+        }
+
         val exportActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        exportActions.addView(modernButton("Exportar PDF", { exportStatistics(routeId, startCalendar.timeInMillis, endCalendar.timeInMillis + 86400000L, true) }, true),
-            LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(4) })
-        exportActions.addView(modernButton("Exportar CSV", { exportStatistics(routeId, startCalendar.timeInMillis, endCalendar.timeInMillis + 86400000L, false) }),
-            LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(4) })
+        exportActions.addView(modernButton("Exportar PDF", {
+            exportStatistics(routeId, startCalendar.timeInMillis,
+                endCalendar.timeInMillis + 86400000L, true)
+        }, true), LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(4) })
+        exportActions.addView(modernButton("Exportar CSV", {
+            exportStatistics(routeId, startCalendar.timeInMillis,
+                endCalendar.timeInMillis + 86400000L, false)
+        }), LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(4) })
         outer.addView(exportActions)
 
         val countActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -1888,7 +1946,8 @@ class MainActivity : Activity() {
                         val kept = JSONArray()
                         for (i in 0 until source.length()) {
                             val row = source.optJSONObject(i) ?: continue
-                            if (row.optString("routeId") != routeId || row.optLong(timeKey, 0L) !in rangeStart until rangeEnd) kept.put(row)
+                            if (row.optString("routeId") != routeId ||
+                                row.optLong(timeKey, 0L) !in rangeStart until rangeEnd) kept.put(row)
                         }
                         editor.putString(key, kept.toString())
                     }
@@ -1923,62 +1982,86 @@ class MainActivity : Activity() {
                 }.show()
         }), LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(6) })
 
-        val report = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        outer.addView(ScrollView(this).apply { isFillViewport = true; addView(report) },
-            LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(8) })
-        outer.addView(modernButton("Fechar", { dialog.dismiss() }),
-            LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(8) })
-        fun fmt(value: Double, decimals: Int = 1): String =
-            String.format(Locale("pt", "BR"), "%." + decimals + "f", value)
-        fun section(title: String) {
-            report.addView(label(title, 14f, primaryTextColor, true).apply { setPadding(0, dp(10), 0, dp(4)) })
-        }
-        fun metric(title: String, total: String, average: String) {
-            val line = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(9), dp(8), dp(9), dp(8))
-                background = rounded(cardColor, 9)
-            }
-            line.addView(label(title, 12f, primaryTextColor, true), LinearLayout.LayoutParams(0, -2, 1.35f))
-            line.addView(label(total, 12f, primaryTextColor, true).apply { gravity = Gravity.END },
-                LinearLayout.LayoutParams(0, -2, 0.8f))
-            line.addView(label(average, 11f, secondaryTextColor).apply { gravity = Gravity.END },
-                LinearLayout.LayoutParams(0, -2, 0.8f))
-            report.addView(line, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(3) })
-        }
-        fun renderReport(period: Int) {
+        renderReport = {
             report.removeAllViews()
-            val data = buildStatisticsSummary(routeId, period)
+            val data = buildStatisticsSummary(routeId, startCalendar.timeInMillis,
+                endCalendar.timeInMillis + 86400000L)
             val days = data.optInt("days")
-            metric("Indicador", "Total", "Média/dia")
-            section("RESUMO DA JORNADA")
-            metric("Dias trabalhados", days.toString(), "—")
-            metric("Tempo trabalhado", durationText(data.optLong("totalMinutes")),
-                if (days > 0) durationText(data.optDouble("averageMinutes").toLong()) else "—")
-            metric("Quilometragem", if (data.optDouble("totalMeters") > 0.0) fmt(data.optDouble("totalMeters") / 1000.0) + " km" else "—",
-                if (days > 0 && data.optDouble("totalMeters") > 0.0) fmt(data.optDouble("averageMeters") / 1000.0) + " km" else "—")
-            section("ENTREGAS")
-            metric("Objetos", data.optInt("totalObjects").toString(), if (days > 0) fmt(data.optDouble("averageObjects")) else "—")
-            metric("Entregues", data.optInt("delivered").toString(), if (days > 0) fmt(data.optDouble("averageDelivered")) else "—")
-            metric("Não entregues", data.optInt("notDelivered").toString(), if (days > 0) fmt(data.optDouble("averageNotDelivered")) else "—")
-            metric("Eficiência", fmt(data.optDouble("efficiency")) + "%", "Percentual global")
-            metric("Pontos de parada", data.optInt("stops").toString(),
-                if (days > 0) fmt(data.optInt("stops").toDouble() / days) else "—")
-            metric("Objetos por ponto", fmt(data.optDouble("objectsPerPoint"), 2), "Relação global")
-            section("COLETAS")
-            metric("Objetos em pontos de coleta", data.optInt("fixedObjects").toString(), if (days > 0) fmt(data.optDouble("averageFixedObjects")) else "—")
-            metric("Pontos de coleta visitados", data.optInt("fixedPoints").toString(), if (days > 0) fmt(data.optDouble("averageFixedPoints")) else "—")
-            section("OPERAÇÕES ADICIONAIS")
-            metric("Malotes entregues", data.optInt("mailbagsDelivered").toString(), if (days > 0) fmt(data.optDouble("averageMailbagsDelivered")) else "—")
-            metric("Malotes coletados", data.optInt("mailbagsCollected").toString(), if (days > 0) fmt(data.optDouble("averageMailbagsCollected")) else "—")
-            metric("Logística reversa", data.optInt("reverseObjects").toString(), if (days > 0) fmt(data.optDouble("averageReverseObjects")) else "—")
-            metric("Objetos simples", data.optInt("simpleObjects").toString(), if (days > 0) fmt(data.optDouble("averageSimpleObjects")) else "—")
-            if (days == 0) report.addView(label(
-                "Nenhuma jornada completa de Partida e Chegada encontrada neste período. Jornadas incompletas não entram nas médias.",
-                12f, secondaryTextColor).apply { setPadding(dp(4), dp(8), dp(4), dp(8)) })
+            val totalMinutes = data.optLong("totalMinutes")
+            val totalHours = totalMinutes / 60.0
+            val delivered = data.optInt("delivered")
+            val totalObjects = data.optInt("totalObjects")
+            val stops = data.optInt("stops")
+            val totalKm = data.optDouble("totalMeters") / 1000.0
+            val distanceDays = data.optInt("distanceDays")
+            val efficiency = data.optDouble("efficiency")
+            val objectsPerHour = if (totalHours > 0.0) totalObjects / totalHours else 0.0
+            val deliveredPerHour = if (totalHours > 0.0) delivered / totalHours else 0.0
+            val stopsPerDay = if (days > 0) stops.toDouble() / days else 0.0
+            val minutesPerStop = if (stops > 0) totalMinutes.toDouble() / stops else 0.0
+            val kmPerDistanceDay = if (distanceDays > 0) totalKm / distanceDays else 0.0
+
+            highlightRow("Objetos processados", totalObjects.toString(),
+                "Entregas realizadas", delivered.toString())
+            highlightRow("Eficiência de entrega", fmt(efficiency) + "%",
+                "Dias trabalhados", days.toString())
+
+            section("JORNADA")
+            metric("Tempo total", durationText(totalMinutes),
+                if (days > 0) durationText(data.optDouble("averageMinutes").toLong()) + "/dia" else "—")
+            metric("Quilometragem registrada",
+                if (totalKm > 0.0) fmt(totalKm) + " km" else "—",
+                if (distanceDays > 0) fmt(kmPerDistanceDay) + " km/dia medido" else "—")
+            metric("Dias com quilometragem", distanceDays.toString(), "De " + days + " dias")
+
+            section("ENTREGAS E PRODUTIVIDADE")
+            metric("Entregues", delivered.toString(),
+                if (days > 0) fmt(data.optDouble("averageDelivered")) + "/dia" else "—")
+            metric("Não entregues", data.optInt("notDelivered").toString(),
+                if (days > 0) fmt(data.optDouble("averageNotDelivered")) + "/dia" else "—")
+            metric("Pontos de parada", stops.toString(),
+                if (days > 0) fmt(stopsPerDay) + "/dia" else "—")
+            metric("Objetos por hora de jornada", fmt(objectsPerHour),
+                "Entregues/h: " + fmt(deliveredPerHour))
+            metric("Tempo médio por parada",
+                if (minutesPerStop > 0.0) durationText(minutesPerStop.toLong()) else "—",
+                "Média do período")
+            metric("Objetos por ponto", fmt(data.optDouble("objectsPerPoint"), 2),
+                "Média global")
+
+            section("COLETAS E OPERAÇÕES")
+            metric("Objetos em pontos de coleta", data.optInt("fixedObjects").toString(),
+                if (days > 0) fmt(data.optDouble("averageFixedObjects")) + "/dia" else "—")
+            metric("Pontos de coleta visitados", data.optInt("fixedPoints").toString(),
+                if (days > 0) fmt(data.optDouble("averageFixedPoints")) + "/dia" else "—")
+            metric("Malotes entregues", data.optInt("mailbagsDelivered").toString(),
+                if (days > 0) fmt(data.optDouble("averageMailbagsDelivered")) + "/dia" else "—")
+            metric("Malotes coletados", data.optInt("mailbagsCollected").toString(),
+                if (days > 0) fmt(data.optDouble("averageMailbagsCollected")) + "/dia" else "—")
+            metric("Logística reversa", data.optInt("reverseObjects").toString(),
+                if (days > 0) fmt(data.optDouble("averageReverseObjects")) + "/dia" else "—")
+            metric("Objetos simples", data.optInt("simpleObjects").toString(),
+                if (days > 0) fmt(data.optDouble("averageSimpleObjects")) + "/dia" else "—")
+
+            if (days == 0) {
+                report.addView(label(
+                    "Nenhuma jornada completa de Partida e Chegada foi encontrada neste período. As médias e os indicadores por hora dependem dessas jornadas concluídas.",
+                    12f, secondaryTextColor).apply {
+                    setPadding(dp(4), dp(10), dp(4), dp(8))
+                })
+            } else if (distanceDays < days) {
+                report.addView(label(
+                    "A quilometragem considera somente os dias com registro de distância válido (" +
+                        distanceDays + " de " + days + ").",
+                    11f, secondaryTextColor).apply {
+                    setPadding(dp(4), dp(8), dp(4), dp(8))
+                })
+            }
         }
         renderReport()
+
+        outer.addView(modernButton("Fechar", { dialog.dismiss() }),
+            LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(8) })
         dialog.setContentView(outer)
         dialog.show()
         dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
