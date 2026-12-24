@@ -609,11 +609,21 @@ class MainActivity : Activity() {
             { latitude, longitude -> handleNativeMapTap(latitude, longitude) },
             { centerMapOnCurrentLocation() }
         ).also { nativeRouteMap = it }
+        showConfiguredBaseOnLiveMap()
         (map.container.parent as? android.view.ViewGroup)?.removeView(map.container)
         return map.container
     }
 
+    private fun showConfiguredBaseOnLiveMap() {
+        if (!prefs.contains("base_lat") || !prefs.contains("base_lon")) return
+        val latitude = prefs.getFloat("base_lat", 0f).toDouble()
+        val longitude = prefs.getFloat("base_lon", 0f).toDouble()
+        val title = prefs.getString("base_name", null)?.takeIf { it.isNotBlank() } ?: "Base cadastrada"
+        nativeRouteMap?.showBaseLocation(latitude, longitude, title)
+    }
+
     private fun updateLiveMap(routeId: String?) {
+        showConfiguredBaseOnLiveMap()
         val id = routeId ?: return
         updateJourneyTrackOnMap(id)
         val location = latestFreshRouteLocation(id, 20000L) ?: return
@@ -942,22 +952,9 @@ class MainActivity : Activity() {
 
     private fun showDestinationOnLiveMap(lat: Double, lon: Double, title: String) {
         if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) return
-        if (prefs.getBoolean("external_navigation_mode", false)) {
-            // Apenas atualiza o ponto no navegador escolhido; não inicia a navegação.
-            val packageName = prefs.getString("external_navigation_package", null)
-            val uri = when (packageName) {
-                "com.google.android.apps.maps" -> Uri.parse("geo:$lat,$lon?q=$lat,$lon(${Uri.encode(title)})")
-                "com.waze" -> Uri.parse("https://waze.com/ul?ll=$lat,$lon")
-                else -> Uri.parse("geo:$lat,$lon?q=$lat,$lon")
-            }
-            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
-                if (!packageName.isNullOrBlank()) setPackage(packageName)
-                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            }
-            runCatching { startActivity(intent) }.onFailure {
-                Toast.makeText(this, "Não consegui atualizar o destino no navegador selecionado.", Toast.LENGTH_LONG).show()
-            }
-        } else runOnUiThread { nativeRouteMap?.showDestination(lat, lon, title) }
+        // O botão Navegar fixa o destino e traça o caminho no mapa nativo já aberto.
+        // A preferência de navegador externo não deve abrir uma segunda tela de mapa.
+        runOnUiThread { nativeRouteMap?.showDestination(lat, lon, title) }
     }
 
     private fun beginMapCoordinateCapture(key: String, address: String, number: String, cep: String) {
@@ -1040,6 +1037,7 @@ class MainActivity : Activity() {
         }
         if (pending.first == "base") {
             prefs.edit().putFloat("base_lat", lat.toFloat()).putFloat("base_lon", lon.toFloat()).apply()
+            showConfiguredBaseOnLiveMap()
             pendingMapCapture = null
             Toast.makeText(this, "Coordenada da base salva.", Toast.LENGTH_LONG).show()
             return
@@ -2327,6 +2325,7 @@ class MainActivity : Activity() {
                 prefs.edit().putString("base_name", name.text.toString().trim())
                     .putString("base_address", address.text.toString().trim())
                     .putFloat("base_lat", latitude.toFloat()).putFloat("base_lon", longitude.toFloat()).apply()
+                showConfiguredBaseOnLiveMap()
                 Toast.makeText(this, "Base cadastrada.", Toast.LENGTH_LONG).show()
             }.show()
     }
