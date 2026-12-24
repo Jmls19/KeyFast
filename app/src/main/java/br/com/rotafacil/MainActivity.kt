@@ -609,11 +609,21 @@ class MainActivity : Activity() {
             { latitude, longitude -> handleNativeMapTap(latitude, longitude) },
             { centerMapOnCurrentLocation() }
         ).also { nativeRouteMap = it }
+        showConfiguredBaseOnLiveMap()
         (map.container.parent as? android.view.ViewGroup)?.removeView(map.container)
         return map.container
     }
 
+    private fun showConfiguredBaseOnLiveMap() {
+        if (!prefs.contains("base_lat") || !prefs.contains("base_lon")) return
+        val latitude = prefs.getFloat("base_lat", 0f).toDouble()
+        val longitude = prefs.getFloat("base_lon", 0f).toDouble()
+        val title = prefs.getString("base_name", null)?.takeIf { it.isNotBlank() } ?: "Base cadastrada"
+        nativeRouteMap?.showBaseLocation(latitude, longitude, title)
+    }
+
     private fun updateLiveMap(routeId: String?) {
+        showConfiguredBaseOnLiveMap()
         val id = routeId ?: return
         updateJourneyTrackOnMap(id)
         val location = latestFreshRouteLocation(id, 20000L) ?: return
@@ -942,22 +952,9 @@ class MainActivity : Activity() {
 
     private fun showDestinationOnLiveMap(lat: Double, lon: Double, title: String) {
         if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) return
-        if (prefs.getBoolean("external_navigation_mode", false)) {
-            // Apenas atualiza o ponto no navegador escolhido; não inicia a navegação.
-            val packageName = prefs.getString("external_navigation_package", null)
-            val uri = when (packageName) {
-                "com.google.android.apps.maps" -> Uri.parse("geo:$lat,$lon?q=$lat,$lon(${Uri.encode(title)})")
-                "com.waze" -> Uri.parse("https://waze.com/ul?ll=$lat,$lon")
-                else -> Uri.parse("geo:$lat,$lon?q=$lat,$lon")
-            }
-            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
-                if (!packageName.isNullOrBlank()) setPackage(packageName)
-                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            }
-            runCatching { startActivity(intent) }.onFailure {
-                Toast.makeText(this, "Não consegui atualizar o destino no navegador selecionado.", Toast.LENGTH_LONG).show()
-            }
-        } else runOnUiThread { nativeRouteMap?.showDestination(lat, lon, title) }
+        // O botão Navegar fixa o destino e traça o caminho no mapa nativo já aberto.
+        // A preferência de navegador externo não deve abrir uma segunda tela de mapa.
+        runOnUiThread { nativeRouteMap?.showDestination(lat, lon, title) }
     }
 
     private fun beginMapCoordinateCapture(key: String, address: String, number: String, cep: String) {
@@ -1040,6 +1037,7 @@ class MainActivity : Activity() {
         }
         if (pending.first == "base") {
             prefs.edit().putFloat("base_lat", lat.toFloat()).putFloat("base_lon", lon.toFloat()).apply()
+            showConfiguredBaseOnLiveMap()
             pendingMapCapture = null
             Toast.makeText(this, "Coordenada da base salva.", Toast.LENGTH_LONG).show()
             return
@@ -1715,11 +1713,44 @@ class MainActivity : Activity() {
             day + "|" + row.optString("fixedStopId").ifBlank { row.optString("name") + "|" + row.optString("address") }
         }.distinct().size
 
-    private fun buildStatisticsSummary(routeId: String, period: Int): JSONObject {
+
+    private fun guPointSummaries(routeId: String, startAt: Long, endExclusive: Long): List<JSONObject> {
         ensureStatisticsHistory()
-        val spanDays = when (period) { 0 -> 7; 1 -> 30; 2 -> 90; else -> Int.MAX_VALUE }
-        val cutoff = if (period == 4) prefs.getLong("stats_counter_start_" + routeId, 0L)
-            else if (spanDays == Int.MAX_VALUE) 0L else System.currentTimeMillis() - spanDays.toLong() * 86400000L
+        val raw = JSONArray(prefs.getString("stats_delivery_events", "[]") ?: "[]")
+        val rows = (0 until raw.length()).mapNotNull { raw.optJSONObject(it) }.filter {
+            it.optString("routeId") == routeId && it.optLong("confirmedAt", 0L) in startAt until endExclusive &&
+                it.optLong("confirmedAt", 0L) > 0L && it.optString("address").isNotBlank()
+        }
+        val calendar = java.util.Calendar.getInstance()
+        val groups = rows.groupBy { row ->
+            calendar.timeInMillis = row.optLong("confirmedAt")
+            calendar.set(java.util.Calendar.DAY_OF_WEEK, java.util.Calendar.MONDAY)
+            calendar.set(java.util.Calendar.HOUR_OF_DAY, 0); calendar.set(java.util.Calendar.MINUTE, 0)
+            calendar.set(java.util.Calendar.SECOND, 0); calendar.set(java.util.Calendar.MILLISECOND, 0)
+            calendar.timeInMillis.toString() + "|" + deliveryAddressKey(row.optString("address"), row.optString("number"), row.optString("cep"))
+        }
+        return groups.mapNotNull { (groupKey, visits) ->
+            val daysVisited = visits.map { it.optString("dayKey").ifBlank { statisticsDayKey(it.optLong("confirmedAt")) } }.distinct().size
+            if (daysVisited < 3 || visits.size <= 30) return@mapNotNull null
+            val first = visits.first()
+            JSONObject().put("key", groupKey.substringAfter("|")).put("address", first.optString("address"))
+                .put("number", first.optString("number")).put("objects", visits.size).put("visits", daysVisited)
+        }.sortedWith(compareByDescending<JSONObject> { it.optInt("objects") }.thenByDescending { it.optInt("visits") })
+    }
+
+    private fun currentWeekGuAddressKeys(routeId: String): Set<String> {
+        val week = java.util.Calendar.getInstance()
+        week.set(java.util.Calendar.DAY_OF_WEEK, java.util.Calendar.MONDAY)
+        week.set(java.util.Calendar.HOUR_OF_DAY, 0); week.set(java.util.Calendar.MINUTE, 0)
+        week.set(java.util.Calendar.SECOND, 0); week.set(java.util.Calendar.MILLISECOND, 0)
+        val start = week.timeInMillis
+        return guPointSummaries(routeId, start, start + 7L * 24L * 60L * 60L * 1000L).map { it.optString("key") }.toSet()
+    }
+
+    private fun buildStatisticsSummary(routeId: String, startAt: Long, endExclusive: Long): JSONObject {
+        ensureStatisticsHistory()
+        val rangeStart = startAt
+        val rangeEnd = endExclusive.coerceAtLeast(rangeStart + 1L)
         fun read(key: String): List<JSONObject> {
             val raw = runCatching { JSONArray(prefs.getString(key, "[]") ?: "[]") }.getOrDefault(JSONArray())
             return (0 until raw.length()).mapNotNull { raw.optJSONObject(it) }.filter { it.optString("routeId") == routeId }
@@ -1727,13 +1758,13 @@ class MainActivity : Activity() {
         val closings = read("stats_journey_closings").filter {
             val started = it.optLong("journeyStartedAt", 0L)
             val closed = it.optLong("closedAt", 0L)
-            closed >= cutoff && started > 0L && closed > started
+            closed >= rangeStart && closed < rangeEnd && started > 0L && closed > started
         }.groupBy { it.optString("dayKey").ifBlank { statisticsDayKey(it.optLong("closedAt")) } }
             .values.mapNotNull { it.maxByOrNull { row -> row.optLong("closedAt") } }
         val workDays = closings.map { it.optString("dayKey").ifBlank { statisticsDayKey(it.optLong("closedAt")) } }.toSet()
         fun events(key: String): List<JSONObject> = read(key).filter { row ->
             val timestamp = row.optLong("confirmedAt", 0L)
-            timestamp >= cutoff && timestamp > 0L && statisticsDayKey(timestamp) in workDays
+            timestamp >= rangeStart && timestamp < rangeEnd && timestamp > 0L && statisticsDayKey(timestamp) in workDays
         }
         val deliveries = events("stats_delivery_events")
         val fixed = events("stats_fixed_events")
@@ -1809,21 +1840,131 @@ class MainActivity : Activity() {
         val dialog = android.app.Dialog(dialogContext())
         val outer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(8), dp(14), dp(2))
+            setPadding(dp(14), dp(10), dp(14), dp(8))
             background = rounded(screenColor, 18)
         }
-        outer.addView(label("Estatísticas • Rota " + routeName, 19f, primaryTextColor, true))
-        outer.addView(label("Período de análise", 12f, secondaryTextColor, true))
-        val filter = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
-                listOf("Últimos 7 dias", "Últimos 30 dias", "Últimos 90 dias", "Todo o histórico", "Desde último fechamento"))
+        outer.addView(label("Estatísticas", 20f, primaryTextColor, true))
+        outer.addView(label("Rota " + routeName, 12f, secondaryTextColor))
+        outer.addView(label("Período", 12f, secondaryTextColor, true).apply {
+            setPadding(0, dp(10), 0, dp(4))
+        })
+
+        val startCalendar = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
         }
-        outer.addView(filter, LinearLayout.LayoutParams(-1, dp(44)))
+        val endCalendar = (startCalendar.clone() as java.util.Calendar)
+        fun dateLabel(calendar: java.util.Calendar): String =
+            java.text.SimpleDateFormat("dd/MM/yyyy", Locale("pt", "BR")).format(calendar.time)
+        lateinit var updateDateButtons: () -> Unit
+        lateinit var renderReport: () -> Unit
+        val dateActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val startButton = modernButton("De: " + dateLabel(startCalendar), {
+            android.app.DatePickerDialog(this, { _, year, month, day ->
+                startCalendar.set(year, month, day, 0, 0, 0)
+                startCalendar.set(java.util.Calendar.MILLISECOND, 0)
+                if (startCalendar.timeInMillis > endCalendar.timeInMillis) {
+                    endCalendar.timeInMillis = startCalendar.timeInMillis
+                }
+                updateDateButtons()
+                renderReport()
+            }, startCalendar.get(java.util.Calendar.YEAR), startCalendar.get(java.util.Calendar.MONTH),
+                startCalendar.get(java.util.Calendar.DAY_OF_MONTH)).show()
+        }, true)
+        val endButton = modernButton("Até: " + dateLabel(endCalendar), {
+            android.app.DatePickerDialog(this, { _, year, month, day ->
+                endCalendar.set(year, month, day, 0, 0, 0)
+                endCalendar.set(java.util.Calendar.MILLISECOND, 0)
+                if (endCalendar.timeInMillis < startCalendar.timeInMillis) {
+                    startCalendar.timeInMillis = endCalendar.timeInMillis
+                }
+                updateDateButtons()
+                renderReport()
+            }, endCalendar.get(java.util.Calendar.YEAR), endCalendar.get(java.util.Calendar.MONTH),
+                endCalendar.get(java.util.Calendar.DAY_OF_MONTH)).show()
+        })
+        updateDateButtons = {
+            startButton.text = "De: " + dateLabel(startCalendar)
+            endButton.text = "Até: " + dateLabel(endCalendar)
+        }
+        dateActions.addView(startButton, LinearLayout.LayoutParams(0, dp(44), 1f).apply { rightMargin = dp(4) })
+        dateActions.addView(endButton, LinearLayout.LayoutParams(0, dp(44), 1f).apply { leftMargin = dp(4) })
+        outer.addView(dateActions)
+
+        val report = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        outer.addView(ScrollView(this).apply {
+            isFillViewport = true
+            addView(report)
+        }, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(8) })
+
+        fun fmt(value: Double, decimals: Int = 1): String =
+            String.format(Locale("pt", "BR"), "%." + decimals + "f", value)
+        fun section(title: String) {
+            report.addView(label(title, 13f, primaryTextColor, true).apply {
+                setPadding(0, dp(12), 0, dp(5))
+            })
+        }
+        fun metric(title: String, total: String, average: String) {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                background = rounded(cardColor, 9)
+            }
+            card.addView(label(title, 12f, primaryTextColor, true))
+            val values = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(6), 0, 0)
+            }
+            val totalColumn = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(label("TOTAL", 10f, secondaryTextColor, true))
+                addView(label(total, 13f, primaryTextColor, true).apply {
+                    setPadding(0, dp(2), 0, 0)
+                })
+            }
+            val averageColumn = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(label("MÉDIA", 10f, secondaryTextColor, true))
+                addView(label(average, 13f, primaryTextColor, true).apply {
+                    setPadding(0, dp(2), 0, 0)
+                })
+            }
+            values.addView(totalColumn, LinearLayout.LayoutParams(0, -2, 1f))
+            values.addView(averageColumn, LinearLayout.LayoutParams(0, -2, 1f))
+            card.addView(values)
+            report.addView(card, LinearLayout.LayoutParams(-1, -2).apply {
+                bottomMargin = dp(4)
+            })
+        }
+        fun highlightRow(leftTitle: String, leftValue: String, rightTitle: String, rightValue: String) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            fun tile(title: String, value: String): LinearLayout = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(10), dp(10), dp(8), dp(10))
+                background = rounded(cardColor, 11)
+                addView(label(title, 11f, secondaryTextColor, true))
+                addView(label(value, 19f, primaryTextColor, true).apply {
+                    setPadding(0, dp(3), 0, 0)
+                })
+            }
+            row.addView(tile(leftTitle, leftValue),
+                LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(4) })
+            row.addView(tile(rightTitle, rightValue),
+                LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(4) })
+            report.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+        }
+
         val exportActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        exportActions.addView(modernButton("Exportar PDF", { exportStatistics(routeId, filter.selectedItemPosition, true) }, true),
-            LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(4) })
-        exportActions.addView(modernButton("Exportar CSV", { exportStatistics(routeId, filter.selectedItemPosition, false) }),
-            LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(4) })
+        exportActions.addView(modernButton("Exportar PDF", {
+            exportStatistics(routeId, startCalendar.timeInMillis,
+                endCalendar.timeInMillis + 86400000L, true)
+        }, true), LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(4) })
+        exportActions.addView(modernButton("Exportar CSV", {
+            exportStatistics(routeId, startCalendar.timeInMillis,
+                endCalendar.timeInMillis + 86400000L, false)
+        }), LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(4) })
         outer.addView(exportActions)
 
         val countActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -1839,10 +1980,8 @@ class MainActivity : Activity() {
                 }.show()
         }, true), LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(4) })
         countActions.addView(modernButton("Limpar período", {
-            val selectedPeriod = filter.selectedItemPosition.coerceIn(0, 4)
-            val spanDays = when (selectedPeriod) { 0 -> 7; 1 -> 30; 2 -> 90; else -> Int.MAX_VALUE }
-            val cutoff = if (selectedPeriod == 4) prefs.getLong("stats_counter_start_" + routeId, 0L)
-                else if (spanDays == Int.MAX_VALUE) 0L else System.currentTimeMillis() - spanDays.toLong() * 86400000L
+            val rangeStart = startCalendar.timeInMillis
+            val rangeEnd = endCalendar.timeInMillis + 86400000L
             AnchoredAlertDialogBuilder(dialogContext()).setTitle("Limpar histórico estatístico")
                 .setMessage("Serão removidos somente os registros estatísticos da Rota " + routeName + " no período selecionado. Os históricos operacionais, cartões, endereços, coordenadas e dados usados pela roteirização não serão alterados.")
                 .setNegativeButton("Cancelar", null)
@@ -1858,7 +1997,8 @@ class MainActivity : Activity() {
                         val kept = JSONArray()
                         for (i in 0 until source.length()) {
                             val row = source.optJSONObject(i) ?: continue
-                            if (row.optString("routeId") != routeId || row.optLong(timeKey, 0L) < cutoff) kept.put(row)
+                            if (row.optString("routeId") != routeId ||
+                                row.optLong(timeKey, 0L) !in rangeStart until rangeEnd) kept.put(row)
                         }
                         editor.putString(key, kept.toString())
                     }
@@ -1893,68 +2033,78 @@ class MainActivity : Activity() {
                 }.show()
         }), LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(6) })
 
-        val report = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        outer.addView(ScrollView(this).apply { isFillViewport = true; addView(report) },
-            LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(8) })
+
+        var showAllGuPoints = false
+        renderReport = {
+            report.removeAllViews()
+            val data = buildStatisticsSummary(routeId, startCalendar.timeInMillis, endCalendar.timeInMillis + 86400000L)
+            val days = data.optInt("days")
+            val totalMinutes = data.optLong("totalMinutes")
+            val totalHours = totalMinutes / 60.0
+            val delivered = data.optInt("delivered")
+            val totalObjects = data.optInt("totalObjects")
+            val notDelivered = data.optInt("notDelivered")
+            val stops = data.optInt("stops")
+            val totalKm = data.optDouble("totalMeters") / 1000.0
+            val efficiency = data.optDouble("efficiency")
+            val objectsPerHour = if (totalHours > 0.0) totalObjects / totalHours else 0.0
+            val stopsPerHour = if (totalHours > 0.0) stops / totalHours else 0.0
+            val kmPerDelivered = if (delivered > 0) totalKm / delivered else 0.0
+            val collectedObjects = data.optInt("fixedObjects") + data.optInt("casualObjects")
+            val collectionPoints = data.optInt("fixedPoints")
+            val avg = { value: Double -> if (days > 0) fmt(value / days) + "/dia" else "—" }
+
+            section("INDICADORES PRINCIPAIS")
+            metric("Objetos processados", totalObjects.toString(), avg(totalObjects.toDouble()))
+            metric("Objetos entregues", delivered.toString(), avg(delivered.toDouble()))
+            metric("Objetos não entregues", notDelivered.toString(), avg(notDelivered.toDouble()))
+            metric("Taxa de sucesso", fmt(efficiency) + "%", if (days > 0) fmt(efficiency) + "% no período" else "—")
+            metric("Total de paradas", stops.toString(), avg(stops.toDouble()))
+            metric("Tempo de jornada", durationText(totalMinutes), if (days > 0) durationText(data.optDouble("averageMinutes").toLong()) + "/dia" else "—")
+            metric("Distância percorrida", if (totalKm > 0.0) fmt(totalKm) + " km" else "—", if (days > 0) fmt(data.optDouble("averageMeters") / 1000.0) + " km/dia" else "—")
+            metric("Produtividade", fmt(objectsPerHour) + " objetos/h", if (days > 0) fmt(totalObjects.toDouble() / days) + " objetos/dia" else "—")
+            metric("Ritmo de atendimento", fmt(stopsPerHour) + " paradas/h", if (days > 0) fmt(stops.toDouble() / days) + " paradas/dia" else "—")
+            metric("Aproveitamento da distância", if (delivered > 0) fmt(kmPerDelivered, 3) + " km/objeto" else "—", if (delivered > 0) fmt(kmPerDelivered, 3) + " km/objeto" else "—")
+
+            section("COLETAS E OPERAÇÕES")
+            metric("Malotes coletados", data.optInt("mailbagsCollected").toString(), if (days > 0) fmt(data.optDouble("averageMailbagsCollected")) + "/dia" else "—")
+            metric("Malotes entregues", data.optInt("mailbagsDelivered").toString(), if (days > 0) fmt(data.optDouble("averageMailbagsDelivered")) + "/dia" else "—")
+            metric("Objetos de logística reversa", data.optInt("reverseObjects").toString(), if (days > 0) fmt(data.optDouble("averageReverseObjects")) + "/dia" else "—")
+            metric("Objetos de coleta", collectedObjects.toString(), if (days > 0) fmt(collectedObjects.toDouble() / days) + "/dia" else "—")
+            metric("Pontos de coleta", collectionPoints.toString(), if (days > 0) fmt(data.optDouble("averageFixedPoints")) + "/dia" else "—")
+
+            section("PONTOS DE INTERESSE GU")
+            val guPoints = guPointSummaries(routeId, startCalendar.timeInMillis, endCalendar.timeInMillis + 86400000L)
+            if (guPoints.isEmpty()) {
+                report.addView(label("Nenhum endereço atingiu os critérios GU neste período.", 12f, secondaryTextColor))
+            } else {
+                val visiblePoints = if (showAllGuPoints) guPoints else guPoints.take(5)
+                visiblePoints.forEach { point ->
+                    val pointLabel = listOf(point.optString("address"), point.optString("number")).filter { it.isNotBlank() }.joinToString(", ")
+                    report.addView(label("GU  •  " + pointLabel, 12f, primaryTextColor, true).apply {
+                        setPadding(dp(8), dp(7), dp(8), dp(7)); background = rounded(cardColor, 8)
+                    }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(3) })
+                }
+                if (guPoints.size > 5) {
+                    report.addView(modernButton(if (showAllGuPoints) "Mostrar menos" else "Ver todos (" + guPoints.size + ")",
+                        { showAllGuPoints = !showAllGuPoints; renderReport() }, true),
+                        LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(2) })
+                }
+            }
+            if (days == 0) {
+                report.addView(label("Nenhuma jornada completa de Partida e Chegada foi encontrada neste período. As médias e os indicadores por hora dependem dessas jornadas concluídas.", 12f, secondaryTextColor).apply {
+                    setPadding(dp(4), dp(10), dp(4), dp(8))
+                })
+            } else if (data.optInt("distanceDays") < days) {
+                report.addView(label("A quilometragem considera somente os dias com registro de distância válido (" + data.optInt("distanceDays") + " de " + days + ").", 11f, secondaryTextColor).apply {
+                    setPadding(dp(4), dp(8), dp(4), dp(8))
+                })
+            }
+        }
+        renderReport()
+
         outer.addView(modernButton("Fechar", { dialog.dismiss() }),
             LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(8) })
-        fun fmt(value: Double, decimals: Int = 1): String =
-            String.format(Locale("pt", "BR"), "%." + decimals + "f", value)
-        fun section(title: String) {
-            report.addView(label(title, 14f, primaryTextColor, true).apply { setPadding(0, dp(10), 0, dp(4)) })
-        }
-        fun metric(title: String, total: String, average: String) {
-            val line = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(9), dp(8), dp(9), dp(8))
-                background = rounded(cardColor, 9)
-            }
-            line.addView(label(title, 12f, primaryTextColor, true), LinearLayout.LayoutParams(0, -2, 1.35f))
-            line.addView(label(total, 12f, primaryTextColor, true).apply { gravity = Gravity.END },
-                LinearLayout.LayoutParams(0, -2, 0.8f))
-            line.addView(label(average, 11f, secondaryTextColor).apply { gravity = Gravity.END },
-                LinearLayout.LayoutParams(0, -2, 0.8f))
-            report.addView(line, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(3) })
-        }
-        fun renderReport(period: Int) {
-            report.removeAllViews()
-            val data = buildStatisticsSummary(routeId, period)
-            val days = data.optInt("days")
-            metric("Indicador", "Total", "Média/dia")
-            section("RESUMO DA JORNADA")
-            metric("Dias trabalhados", days.toString(), "—")
-            metric("Tempo trabalhado", durationText(data.optLong("totalMinutes")),
-                if (days > 0) durationText(data.optDouble("averageMinutes").toLong()) else "—")
-            metric("Quilometragem", if (data.optDouble("totalMeters") > 0.0) fmt(data.optDouble("totalMeters") / 1000.0) + " km" else "—",
-                if (days > 0 && data.optDouble("totalMeters") > 0.0) fmt(data.optDouble("averageMeters") / 1000.0) + " km" else "—")
-            section("ENTREGAS")
-            metric("Objetos", data.optInt("totalObjects").toString(), if (days > 0) fmt(data.optDouble("averageObjects")) else "—")
-            metric("Entregues", data.optInt("delivered").toString(), if (days > 0) fmt(data.optDouble("averageDelivered")) else "—")
-            metric("Não entregues", data.optInt("notDelivered").toString(), if (days > 0) fmt(data.optDouble("averageNotDelivered")) else "—")
-            metric("Eficiência", fmt(data.optDouble("efficiency")) + "%", "Percentual global")
-            metric("Pontos de parada", data.optInt("stops").toString(),
-                if (days > 0) fmt(data.optInt("stops").toDouble() / days) else "—")
-            metric("Objetos por ponto", fmt(data.optDouble("objectsPerPoint"), 2), "Relação global")
-            section("COLETAS")
-            metric("Objetos em pontos de coleta", data.optInt("fixedObjects").toString(), if (days > 0) fmt(data.optDouble("averageFixedObjects")) else "—")
-            metric("Pontos de coleta visitados", data.optInt("fixedPoints").toString(), if (days > 0) fmt(data.optDouble("averageFixedPoints")) else "—")
-            section("OPERAÇÕES ADICIONAIS")
-            metric("Malotes entregues", data.optInt("mailbagsDelivered").toString(), if (days > 0) fmt(data.optDouble("averageMailbagsDelivered")) else "—")
-            metric("Malotes coletados", data.optInt("mailbagsCollected").toString(), if (days > 0) fmt(data.optDouble("averageMailbagsCollected")) else "—")
-            metric("Logística reversa", data.optInt("reverseObjects").toString(), if (days > 0) fmt(data.optDouble("averageReverseObjects")) else "—")
-            metric("Objetos simples", data.optInt("simpleObjects").toString(), if (days > 0) fmt(data.optDouble("averageSimpleObjects")) else "—")
-            if (days == 0) report.addView(label(
-                "Nenhuma jornada completa de Partida e Chegada encontrada neste período. Jornadas incompletas não entram nas médias.",
-                12f, secondaryTextColor).apply { setPadding(dp(4), dp(8), dp(4), dp(8)) })
-        }
-        filter.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
-            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
-                renderReport(position)
-            }
-        }
-        renderReport(0)
         dialog.setContentView(outer)
         dialog.show()
         dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
@@ -1967,11 +2117,11 @@ class MainActivity : Activity() {
         else minutes.toString() + "min"
     }
 
-    private fun exportStatistics(routeId: String, period: Int, asPdf: Boolean) {
-        val data = buildStatisticsSummary(routeId, period)
+    private fun exportStatistics(routeId: String, startAt: Long, endExclusive: Long, asPdf: Boolean) {
+        val data = buildStatisticsSummary(routeId, startAt, endExclusive)
         val routeName = routes.firstOrNull { it.id == routeId }?.name ?: "Rota"
-        val periodNames = listOf("Últimos 7 dias", "Últimos 30 dias", "Últimos 90 dias", "Todo o histórico", "Desde último fechamento")
-        val periodName = periodNames.getOrElse(period.coerceIn(0, 4)) { "Período" }
+        val dateFormat = java.text.SimpleDateFormat("dd/MM/yyyy", Locale("pt", "BR"))
+        val periodName = dateFormat.format(Date(startAt)) + " a " + dateFormat.format(Date(endExclusive - 1L))
         fun decimal(value: Double, digits: Int = 1) =
             String.format(Locale("pt", "BR"), "%." + digits + "f", value)
         val days = data.optInt("days")
@@ -2327,6 +2477,7 @@ class MainActivity : Activity() {
                 prefs.edit().putString("base_name", name.text.toString().trim())
                     .putString("base_address", address.text.toString().trim())
                     .putFloat("base_lat", latitude.toFloat()).putFloat("base_lon", longitude.toFloat()).apply()
+                showConfiguredBaseOnLiveMap()
                 Toast.makeText(this, "Base cadastrada.", Toast.LENGTH_LONG).show()
             }.show()
     }
@@ -2435,6 +2586,51 @@ class MainActivity : Activity() {
         appendStatisticsRecord("stats_journey_closings", closing)
         prefs.edit().putString("daily_closings", history.toString()).remove(journeyKey)
             .remove("awaiting_base_return_route_id").apply()
+        // O map matching roda em segundo plano. O fechamento não fica bloqueado:
+        // o GPS original já foi salvo e só será substituído se a correspondência
+        // com a malha viária tiver cobertura e confiança suficientes.
+        if (journeyStartedAt > 0L && journeySamples.size >= 2) {
+            val routeIdForMatching = routeId
+            val closingTimeForMatching = now
+            val rawSampleCount = journeySamples.size
+            Thread({
+                val matched = JourneyMapMatcher.match(journeySamples)
+                if (matched != null) {
+                    val updatedHistory = runCatching {
+                        JSONArray(prefs.getString("daily_closings", "[]"))
+                    }.getOrDefault(JSONArray())
+                    for (index in 0 until updatedHistory.length()) {
+                        val item = updatedHistory.optJSONObject(index) ?: continue
+                        if (item.optString("routeId") != routeIdForMatching ||
+                            item.optLong("closedAt") != closingTimeForMatching) continue
+                        val matchedTrack = JSONArray()
+                        matched.segments.forEach { segment ->
+                            val storedSegment = JSONArray()
+                            segment.forEach { point ->
+                                storedSegment.put(JSONObject()
+                                    .put("lat", point.first)
+                                    .put("lon", point.second)
+                                    .put("accuracy", 5.0)
+                                    .put("time", 0L))
+                            }
+                            if (storedSegment.length() >= 2) matchedTrack.put(storedSegment)
+                        }
+                        item.put("distanceMeters", matched.distanceMeters)
+                            .put("journeyTrack", matchedTrack)
+                            .put("distanceSource", "osrm_map_matching")
+                            .put("mapMatchedSampleCount", matched.matchedSampleCount)
+                            .put("gpsSampleCount", rawSampleCount)
+                        prefs.edit().putString("daily_closings", updatedHistory.toString()).apply()
+                        runOnUiThread {
+                            if (selectedRouteId == routeIdForMatching) {
+                                nativeRouteMap?.setJourneyTrack(matched.segments)
+                            }
+                        }
+                        break
+                    }
+                }
+            }, "RotaFacil-MapMatching").start()
+        }
         stopGpsLearning()
         deliveries.clear()
         stopOrder.clear()
@@ -3466,31 +3662,34 @@ class MainActivity : Activity() {
                     }
                 }
 
-                val regionParent = IntArray(nodes.size) { it }
-                fun regionRoot(value: Int): Int {
-                    var root = value
-                    while (regionParent[root] != root) root = regionParent[root]
-                    var current = value
-                    while (regionParent[current] != current) {
-                        val next = regionParent[current]
-                        regionParent[current] = root
-                        current = next
-                    }
-                    return root
-                }
-                for (i in nodes.indices) for (j in i + 1 until nodes.size) {
-                    if (directMeters(nodes[i].point, nodes[j].point) <= 200.0) {
-                        val a = regionRoot(i)
-                        val b = regionRoot(j)
-                        if (a != b) regionParent[b] = a
+                // A divisão territorial usa a distância REAL pela malha viária.
+                // Isso evita agrupar pontos apenas porque parecem próximos em linha reta,
+                // mesmo quando uma divisória, mão única ou falta de acesso os separa.
+                val roadDistanceMatrix = Array(nodes.size + 2) { row ->
+                    DoubleArray(nodes.size + 2) { column ->
+                        distances.optJSONArray(row)?.optDouble(column, Double.NaN) ?: Double.NaN
                     }
                 }
+                val roadDurationMatrix = Array(nodes.size + 2) { row ->
+                    DoubleArray(nodes.size + 2) { column ->
+                        durations.optJSONArray(row)?.optDouble(column, Double.NaN) ?: Double.NaN
+                    }
+                }
+                val territorialSectors = TerritorialCoveragePlanner.buildSectors(
+                    stopCount = nodes.size,
+                    roadDistancesMeters = roadDistanceMatrix,
+                    roadDurationsSeconds = roadDurationMatrix
+                )
 
                 // Pontos de coleta mantêm o agrupamento com entregas próximas;
                 // cada um respeita seu próprio horário de liberação.
-                val regionOf = IntArray(nodes.size) { regionRoot(it) }
-                val initialRegion = nodes.indices.minByOrNull { directMeters(originPoint, nodes[it].point) }
-                    ?.let { regionOf[it] }
+                val regionOf = territorialSectors.sectorByStop
+                val nearestRoadStop = TerritorialCoveragePlanner.nearestReachableStop(
+                    roadDistanceMatrix[0], nodes.size
+                )
+                val initialRegion = nearestRoadStop?.let { regionOf[it] }
+                    ?: nodes.indices.minByOrNull { directMeters(originPoint, nodes[it].point) }
+                        ?.let { regionOf[it] }
 
                 // O perfil de tempo de atendimento é consultado repetidamente durante
                 // as avaliações 2-opt/Or-opt. Carrega cada endereço uma única vez
@@ -3691,7 +3890,13 @@ class MainActivity : Activity() {
                                 if (!lat.isFinite() || !lon.isFinite()) continue
                                 val current = String.format(Locale.US, "%.4f,%.4f", lon, lat)
                                 if (previous != null && previous != current) {
-                                    val segment = if (previous < current) previous + "|" + current else current + "|" + previous
+                                    // A aresta é direcional e vinculada ao nome da via.
+                                    // Percorrer a pista oposta ou o mesmo eixo em sentido
+                                    // contrário não é repetição automática nem desperdício.
+                                    val roadName = normalizeAddressPart(
+                                        steps.optJSONObject(stepIndex)?.optString("name").orEmpty()
+                                    )
+                                    val segment = roadName + "|" + previous + ">" + current
                                     segmentsForLeg.add(segment)
                                     if (!seen.add(segment)) repeated++
                                 }
@@ -4150,9 +4355,24 @@ class MainActivity : Activity() {
                                 elevation = 0f
                             }
                             // Endereço ocupa toda a primeira linha; os demais dados e ações permanecem abaixo.
+                            val guKeys = currentWeekGuAddressKeys(selectedRouteId.orEmpty())
+                            val firstAddressKey = deliveryAddressKey(first.address, first.number, first.cep)
                             val addressRow = LinearLayout(this).apply {
                                 orientation = LinearLayout.HORIZONTAL
                                 gravity = Gravity.CENTER_VERTICAL
+                            }
+                            if (firstAddressKey in guKeys) {
+                                addressRow.addView(TextView(this).apply {
+                                    text = "GU"; textSize = 9f; letterSpacing = 0.08f; gravity = Gravity.CENTER
+                                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                                    setTextColor(if (darkTheme) Color.rgb(255, 219, 112) else Color.rgb(120, 73, 12))
+                                    background = android.graphics.drawable.GradientDrawable().apply {
+                                        setColor(if (darkTheme) Color.rgb(57, 46, 25) else Color.rgb(255, 247, 222))
+                                        setStroke(dp(1), if (darkTheme) Color.rgb(220, 166, 54) else Color.rgb(166, 111, 24))
+                                        cornerRadius = dp(3).toFloat()
+                                    }
+                                    rotation = -6f
+                                }, LinearLayout.LayoutParams(dp(28), dp(22)).apply { rightMargin = dp(4) })
                             }
                             addressRow.addView(TextView(this).apply {
                                 text = (index + 1).toString()
