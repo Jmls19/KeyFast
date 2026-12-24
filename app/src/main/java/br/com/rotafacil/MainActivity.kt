@@ -1713,11 +1713,10 @@ class MainActivity : Activity() {
             day + "|" + row.optString("fixedStopId").ifBlank { row.optString("name") + "|" + row.optString("address") }
         }.distinct().size
 
-    private fun buildStatisticsSummary(routeId: String, period: Int): JSONObject {
+    private fun buildStatisticsSummary(routeId: String, startAt: Long, endExclusive: Long): JSONObject {
         ensureStatisticsHistory()
-        val spanDays = when (period) { 0 -> 7; 1 -> 30; 2 -> 90; else -> Int.MAX_VALUE }
-        val cutoff = if (period == 4) prefs.getLong("stats_counter_start_" + routeId, 0L)
-            else if (spanDays == Int.MAX_VALUE) 0L else System.currentTimeMillis() - spanDays.toLong() * 86400000L
+        val rangeStart = startAt
+        val rangeEnd = endExclusive.coerceAtLeast(rangeStart + 1L)
         fun read(key: String): List<JSONObject> {
             val raw = runCatching { JSONArray(prefs.getString(key, "[]") ?: "[]") }.getOrDefault(JSONArray())
             return (0 until raw.length()).mapNotNull { raw.optJSONObject(it) }.filter { it.optString("routeId") == routeId }
@@ -1725,13 +1724,13 @@ class MainActivity : Activity() {
         val closings = read("stats_journey_closings").filter {
             val started = it.optLong("journeyStartedAt", 0L)
             val closed = it.optLong("closedAt", 0L)
-            closed >= cutoff && started > 0L && closed > started
+            closed >= rangeStart && closed < rangeEnd && started > 0L && closed > started
         }.groupBy { it.optString("dayKey").ifBlank { statisticsDayKey(it.optLong("closedAt")) } }
             .values.mapNotNull { it.maxByOrNull { row -> row.optLong("closedAt") } }
         val workDays = closings.map { it.optString("dayKey").ifBlank { statisticsDayKey(it.optLong("closedAt")) } }.toSet()
         fun events(key: String): List<JSONObject> = read(key).filter { row ->
             val timestamp = row.optLong("confirmedAt", 0L)
-            timestamp >= cutoff && timestamp > 0L && statisticsDayKey(timestamp) in workDays
+            timestamp >= rangeStart && timestamp < rangeEnd && timestamp > 0L && statisticsDayKey(timestamp) in workDays
         }
         val deliveries = events("stats_delivery_events")
         val fixed = events("stats_fixed_events")
@@ -1811,16 +1810,51 @@ class MainActivity : Activity() {
             background = rounded(screenColor, 18)
         }
         outer.addView(label("Estatísticas • Rota " + routeName, 19f, primaryTextColor, true))
-        outer.addView(label("Período de análise", 12f, secondaryTextColor, true))
-        val filter = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
-                listOf("Últimos 7 dias", "Últimos 30 dias", "Últimos 90 dias", "Todo o histórico", "Desde último fechamento"))
+        outer.addView(label("Período personalizado", 12f, secondaryTextColor, true))
+        val startCalendar = java.util.Calendar.getInstance()
+        startCalendar.set(java.util.Calendar.HOUR_OF_DAY, 0)
+        startCalendar.set(java.util.Calendar.MINUTE, 0)
+        startCalendar.set(java.util.Calendar.SECOND, 0)
+        startCalendar.set(java.util.Calendar.MILLISECOND, 0)
+        val endCalendar = java.util.Calendar.getInstance()
+        endCalendar.set(java.util.Calendar.HOUR_OF_DAY, 0)
+        endCalendar.set(java.util.Calendar.MINUTE, 0)
+        endCalendar.set(java.util.Calendar.SECOND, 0)
+        endCalendar.set(java.util.Calendar.MILLISECOND, 0)
+        fun dateLabel(calendar: java.util.Calendar): String =
+            java.text.SimpleDateFormat("dd/MM/yyyy", Locale("pt", "BR")).format(calendar.time)
+        val dateActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val startButton = modernButton("De: " + dateLabel(startCalendar), {
+            android.app.DatePickerDialog(this, { _, year, month, day ->
+                startCalendar.set(year, month, day, 0, 0, 0)
+                startCalendar.set(java.util.Calendar.MILLISECOND, 0)
+                if (startCalendar.timeInMillis > endCalendar.timeInMillis) endCalendar.timeInMillis = startCalendar.timeInMillis
+                startButtonUpdate()
+                renderReport()
+            }, startCalendar.get(java.util.Calendar.YEAR), startCalendar.get(java.util.Calendar.MONTH),
+                startCalendar.get(java.util.Calendar.DAY_OF_MONTH)).show()
+        }, true)
+        val endButton = modernButton("Até: " + dateLabel(endCalendar), {
+            android.app.DatePickerDialog(this, { _, year, month, day ->
+                endCalendar.set(year, month, day, 0, 0, 0)
+                endCalendar.set(java.util.Calendar.MILLISECOND, 0)
+                if (endCalendar.timeInMillis < startCalendar.timeInMillis) startCalendar.timeInMillis = endCalendar.timeInMillis
+                startButtonUpdate()
+                renderReport()
+            }, endCalendar.get(java.util.Calendar.YEAR), endCalendar.get(java.util.Calendar.MONTH),
+                endCalendar.get(java.util.Calendar.DAY_OF_MONTH)).show()
+        })
+        fun startButtonUpdate() {
+            startButton.text = "De: " + dateLabel(startCalendar)
+            endButton.text = "Até: " + dateLabel(endCalendar)
         }
-        outer.addView(filter, LinearLayout.LayoutParams(-1, dp(44)))
+        dateActions.addView(startButton, LinearLayout.LayoutParams(0, dp(44), 1f).apply { rightMargin = dp(4) })
+        dateActions.addView(endButton, LinearLayout.LayoutParams(0, dp(44), 1f).apply { leftMargin = dp(4) })
+        outer.addView(dateActions)
         val exportActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        exportActions.addView(modernButton("Exportar PDF", { exportStatistics(routeId, filter.selectedItemPosition, true) }, true),
+        exportActions.addView(modernButton("Exportar PDF", { exportStatistics(routeId, startCalendar.timeInMillis, endCalendar.timeInMillis + 86400000L, true) }, true),
             LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(4) })
-        exportActions.addView(modernButton("Exportar CSV", { exportStatistics(routeId, filter.selectedItemPosition, false) }),
+        exportActions.addView(modernButton("Exportar CSV", { exportStatistics(routeId, startCalendar.timeInMillis, endCalendar.timeInMillis + 86400000L, false) }),
             LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(4) })
         outer.addView(exportActions)
 
@@ -1837,10 +1871,8 @@ class MainActivity : Activity() {
                 }.show()
         }, true), LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(4) })
         countActions.addView(modernButton("Limpar período", {
-            val selectedPeriod = filter.selectedItemPosition.coerceIn(0, 4)
-            val spanDays = when (selectedPeriod) { 0 -> 7; 1 -> 30; 2 -> 90; else -> Int.MAX_VALUE }
-            val cutoff = if (selectedPeriod == 4) prefs.getLong("stats_counter_start_" + routeId, 0L)
-                else if (spanDays == Int.MAX_VALUE) 0L else System.currentTimeMillis() - spanDays.toLong() * 86400000L
+            val rangeStart = startCalendar.timeInMillis
+            val rangeEnd = endCalendar.timeInMillis + 86400000L
             AnchoredAlertDialogBuilder(dialogContext()).setTitle("Limpar histórico estatístico")
                 .setMessage("Serão removidos somente os registros estatísticos da Rota " + routeName + " no período selecionado. Os históricos operacionais, cartões, endereços, coordenadas e dados usados pela roteirização não serão alterados.")
                 .setNegativeButton("Cancelar", null)
@@ -1856,7 +1888,7 @@ class MainActivity : Activity() {
                         val kept = JSONArray()
                         for (i in 0 until source.length()) {
                             val row = source.optJSONObject(i) ?: continue
-                            if (row.optString("routeId") != routeId || row.optLong(timeKey, 0L) < cutoff) kept.put(row)
+                            if (row.optString("routeId") != routeId || row.optLong(timeKey, 0L) !in rangeStart until rangeEnd) kept.put(row)
                         }
                         editor.putString(key, kept.toString())
                     }
@@ -1946,13 +1978,7 @@ class MainActivity : Activity() {
                 "Nenhuma jornada completa de Partida e Chegada encontrada neste período. Jornadas incompletas não entram nas médias.",
                 12f, secondaryTextColor).apply { setPadding(dp(4), dp(8), dp(4), dp(8)) })
         }
-        filter.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
-            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
-                renderReport(position)
-            }
-        }
-        renderReport(0)
+        renderReport()
         dialog.setContentView(outer)
         dialog.show()
         dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
@@ -1965,11 +1991,11 @@ class MainActivity : Activity() {
         else minutes.toString() + "min"
     }
 
-    private fun exportStatistics(routeId: String, period: Int, asPdf: Boolean) {
-        val data = buildStatisticsSummary(routeId, period)
+    private fun exportStatistics(routeId: String, startAt: Long, endExclusive: Long, asPdf: Boolean) {
+        val data = buildStatisticsSummary(routeId, startAt, endExclusive)
         val routeName = routes.firstOrNull { it.id == routeId }?.name ?: "Rota"
-        val periodNames = listOf("Últimos 7 dias", "Últimos 30 dias", "Últimos 90 dias", "Todo o histórico", "Desde último fechamento")
-        val periodName = periodNames.getOrElse(period.coerceIn(0, 4)) { "Período" }
+        val dateFormat = java.text.SimpleDateFormat("dd/MM/yyyy", Locale("pt", "BR"))
+        val periodName = dateFormat.format(Date(startAt)) + " a " + dateFormat.format(Date(endExclusive - 1L))
         fun decimal(value: Double, digits: Int = 1) =
             String.format(Locale("pt", "BR"), "%." + digits + "f", value)
         val days = data.optInt("days")
