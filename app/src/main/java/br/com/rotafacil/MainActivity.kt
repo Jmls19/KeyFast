@@ -2434,6 +2434,51 @@ class MainActivity : Activity() {
         appendStatisticsRecord("stats_journey_closings", closing)
         prefs.edit().putString("daily_closings", history.toString()).remove(journeyKey)
             .remove("awaiting_base_return_route_id").apply()
+        // O map matching roda em segundo plano. O fechamento não fica bloqueado:
+        // o GPS original já foi salvo e só será substituído se a correspondência
+        // com a malha viária tiver cobertura e confiança suficientes.
+        if (journeyStartedAt > 0L && journeySamples.size >= 2) {
+            val routeIdForMatching = routeId
+            val closingTimeForMatching = now
+            val rawSampleCount = journeySamples.size
+            Thread({
+                val matched = JourneyMapMatcher.match(journeySamples)
+                if (matched != null) {
+                    val updatedHistory = runCatching {
+                        JSONArray(prefs.getString("daily_closings", "[]"))
+                    }.getOrDefault(JSONArray())
+                    for (index in 0 until updatedHistory.length()) {
+                        val item = updatedHistory.optJSONObject(index) ?: continue
+                        if (item.optString("routeId") != routeIdForMatching ||
+                            item.optLong("closedAt") != closingTimeForMatching) continue
+                        val matchedTrack = JSONArray()
+                        matched.segments.forEach { segment ->
+                            val storedSegment = JSONArray()
+                            segment.forEach { point ->
+                                storedSegment.put(JSONObject()
+                                    .put("lat", point.first)
+                                    .put("lon", point.second)
+                                    .put("accuracy", 5.0)
+                                    .put("time", 0L))
+                            }
+                            if (storedSegment.length() >= 2) matchedTrack.put(storedSegment)
+                        }
+                        item.put("distanceMeters", matched.distanceMeters)
+                            .put("journeyTrack", matchedTrack)
+                            .put("distanceSource", "osrm_map_matching")
+                            .put("mapMatchedSampleCount", matched.matchedSampleCount)
+                            .put("gpsSampleCount", rawSampleCount)
+                        prefs.edit().putString("daily_closings", updatedHistory.toString()).apply()
+                        runOnUiThread {
+                            if (selectedRouteId == routeIdForMatching) {
+                                nativeRouteMap?.setJourneyTrack(matched.segments)
+                            }
+                        }
+                        break
+                    }
+                }
+            }, "RotaFacil-MapMatching").start()
+        }
         stopGpsLearning()
         deliveries.clear()
         stopOrder.clear()
