@@ -1810,7 +1810,7 @@ class MainActivity : Activity() {
             background = rounded(screenColor, 18)
         }
         outer.addView(label("Estatísticas • Rota " + routeName, 19f, primaryTextColor, true))
-        outer.addView(label("Período personalizado", 12f, secondaryTextColor, true))
+        outer.addView(label("Período", 12f, secondaryTextColor, true))
         val startCalendar = java.util.Calendar.getInstance()
         startCalendar.set(java.util.Calendar.HOUR_OF_DAY, 0)
         startCalendar.set(java.util.Calendar.MINUTE, 0)
