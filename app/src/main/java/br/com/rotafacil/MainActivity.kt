@@ -1873,19 +1873,36 @@ class MainActivity : Activity() {
             })
         }
         fun metric(title: String, total: String, average: String) {
-            val line = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(9), dp(8), dp(9), dp(8))
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(10), dp(8), dp(10), dp(8))
                 background = rounded(cardColor, 9)
             }
-            line.addView(label(title, 12f, primaryTextColor, true),
-                LinearLayout.LayoutParams(0, -2, 1.35f))
-            line.addView(label(total, 12f, primaryTextColor, true).apply { gravity = Gravity.END },
-                LinearLayout.LayoutParams(0, -2, 0.8f))
-            line.addView(label(average, 11f, secondaryTextColor).apply { gravity = Gravity.END },
-                LinearLayout.LayoutParams(0, -2, 0.8f))
-            report.addView(line, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(3) })
+            card.addView(label(title, 12f, primaryTextColor, true))
+            val values = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(6), 0, 0)
+            }
+            val totalColumn = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(label("TOTAL", 10f, secondaryTextColor, true))
+                addView(label(total, 13f, primaryTextColor, true).apply {
+                    setPadding(0, dp(2), 0, 0)
+                })
+            }
+            val averageColumn = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(label("MÉDIA", 10f, secondaryTextColor, true))
+                addView(label(average, 13f, primaryTextColor, true).apply {
+                    setPadding(0, dp(2), 0, 0)
+                })
+            }
+            values.addView(totalColumn, LinearLayout.LayoutParams(0, -2, 1f))
+            values.addView(averageColumn, LinearLayout.LayoutParams(0, -2, 1f))
+            card.addView(values)
+            report.addView(card, LinearLayout.LayoutParams(-1, -2).apply {
+                bottomMargin = dp(4)
+            })
         }
         fun highlightRow(leftTitle: String, leftValue: String, rightTitle: String, rightValue: String) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
