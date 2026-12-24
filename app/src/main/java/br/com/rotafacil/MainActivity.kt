@@ -1713,6 +1713,40 @@ class MainActivity : Activity() {
             day + "|" + row.optString("fixedStopId").ifBlank { row.optString("name") + "|" + row.optString("address") }
         }.distinct().size
 
+
+    private fun guPointSummaries(routeId: String, startAt: Long, endExclusive: Long): List<JSONObject> {
+        ensureStatisticsHistory()
+        val raw = JSONArray(prefs.getString("stats_delivery_events", "[]") ?: "[]")
+        val rows = (0 until raw.length()).mapNotNull { raw.optJSONObject(it) }.filter {
+            it.optString("routeId") == routeId && it.optLong("confirmedAt", 0L) in startAt until endExclusive &&
+                it.optLong("confirmedAt", 0L) > 0L && it.optString("address").isNotBlank()
+        }
+        val calendar = java.util.Calendar.getInstance()
+        val groups = rows.groupBy { row ->
+            calendar.timeInMillis = row.optLong("confirmedAt")
+            calendar.set(java.util.Calendar.DAY_OF_WEEK, java.util.Calendar.MONDAY)
+            calendar.set(java.util.Calendar.HOUR_OF_DAY, 0); calendar.set(java.util.Calendar.MINUTE, 0)
+            calendar.set(java.util.Calendar.SECOND, 0); calendar.set(java.util.Calendar.MILLISECOND, 0)
+            calendar.timeInMillis.toString() + "|" + deliveryAddressKey(row.optString("address"), row.optString("number"), row.optString("cep"))
+        }
+        return groups.mapNotNull { (groupKey, visits) ->
+            val daysVisited = visits.map { it.optString("dayKey").ifBlank { statisticsDayKey(it.optLong("confirmedAt")) } }.distinct().size
+            if (daysVisited < 3 || visits.size <= 30) return@mapNotNull null
+            val first = visits.first()
+            JSONObject().put("key", groupKey.substringAfter("|")).put("address", first.optString("address"))
+                .put("number", first.optString("number")).put("objects", visits.size).put("visits", daysVisited)
+        }.sortedWith(compareByDescending<JSONObject> { it.optInt("objects") }.thenByDescending { it.optInt("visits") })
+    }
+
+    private fun currentWeekGuAddressKeys(routeId: String): Set<String> {
+        val week = java.util.Calendar.getInstance()
+        week.set(java.util.Calendar.DAY_OF_WEEK, java.util.Calendar.MONDAY)
+        week.set(java.util.Calendar.HOUR_OF_DAY, 0); week.set(java.util.Calendar.MINUTE, 0)
+        week.set(java.util.Calendar.SECOND, 0); week.set(java.util.Calendar.MILLISECOND, 0)
+        val start = week.timeInMillis
+        return guPointSummaries(routeId, start, start + 7L * 24L * 60L * 60L * 1000L).map { it.optString("key") }.toSet()
+    }
+
     private fun buildStatisticsSummary(routeId: String, startAt: Long, endExclusive: Long): JSONObject {
         ensureStatisticsHistory()
         val rangeStart = startAt
@@ -1999,78 +2033,70 @@ class MainActivity : Activity() {
                 }.show()
         }), LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(6) })
 
+
+        var showAllGuPoints = false
         renderReport = {
             report.removeAllViews()
-            val data = buildStatisticsSummary(routeId, startCalendar.timeInMillis,
-                endCalendar.timeInMillis + 86400000L)
+            val data = buildStatisticsSummary(routeId, startCalendar.timeInMillis, endCalendar.timeInMillis + 86400000L)
             val days = data.optInt("days")
             val totalMinutes = data.optLong("totalMinutes")
             val totalHours = totalMinutes / 60.0
             val delivered = data.optInt("delivered")
             val totalObjects = data.optInt("totalObjects")
+            val notDelivered = data.optInt("notDelivered")
             val stops = data.optInt("stops")
             val totalKm = data.optDouble("totalMeters") / 1000.0
-            val distanceDays = data.optInt("distanceDays")
             val efficiency = data.optDouble("efficiency")
             val objectsPerHour = if (totalHours > 0.0) totalObjects / totalHours else 0.0
-            val deliveredPerHour = if (totalHours > 0.0) delivered / totalHours else 0.0
-            val stopsPerDay = if (days > 0) stops.toDouble() / days else 0.0
-            val minutesPerStop = if (stops > 0) totalMinutes.toDouble() / stops else 0.0
-            val kmPerDistanceDay = if (distanceDays > 0) totalKm / distanceDays else 0.0
+            val stopsPerHour = if (totalHours > 0.0) stops / totalHours else 0.0
+            val kmPerDelivered = if (delivered > 0) totalKm / delivered else 0.0
+            val collectedObjects = data.optInt("fixedObjects") + data.optInt("casualObjects")
+            val collectionPoints = data.optInt("fixedPoints")
+            val avg = { value: Double -> if (days > 0) fmt(value / days) + "/dia" else "—" }
 
-            highlightRow("Objetos processados", totalObjects.toString(),
-                "Entregas realizadas", delivered.toString())
-            highlightRow("Eficiência de entrega", fmt(efficiency) + "%",
-                "Dias trabalhados", days.toString())
-
-            section("JORNADA")
-            metric("Tempo total", durationText(totalMinutes),
-                if (days > 0) durationText(data.optDouble("averageMinutes").toLong()) + "/dia" else "—")
-            metric("Quilometragem registrada",
-                if (totalKm > 0.0) fmt(totalKm) + " km" else "—",
-                if (distanceDays > 0) fmt(kmPerDistanceDay) + " km/dia medido" else "—")
-            metric("Dias com quilometragem", distanceDays.toString(), "De " + days + " dias")
-
-            section("ENTREGAS E PRODUTIVIDADE")
-            metric("Entregues", delivered.toString(),
-                if (days > 0) fmt(data.optDouble("averageDelivered")) + "/dia" else "—")
-            metric("Não entregues", data.optInt("notDelivered").toString(),
-                if (days > 0) fmt(data.optDouble("averageNotDelivered")) + "/dia" else "—")
-            metric("Pontos de parada", stops.toString(),
-                if (days > 0) fmt(stopsPerDay) + "/dia" else "—")
-            metric("Objetos por hora de jornada", fmt(objectsPerHour),
-                "Entregues/h: " + fmt(deliveredPerHour))
-            metric("Tempo médio por parada",
-                if (minutesPerStop > 0.0) durationText(minutesPerStop.toLong()) else "—",
-                "Média do período")
-            metric("Objetos por ponto", fmt(data.optDouble("objectsPerPoint"), 2),
-                "Média global")
+            section("INDICADORES PRINCIPAIS")
+            metric("Objetos processados", totalObjects.toString(), avg(totalObjects.toDouble()))
+            metric("Objetos entregues", delivered.toString(), avg(delivered.toDouble()))
+            metric("Objetos não entregues", notDelivered.toString(), avg(notDelivered.toDouble()))
+            metric("Taxa de sucesso", fmt(efficiency) + "%", if (days > 0) fmt(efficiency) + "% no período" else "—")
+            metric("Total de paradas", stops.toString(), avg(stops.toDouble()))
+            metric("Tempo de jornada", durationText(totalMinutes), if (days > 0) durationText(data.optDouble("averageMinutes").toLong()) + "/dia" else "—")
+            metric("Distância percorrida", if (totalKm > 0.0) fmt(totalKm) + " km" else "—", if (days > 0) fmt(data.optDouble("averageMeters") / 1000.0) + " km/dia" else "—")
+            metric("Produtividade", fmt(objectsPerHour) + " objetos/h", if (days > 0) fmt(totalObjects.toDouble() / days) + " objetos/dia" else "—")
+            metric("Ritmo de atendimento", fmt(stopsPerHour) + " paradas/h", if (days > 0) fmt(stops.toDouble() / days) + " paradas/dia" else "—")
+            metric("Aproveitamento da distância", if (delivered > 0) fmt(kmPerDelivered, 3) + " km/objeto" else "—", if (delivered > 0) fmt(kmPerDelivered, 3) + " km/objeto" else "—")
 
             section("COLETAS E OPERAÇÕES")
-            metric("Objetos em pontos de coleta", data.optInt("fixedObjects").toString(),
-                if (days > 0) fmt(data.optDouble("averageFixedObjects")) + "/dia" else "—")
-            metric("Pontos de coleta visitados", data.optInt("fixedPoints").toString(),
-                if (days > 0) fmt(data.optDouble("averageFixedPoints")) + "/dia" else "—")
-            metric("Malotes entregues", data.optInt("mailbagsDelivered").toString(),
-                if (days > 0) fmt(data.optDouble("averageMailbagsDelivered")) + "/dia" else "—")
-            metric("Malotes coletados", data.optInt("mailbagsCollected").toString(),
-                if (days > 0) fmt(data.optDouble("averageMailbagsCollected")) + "/dia" else "—")
-            metric("Logística reversa", data.optInt("reverseObjects").toString(),
-                if (days > 0) fmt(data.optDouble("averageReverseObjects")) + "/dia" else "—")
-            metric("Objetos simples", data.optInt("simpleObjects").toString(),
-                if (days > 0) fmt(data.optDouble("averageSimpleObjects")) + "/dia" else "—")
+            metric("Malotes coletados", data.optInt("mailbagsCollected").toString(), if (days > 0) fmt(data.optDouble("averageMailbagsCollected")) + "/dia" else "—")
+            metric("Malotes entregues", data.optInt("mailbagsDelivered").toString(), if (days > 0) fmt(data.optDouble("averageMailbagsDelivered")) + "/dia" else "—")
+            metric("Objetos de logística reversa", data.optInt("reverseObjects").toString(), if (days > 0) fmt(data.optDouble("averageReverseObjects")) + "/dia" else "—")
+            metric("Objetos de coleta", collectedObjects.toString(), if (days > 0) fmt(collectedObjects.toDouble() / days) + "/dia" else "—")
+            metric("Pontos de coleta", collectionPoints.toString(), if (days > 0) fmt(data.optDouble("averageFixedPoints")) + "/dia" else "—")
 
+            section("PONTOS DE INTERESSE GU")
+            val guPoints = guPointSummaries(routeId, startCalendar.timeInMillis, endCalendar.timeInMillis + 86400000L)
+            if (guPoints.isEmpty()) {
+                report.addView(label("Nenhum endereço atingiu os critérios GU neste período.", 12f, secondaryTextColor))
+            } else {
+                val visiblePoints = if (showAllGuPoints) guPoints else guPoints.take(5)
+                visiblePoints.forEach { point ->
+                    val pointLabel = listOf(point.optString("address"), point.optString("number")).filter { it.isNotBlank() }.joinToString(", ")
+                    report.addView(label("GU  •  " + pointLabel, 12f, primaryTextColor, true).apply {
+                        setPadding(dp(8), dp(7), dp(8), dp(7)); background = rounded(cardColor, 8)
+                    }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(3) })
+                }
+                if (guPoints.size > 5) {
+                    report.addView(modernButton(if (showAllGuPoints) "Mostrar menos" else "Ver todos (" + guPoints.size + ")",
+                        { showAllGuPoints = !showAllGuPoints; renderReport() }, true),
+                        LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(2) })
+                }
+            }
             if (days == 0) {
-                report.addView(label(
-                    "Nenhuma jornada completa de Partida e Chegada foi encontrada neste período. As médias e os indicadores por hora dependem dessas jornadas concluídas.",
-                    12f, secondaryTextColor).apply {
+                report.addView(label("Nenhuma jornada completa de Partida e Chegada foi encontrada neste período. As médias e os indicadores por hora dependem dessas jornadas concluídas.", 12f, secondaryTextColor).apply {
                     setPadding(dp(4), dp(10), dp(4), dp(8))
                 })
-            } else if (distanceDays < days) {
-                report.addView(label(
-                    "A quilometragem considera somente os dias com registro de distância válido (" +
-                        distanceDays + " de " + days + ").",
-                    11f, secondaryTextColor).apply {
+            } else if (data.optInt("distanceDays") < days) {
+                report.addView(label("A quilometragem considera somente os dias com registro de distância válido (" + data.optInt("distanceDays") + " de " + days + ").", 11f, secondaryTextColor).apply {
                     setPadding(dp(4), dp(8), dp(4), dp(8))
                 })
             }
@@ -4329,9 +4355,24 @@ class MainActivity : Activity() {
                                 elevation = 0f
                             }
                             // Endereço ocupa toda a primeira linha; os demais dados e ações permanecem abaixo.
+                            val guKeys = currentWeekGuAddressKeys(selectedRouteId.orEmpty())
+                            val firstAddressKey = deliveryAddressKey(first.address, first.number, first.cep)
                             val addressRow = LinearLayout(this).apply {
                                 orientation = LinearLayout.HORIZONTAL
                                 gravity = Gravity.CENTER_VERTICAL
+                            }
+                            if (firstAddressKey in guKeys) {
+                                addressRow.addView(TextView(this).apply {
+                                    text = "GU"; textSize = 9f; letterSpacing = 0.08f; gravity = Gravity.CENTER
+                                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                                    setTextColor(if (darkTheme) Color.rgb(255, 219, 112) else Color.rgb(120, 73, 12))
+                                    background = android.graphics.drawable.GradientDrawable().apply {
+                                        setColor(if (darkTheme) Color.rgb(57, 46, 25) else Color.rgb(255, 247, 222))
+                                        setStroke(dp(1), if (darkTheme) Color.rgb(220, 166, 54) else Color.rgb(166, 111, 24))
+                                        cornerRadius = dp(3).toFloat()
+                                    }
+                                    rotation = -6f
+                                }, LinearLayout.LayoutParams(dp(28), dp(22)).apply { rightMargin = dp(4) })
                             }
                             addressRow.addView(TextView(this).apply {
                                 text = (index + 1).toString()
