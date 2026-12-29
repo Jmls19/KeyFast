@@ -1004,12 +1004,8 @@ class MainActivity : Activity() {
                 prefs.edit().putString("external_navigation_package", packageName)
                     .putBoolean("external_navigation_mode", true).apply()
                 render()
-                packageManager.getLaunchIntentForPackage(packageName)?.let { launch ->
-                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
-                    runCatching { startActivity(launch) }.onFailure {
-                        Toast.makeText(this, "Se o Android não abrir em tela dividida, use o seletor de janelas recentes.", Toast.LENGTH_LONG).show()
-                    }
-                }
+                prefs.edit().remove("last_external_destination_key").apply()
+                markFirstPendingDestination()
             }.setNegativeButton("Cancelar", null).show()
     }
 
@@ -4494,6 +4490,7 @@ class MainActivity : Activity() {
         }
         // Ações de navegação foram movidas para a barra inferior fixa.
         refreshNativeMapMarkers(visibleRouteEntries)
+        markFirstPendingDestination()
     }
 
     private fun refreshNativeMapMarkers(entries: List<Pair<Int, Any>>) {
