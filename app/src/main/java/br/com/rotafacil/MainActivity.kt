@@ -387,6 +387,7 @@ class MainActivity : Activity() {
         loadSavedStopCoordinates()
         loadData()
         saveData()
+        prefs.edit().remove("last_external_destination_key").apply()
         val gpsFilter = android.content.IntentFilter("br.com.rotafacil.GPS_LOCATION_UPDATED")
         if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(liveGpsReceiver, gpsFilter, Context.RECEIVER_NOT_EXPORTED)
         else @Suppress("DEPRECATION") registerReceiver(liveGpsReceiver, gpsFilter)
@@ -2076,7 +2077,6 @@ class MainActivity : Activity() {
         val rows = listOf(
             Triple("Dias trabalhados", data.optInt("days").toString(), "—"),
             Triple("Tempo trabalhado", durationText(data.optLong("totalMinutes")), if (days > 0) durationText(data.optDouble("averageMinutes").toLong()) else "—"),
-            Triple("Quilometragem", if (distanceKm > 0.0) decimal(distanceKm) + " km" else "—", if (days > 0 && averageKm > 0.0) decimal(averageKm) + " km" else "—"),
             Triple("Objetos", data.optInt("totalObjects").toString(), if (days > 0) decimal(data.optDouble("averageObjects")) else "—"),
             Triple("Entregues", data.optInt("delivered").toString(), if (days > 0) decimal(data.optDouble("averageDelivered")) else "—"),
             Triple("Não entregues", data.optInt("notDelivered").toString(), if (days > 0) decimal(data.optDouble("averageNotDelivered")) else "—"),
