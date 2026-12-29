@@ -680,16 +680,6 @@ class MainActivity : Activity() {
         val pendingStops = deliveries.filter { !it.completed }
             .groupBy { listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|") }.size +
             fixedStops.count { it.routeId == selectedRouteId && !isFixedStopConfirmed(it) && !isFixedStopExcludedToday(it) }
-        val statsTile = LinearLayout(this@MainActivity).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; isClickable = true; isFocusable = true
-            background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.rgb(54,91,145), Color.rgb(12,31,65), navy)).apply { cornerRadius = dp(13).toFloat(); setStroke(dp(1), Color.rgb(38, 91, 155)) }
-            elevation = 0f; translationZ = 0f
-            foreground = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Color.argb(65,255,255,255)), null, rounded(Color.WHITE,13))
-            setOnClickListener { showReportsDialog() }
-            addView(raisedGlyph("▥"), LinearLayout.LayoutParams(-1, dp(20)))
-            addView(TextView(this@MainActivity).apply { text="Estatísticas"; textSize=9f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false; setTypeface(typeface, android.graphics.Typeface.BOLD) })
-        }
-        addView(statsTile, LinearLayout.LayoutParams(0, -1, 1f))
         val settingsTile = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; isClickable = true; isFocusable = true
             background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.rgb(54,91,145), Color.rgb(12,31,65), navy)).apply { cornerRadius = dp(13).toFloat(); setStroke(dp(1), Color.argb(175,210,229,255)) }
@@ -909,7 +899,7 @@ class MainActivity : Activity() {
         }
         val intent = Intent(Intent.ACTION_VIEW, uri).apply {
             setPackage(packageName)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { startActivity(intent) }.onFailure {
             Toast.makeText(this, "Não consegui abrir o destino no navegador escolhido.", Toast.LENGTH_LONG).show()
@@ -970,7 +960,7 @@ class MainActivity : Activity() {
         }
         val intent = Intent(Intent.ACTION_VIEW, uri).apply {
             setPackage(packageName)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { startActivity(intent) }.onFailure {
             Toast.makeText(this, "Não consegui abrir o navegador escolhido. Verifique se ele está instalado.", Toast.LENGTH_LONG).show()
@@ -4103,14 +4093,6 @@ class MainActivity : Activity() {
         }
         fixedHeader.addView(headerMain, LinearLayout.LayoutParams(-1, dp(38)).apply { bottomMargin = dp(3) })
 
-        fixedHeader.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(dp(3), dp(2), dp(3), dp(2))
-            val collectButton = modernButton("COLETAS", { showQuickOperationMenu(true) }, true)
-            addView(collectButton, LinearLayout.LayoutParams(0, dp(32), 1f).apply { rightMargin = dp(4) })
-            addView(modernButton("ENTREGA+", { showQuickOperationMenu(false) }, true), LinearLayout.LayoutParams(0, dp(32), 1f).apply { leftMargin = dp(4) })
-        }, LinearLayout.LayoutParams(-1, dp(36)).apply { bottomMargin = dp(2) })
         // A borda superior de menus, diálogos e janelas fica alinhada ao topo
         // da palavra ROTA; a borda esquerda continua alinhada ao fim de FÁCIL.
 
