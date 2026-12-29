@@ -619,65 +619,12 @@ class MainActivity : Activity() {
     }
 
     private fun updateLiveMap(routeId: String?) {
-        showConfiguredBaseOnLiveMap()
-        val id = routeId ?: return
-        updateJourneyTrackOnMap(id)
-        val location = latestFreshRouteLocation(id, 20000L) ?: return
-        runOnUiThread {
-            nativeRouteMap?.updateVehicle(
-                location.latitude,
-                location.longitude,
-                if (location.hasAccuracy()) location.accuracy else 20f,
-                if (android.os.Build.VERSION.SDK_INT >= 26 && location.hasBearing()) location.bearing else null,
-                if (android.os.Build.VERSION.SDK_INT >= 26 && location.hasSpeed()) location.speed else null
-            )
-        }
+        // A localização continua sendo acompanhada pelo serviço GPS.
+        // O mapa e o desenho do percurso pertencem ao navegador externo.
     }
 
-    /**
-     * Mostra o rastro GPS da jornada atual ou, após a Chegada, o último percurso
-     * concluído da rota selecionada. O desenho usa somente pontos efetivamente registrados.
-     */
     private fun updateJourneyTrackOnMap(routeId: String) {
-        val startedAt = prefs.getLong("journey_started_" + routeId, 0L)
-        if (startedAt > 0L) {
-            val gpsHistory = runCatching {
-                JSONArray(prefs.getString("gps_observations", "[]"))
-            }.getOrDefault(JSONArray())
-            val samples = (0 until gpsHistory.length()).mapNotNull { gpsHistory.optJSONObject(it) }
-                .filter { it.optString("routeId") == routeId && it.optLong("time") in startedAt..System.currentTimeMillis() }
-                .map { row ->
-                    JourneyGpsSample(
-                        row.optDouble("lat", Double.NaN),
-                        row.optDouble("lon", Double.NaN),
-                        row.optDouble("accuracy", Double.NaN),
-                        row.optLong("time")
-                    )
-                }
-            val result = JourneyDistance.analyze(samples)
-            nativeRouteMap?.setJourneyTrack(result.segments.map { segment ->
-                segment.map { it.latitude to it.longitude }
-            })
-            return
-        }
-
-        val closings = runCatching {
-            JSONArray(prefs.getString("daily_closings", "[]"))
-        }.getOrDefault(JSONArray())
-        val lastClosing = (0 until closings.length()).mapNotNull { closings.optJSONObject(it) }
-            .lastOrNull { it.optString("routeId") == routeId && it.optJSONArray("journeyTrack") != null }
-        val storedSegments = lastClosing?.optJSONArray("journeyTrack") ?: JSONArray()
-        val segments = (0 until storedSegments.length()).mapNotNull segmentLoop@ { segmentIndex ->
-            val storedSegment = storedSegments.optJSONArray(segmentIndex) ?: return@segmentLoop null
-            val points = (0 until storedSegment.length()).mapNotNull pointLoop@ { pointIndex ->
-                val point = storedSegment.optJSONObject(pointIndex) ?: return@pointLoop null
-                val lat = point.optDouble("lat", Double.NaN)
-                val lon = point.optDouble("lon", Double.NaN)
-                if (lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0) lat to lon else null
-            }
-            points.takeIf { it.size >= 2 }
-        }
-        nativeRouteMap?.setJourneyTrack(segments)
+        // Quilometragem e reconstrução do trajeto não fazem mais parte do app.
     }
 
     private fun createBottomNavigation(): View = LinearLayout(this).apply {
@@ -2539,39 +2486,14 @@ class MainActivity : Activity() {
             .count { it.optString("routeId") == routeId && it.optString("dayKey") == fixedStopDayKey() }
         val journeyKey = "journey_started_" + routeId
         val journeyStartedAt = prefs.getLong(journeyKey, 0L)
-        val gpsHistory = JSONArray(prefs.getString("gps_observations", "[]"))
-        val journeySamples = (0 until gpsHistory.length()).mapNotNull { gpsHistory.optJSONObject(it) }
-            .filter { it.optString("routeId") == routeId && it.optLong("time") in journeyStartedAt..now }
-            .map { row ->
-                JourneyGpsSample(row.optDouble("lat", Double.NaN), row.optDouble("lon", Double.NaN),
-                    row.optDouble("accuracy", Double.NaN), row.optLong("time"))
-            }
-        val journeyAnalysis = if (journeyStartedAt > 0L) {
-            JourneyDistance.analyze(journeySamples)
-        } else {
-            JourneyDistanceResult(0.0, emptyList())
-        }
-        val journeyTrack = JSONArray()
-        journeyAnalysis.segments.forEach { segment ->
-            val storedSegment = JSONArray()
-            segment.forEach { sample ->
-                storedSegment.put(JSONObject()
-                    .put("lat", sample.latitude)
-                    .put("lon", sample.longitude)
-                    .put("accuracy", sample.accuracyMeters)
-                    .put("time", sample.timeMillis))
-            }
-            journeyTrack.put(storedSegment)
-        }
-        val journeyMeters = journeyAnalysis.distanceMeters
+        // O histórico GPS continua disponível para aprendizagem de endereços,
+        // mas não calculamos quilometragem nem reconstruímos o percurso da jornada.
         val baseConfigured = prefs.contains("base_lat") && prefs.contains("base_lon")
         val history = JSONArray(prefs.getString("daily_closings", "[]"))
         val closing = JSONObject().put("routeId", routeId).put("routeName", routeName)
             .put("dayKey", fixedStopDayKey()).put("loadId", currentDailyLoadId())
             .put("closedAt", now).put("journeyStartedAt", journeyStartedAt)
-            .put("distanceMeters", journeyMeters).put("gpsSampleCount", journeySamples.size)
-            .put("journeyTrack", journeyTrack)
-            .put("baseConfigured", baseConfigured).put("distanceComplete", baseConfigured).put("quickOperationCount", todayQuick.size)
+            .put("baseConfigured", baseConfigured).put("quickOperationCount", todayQuick.size)
             .put("deliveryCount", (0 until JSONArray(prefs.getString("delivery_confirmations", "[]")).length()).count { i -> JSONArray(prefs.getString("delivery_confirmations", "[]")).optJSONObject(i)?.let { it.optString("routeId") == routeId && it.optString("dayKey") == fixedStopDayKey() && it.optString("outcome") == "delivered" } == true })
             .put("notDeliveredCount", (0 until JSONArray(prefs.getString("delivery_confirmations", "[]")).length()).count { i -> JSONArray(prefs.getString("delivery_confirmations", "[]")).optJSONObject(i)?.let { it.optString("routeId") == routeId && it.optString("dayKey") == fixedStopDayKey() && it.optString("outcome") == "not_delivered" } == true })
             .put("fixedCollectionVisits", fixedCount)
@@ -2585,51 +2507,6 @@ class MainActivity : Activity() {
         appendStatisticsRecord("stats_journey_closings", closing)
         prefs.edit().putString("daily_closings", history.toString()).remove(journeyKey)
             .remove("awaiting_base_return_route_id").apply()
-        // O map matching roda em segundo plano. O fechamento não fica bloqueado:
-        // o GPS original já foi salvo e só será substituído se a correspondência
-        // com a malha viária tiver cobertura e confiança suficientes.
-        if (journeyStartedAt > 0L && journeySamples.size >= 2) {
-            val routeIdForMatching = routeId
-            val closingTimeForMatching = now
-            val rawSampleCount = journeySamples.size
-            Thread({
-                val matched = JourneyMapMatcher.match(journeySamples)
-                if (matched != null) {
-                    val updatedHistory = runCatching {
-                        JSONArray(prefs.getString("daily_closings", "[]"))
-                    }.getOrDefault(JSONArray())
-                    for (index in 0 until updatedHistory.length()) {
-                        val item = updatedHistory.optJSONObject(index) ?: continue
-                        if (item.optString("routeId") != routeIdForMatching ||
-                            item.optLong("closedAt") != closingTimeForMatching) continue
-                        val matchedTrack = JSONArray()
-                        matched.segments.forEach { segment ->
-                            val storedSegment = JSONArray()
-                            segment.forEach { point ->
-                                storedSegment.put(JSONObject()
-                                    .put("lat", point.first)
-                                    .put("lon", point.second)
-                                    .put("accuracy", 5.0)
-                                    .put("time", 0L))
-                            }
-                            if (storedSegment.length() >= 2) matchedTrack.put(storedSegment)
-                        }
-                        item.put("distanceMeters", matched.distanceMeters)
-                            .put("journeyTrack", matchedTrack)
-                            .put("distanceSource", "osrm_map_matching")
-                            .put("mapMatchedSampleCount", matched.matchedSampleCount)
-                            .put("gpsSampleCount", rawSampleCount)
-                        prefs.edit().putString("daily_closings", updatedHistory.toString()).apply()
-                        runOnUiThread {
-                            if (selectedRouteId == routeIdForMatching) {
-                                nativeRouteMap?.setJourneyTrack(matched.segments)
-                            }
-                        }
-                        break
-                    }
-                }
-            }, "RotaFacil-MapMatching").start()
-        }
         stopGpsLearning()
         deliveries.clear()
         stopOrder.clear()
@@ -2702,7 +2579,6 @@ class MainActivity : Activity() {
             append("Partida: ").append(if (start > 0L) fmt.format(Date(start)) else "não registrada")
             append("\nChegada: ").append(if (end > 0L) fmt.format(Date(end)) else "não registrada")
             append("\nDuração: ").append(duration)
-            append("\nQuilometragem: ").append(String.format(Locale("pt", "BR"), "%.1f km", closing.optDouble("distanceMeters", 0.0) / 1000.0))
             append("\nEntregas: ").append(closing.optInt("deliveryCount", 0))
             append("\nNão entregues: ").append(closing.optInt("notDeliveredCount", 0))
             append("\nVisitas a pontos de coleta: ").append(closing.optInt("fixedCollectionVisits", 0))
