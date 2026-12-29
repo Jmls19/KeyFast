@@ -387,6 +387,7 @@ class MainActivity : Activity() {
         loadSavedStopCoordinates()
         loadData()
         saveData()
+        prefs.edit().remove("last_external_destination_key").apply()
         val gpsFilter = android.content.IntentFilter("br.com.rotafacil.GPS_LOCATION_UPDATED")
         if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(liveGpsReceiver, gpsFilter, Context.RECEIVER_NOT_EXPORTED)
         else @Suppress("DEPRECATION") registerReceiver(liveGpsReceiver, gpsFilter)
@@ -603,15 +604,11 @@ class MainActivity : Activity() {
     }
 
     private fun createLiveMapView(): View {
-        val map = nativeRouteMap ?: NativeRouteMap(
-            this,
-            null,
-            { latitude, longitude -> handleNativeMapTap(latitude, longitude) },
-            { centerMapOnCurrentLocation() }
-        ).also { nativeRouteMap = it }
-        showConfiguredBaseOnLiveMap()
-        (map.container.parent as? android.view.ViewGroup)?.removeView(map.container)
-        return map.container
+        // Área reservada para a janela PiP do Waze/Google Maps.
+        return FrameLayout(this).apply {
+            setBackgroundColor(Color.rgb(9, 20, 39))
+            contentDescription = "Área reservada para o navegador em janela PiP"
+        }
     }
 
     private fun showConfiguredBaseOnLiveMap() {
@@ -623,65 +620,12 @@ class MainActivity : Activity() {
     }
 
     private fun updateLiveMap(routeId: String?) {
-        showConfiguredBaseOnLiveMap()
-        val id = routeId ?: return
-        updateJourneyTrackOnMap(id)
-        val location = latestFreshRouteLocation(id, 20000L) ?: return
-        runOnUiThread {
-            nativeRouteMap?.updateVehicle(
-                location.latitude,
-                location.longitude,
-                if (location.hasAccuracy()) location.accuracy else 20f,
-                if (android.os.Build.VERSION.SDK_INT >= 26 && location.hasBearing()) location.bearing else null,
-                if (android.os.Build.VERSION.SDK_INT >= 26 && location.hasSpeed()) location.speed else null
-            )
-        }
+        // A localização continua sendo acompanhada pelo serviço GPS.
+        // O mapa e o desenho do percurso pertencem ao navegador externo.
     }
 
-    /**
-     * Mostra o rastro GPS da jornada atual ou, após a Chegada, o último percurso
-     * concluído da rota selecionada. O desenho usa somente pontos efetivamente registrados.
-     */
     private fun updateJourneyTrackOnMap(routeId: String) {
-        val startedAt = prefs.getLong("journey_started_" + routeId, 0L)
-        if (startedAt > 0L) {
-            val gpsHistory = runCatching {
-                JSONArray(prefs.getString("gps_observations", "[]"))
-            }.getOrDefault(JSONArray())
-            val samples = (0 until gpsHistory.length()).mapNotNull { gpsHistory.optJSONObject(it) }
-                .filter { it.optString("routeId") == routeId && it.optLong("time") in startedAt..System.currentTimeMillis() }
-                .map { row ->
-                    JourneyGpsSample(
-                        row.optDouble("lat", Double.NaN),
-                        row.optDouble("lon", Double.NaN),
-                        row.optDouble("accuracy", Double.NaN),
-                        row.optLong("time")
-                    )
-                }
-            val result = JourneyDistance.analyze(samples)
-            nativeRouteMap?.setJourneyTrack(result.segments.map { segment ->
-                segment.map { it.latitude to it.longitude }
-            })
-            return
-        }
-
-        val closings = runCatching {
-            JSONArray(prefs.getString("daily_closings", "[]"))
-        }.getOrDefault(JSONArray())
-        val lastClosing = (0 until closings.length()).mapNotNull { closings.optJSONObject(it) }
-            .lastOrNull { it.optString("routeId") == routeId && it.optJSONArray("journeyTrack") != null }
-        val storedSegments = lastClosing?.optJSONArray("journeyTrack") ?: JSONArray()
-        val segments = (0 until storedSegments.length()).mapNotNull segmentLoop@ { segmentIndex ->
-            val storedSegment = storedSegments.optJSONArray(segmentIndex) ?: return@segmentLoop null
-            val points = (0 until storedSegment.length()).mapNotNull pointLoop@ { pointIndex ->
-                val point = storedSegment.optJSONObject(pointIndex) ?: return@pointLoop null
-                val lat = point.optDouble("lat", Double.NaN)
-                val lon = point.optDouble("lon", Double.NaN)
-                if (lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0) lat to lon else null
-            }
-            points.takeIf { it.size >= 2 }
-        }
-        nativeRouteMap?.setJourneyTrack(segments)
+        // Quilometragem e reconstrução do trajeto não fazem mais parte do app.
     }
 
     private fun createBottomNavigation(): View = LinearLayout(this).apply {
@@ -736,16 +680,6 @@ class MainActivity : Activity() {
         val pendingStops = deliveries.filter { !it.completed }
             .groupBy { listOf(it.address.trim().lowercase(Locale.ROOT), it.number.trim().lowercase(Locale.ROOT), it.cep.trim()).joinToString("|") }.size +
             fixedStops.count { it.routeId == selectedRouteId && !isFixedStopConfirmed(it) && !isFixedStopExcludedToday(it) }
-        val statsTile = LinearLayout(this@MainActivity).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; isClickable = true; isFocusable = true
-            background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.rgb(54,91,145), Color.rgb(12,31,65), navy)).apply { cornerRadius = dp(13).toFloat(); setStroke(dp(1), Color.rgb(38, 91, 155)) }
-            elevation = 0f; translationZ = 0f
-            foreground = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Color.argb(65,255,255,255)), null, rounded(Color.WHITE,13))
-            setOnClickListener { showReportsDialog() }
-            addView(raisedGlyph("▥"), LinearLayout.LayoutParams(-1, dp(20)))
-            addView(TextView(this@MainActivity).apply { text="Estatísticas"; textSize=9f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); includeFontPadding=false; setTypeface(typeface, android.graphics.Typeface.BOLD) })
-        }
-        addView(statsTile, LinearLayout.LayoutParams(0, -1, 1f))
         val settingsTile = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; isClickable = true; isFocusable = true
             background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.rgb(54,91,145), Color.rgb(12,31,65), navy)).apply { cornerRadius = dp(13).toFloat(); setStroke(dp(1), Color.argb(175,210,229,255)) }
@@ -952,38 +886,45 @@ class MainActivity : Activity() {
 
     private fun showDestinationOnLiveMap(lat: Double, lon: Double, title: String) {
         if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) return
-        // O botão Navegar fixa o destino e traça o caminho no mapa nativo já aberto.
-        // A preferência de navegador externo não deve abrir uma segunda tela de mapa.
-        runOnUiThread { nativeRouteMap?.showDestination(lat, lon, title) }
+        openExternalDestination(lat, lon, title)
+    }
+
+    private fun openExternalDestination(latitude: Double, longitude: Double, title: String) {
+        val packageName = prefs.getString("external_navigation_package", null)
+        if (packageName.isNullOrBlank()) { showExternalNavigationChooser(); return }
+        val uri = when (packageName) {
+            "com.google.android.apps.maps" -> Uri.parse("geo:" + latitude + "," + longitude + "?q=" + latitude + "," + longitude + "(" + Uri.encode(title) + ")")
+            "com.waze" -> Uri.parse("https://waze.com/ul?ll=" + latitude + "," + longitude + "&navigate=no")
+            else -> Uri.parse("geo:" + latitude + "," + longitude)
+        }
+        val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+            setPackage(packageName)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { startActivity(intent) }.onFailure {
+            Toast.makeText(this, "Não consegui abrir o destino no navegador escolhido.", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun beginMapCoordinateCapture(key: String, address: String, number: String, cep: String) {
         selectedMapStopKey = key
         pendingMapCapture = Triple(key, listOf(address, number).filter { it.isNotBlank() }.joinToString(", "), cep)
-        if (prefs.getBoolean("external_navigation_mode", false)) {
-            val location = currentDeviceLocation()?.takeIf {
-                val age = System.currentTimeMillis() - it.time
-                age in 0..60000L && it.hasAccuracy() && it.accuracy.isFinite() && it.accuracy in 1f..100f
-            }
-            if (location == null) {
-                Toast.makeText(this, "Aguardando uma posição GPS válida para marcar este ponto.", Toast.LENGTH_LONG).show()
-                return
-            }
-            AnchoredAlertDialogBuilder(dialogContext())
-                .setTitle("Marcar coordenada pelo GPS")
-                .setMessage("Usar sua posição atual para ${pendingMapCapture?.second}?\nPrecisão informada: ±${location.accuracy.toInt()} m")
-                .setNegativeButton("Cancelar", null)
-                .setPositiveButton("Salvar") { _, _ ->
-                    pendingMapCapture?.let { saveMapCapturedCoordinate(it, location.latitude, location.longitude) }
-                }.show()
+        val location = currentDeviceLocation()?.takeIf {
+            val age = System.currentTimeMillis() - it.time
+            age in 0..60000L && it.hasAccuracy() && it.accuracy.isFinite() && it.accuracy in 1f..100f
+        }
+        if (location == null) {
+            Toast.makeText(this, "Aguardando uma posição GPS válida para marcar este ponto.", Toast.LENGTH_LONG).show()
             return
         }
-        if (nativeRouteMap?.isReady != true) {
-            Toast.makeText(this, "Aguarde o mapa carregar para marcar a coordenada.", Toast.LENGTH_SHORT).show()
-            return
-        }
-        nativeRouteMap?.setCaptureMode(true)
-        Toast.makeText(this, "Toque no local exato do endereço no mapa.", Toast.LENGTH_LONG).show()
+        AnchoredAlertDialogBuilder(dialogContext())
+            .setTitle("Marcar coordenada pelo GPS")
+            .setMessage("Usar sua posição atual para " + pendingMapCapture?.second +
+                "?\nPrecisão informada: ±" + location.accuracy.toInt() + " m")
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Salvar") { _, _ ->
+                pendingMapCapture?.let { saveMapCapturedCoordinate(it, location.latitude, location.longitude) }
+            }.show()
     }
 
     private fun showExternalNavigationChooser() {
@@ -1001,12 +942,8 @@ class MainActivity : Activity() {
                 prefs.edit().putString("external_navigation_package", packageName)
                     .putBoolean("external_navigation_mode", true).apply()
                 render()
-                packageManager.getLaunchIntentForPackage(packageName)?.let { launch ->
-                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
-                    runCatching { startActivity(launch) }.onFailure {
-                        Toast.makeText(this, "Se o Android não abrir em tela dividida, use o seletor de janelas recentes.", Toast.LENGTH_LONG).show()
-                    }
-                }
+                prefs.edit().remove("last_external_destination_key").apply()
+                markFirstPendingDestination()
             }.setNegativeButton("Cancelar", null).show()
     }
 
@@ -1023,7 +960,7 @@ class MainActivity : Activity() {
         }
         val intent = Intent(Intent.ACTION_VIEW, uri).apply {
             setPackage(packageName)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { startActivity(intent) }.onFailure {
             Toast.makeText(this, "Não consegui abrir o navegador escolhido. Verifique se ele está instalado.", Toast.LENGTH_LONG).show()
@@ -2130,7 +2067,6 @@ class MainActivity : Activity() {
         val rows = listOf(
             Triple("Dias trabalhados", data.optInt("days").toString(), "—"),
             Triple("Tempo trabalhado", durationText(data.optLong("totalMinutes")), if (days > 0) durationText(data.optDouble("averageMinutes").toLong()) else "—"),
-            Triple("Quilometragem", if (distanceKm > 0.0) decimal(distanceKm) + " km" else "—", if (days > 0 && averageKm > 0.0) decimal(averageKm) + " km" else "—"),
             Triple("Objetos", data.optInt("totalObjects").toString(), if (days > 0) decimal(data.optDouble("averageObjects")) else "—"),
             Triple("Entregues", data.optInt("delivered").toString(), if (days > 0) decimal(data.optDouble("averageDelivered")) else "—"),
             Triple("Não entregues", data.optInt("notDelivered").toString(), if (days > 0) decimal(data.optDouble("averageNotDelivered")) else "—"),
@@ -2540,39 +2476,14 @@ class MainActivity : Activity() {
             .count { it.optString("routeId") == routeId && it.optString("dayKey") == fixedStopDayKey() }
         val journeyKey = "journey_started_" + routeId
         val journeyStartedAt = prefs.getLong(journeyKey, 0L)
-        val gpsHistory = JSONArray(prefs.getString("gps_observations", "[]"))
-        val journeySamples = (0 until gpsHistory.length()).mapNotNull { gpsHistory.optJSONObject(it) }
-            .filter { it.optString("routeId") == routeId && it.optLong("time") in journeyStartedAt..now }
-            .map { row ->
-                JourneyGpsSample(row.optDouble("lat", Double.NaN), row.optDouble("lon", Double.NaN),
-                    row.optDouble("accuracy", Double.NaN), row.optLong("time"))
-            }
-        val journeyAnalysis = if (journeyStartedAt > 0L) {
-            JourneyDistance.analyze(journeySamples)
-        } else {
-            JourneyDistanceResult(0.0, emptyList())
-        }
-        val journeyTrack = JSONArray()
-        journeyAnalysis.segments.forEach { segment ->
-            val storedSegment = JSONArray()
-            segment.forEach { sample ->
-                storedSegment.put(JSONObject()
-                    .put("lat", sample.latitude)
-                    .put("lon", sample.longitude)
-                    .put("accuracy", sample.accuracyMeters)
-                    .put("time", sample.timeMillis))
-            }
-            journeyTrack.put(storedSegment)
-        }
-        val journeyMeters = journeyAnalysis.distanceMeters
+        // O histórico GPS continua disponível para aprendizagem de endereços,
+        // mas não calculamos quilometragem nem reconstruímos o percurso da jornada.
         val baseConfigured = prefs.contains("base_lat") && prefs.contains("base_lon")
         val history = JSONArray(prefs.getString("daily_closings", "[]"))
         val closing = JSONObject().put("routeId", routeId).put("routeName", routeName)
             .put("dayKey", fixedStopDayKey()).put("loadId", currentDailyLoadId())
             .put("closedAt", now).put("journeyStartedAt", journeyStartedAt)
-            .put("distanceMeters", journeyMeters).put("gpsSampleCount", journeySamples.size)
-            .put("journeyTrack", journeyTrack)
-            .put("baseConfigured", baseConfigured).put("distanceComplete", baseConfigured).put("quickOperationCount", todayQuick.size)
+            .put("baseConfigured", baseConfigured).put("quickOperationCount", todayQuick.size)
             .put("deliveryCount", (0 until JSONArray(prefs.getString("delivery_confirmations", "[]")).length()).count { i -> JSONArray(prefs.getString("delivery_confirmations", "[]")).optJSONObject(i)?.let { it.optString("routeId") == routeId && it.optString("dayKey") == fixedStopDayKey() && it.optString("outcome") == "delivered" } == true })
             .put("notDeliveredCount", (0 until JSONArray(prefs.getString("delivery_confirmations", "[]")).length()).count { i -> JSONArray(prefs.getString("delivery_confirmations", "[]")).optJSONObject(i)?.let { it.optString("routeId") == routeId && it.optString("dayKey") == fixedStopDayKey() && it.optString("outcome") == "not_delivered" } == true })
             .put("fixedCollectionVisits", fixedCount)
@@ -2586,51 +2497,6 @@ class MainActivity : Activity() {
         appendStatisticsRecord("stats_journey_closings", closing)
         prefs.edit().putString("daily_closings", history.toString()).remove(journeyKey)
             .remove("awaiting_base_return_route_id").apply()
-        // O map matching roda em segundo plano. O fechamento não fica bloqueado:
-        // o GPS original já foi salvo e só será substituído se a correspondência
-        // com a malha viária tiver cobertura e confiança suficientes.
-        if (journeyStartedAt > 0L && journeySamples.size >= 2) {
-            val routeIdForMatching = routeId
-            val closingTimeForMatching = now
-            val rawSampleCount = journeySamples.size
-            Thread({
-                val matched = JourneyMapMatcher.match(journeySamples)
-                if (matched != null) {
-                    val updatedHistory = runCatching {
-                        JSONArray(prefs.getString("daily_closings", "[]"))
-                    }.getOrDefault(JSONArray())
-                    for (index in 0 until updatedHistory.length()) {
-                        val item = updatedHistory.optJSONObject(index) ?: continue
-                        if (item.optString("routeId") != routeIdForMatching ||
-                            item.optLong("closedAt") != closingTimeForMatching) continue
-                        val matchedTrack = JSONArray()
-                        matched.segments.forEach { segment ->
-                            val storedSegment = JSONArray()
-                            segment.forEach { point ->
-                                storedSegment.put(JSONObject()
-                                    .put("lat", point.first)
-                                    .put("lon", point.second)
-                                    .put("accuracy", 5.0)
-                                    .put("time", 0L))
-                            }
-                            if (storedSegment.length() >= 2) matchedTrack.put(storedSegment)
-                        }
-                        item.put("distanceMeters", matched.distanceMeters)
-                            .put("journeyTrack", matchedTrack)
-                            .put("distanceSource", "osrm_map_matching")
-                            .put("mapMatchedSampleCount", matched.matchedSampleCount)
-                            .put("gpsSampleCount", rawSampleCount)
-                        prefs.edit().putString("daily_closings", updatedHistory.toString()).apply()
-                        runOnUiThread {
-                            if (selectedRouteId == routeIdForMatching) {
-                                nativeRouteMap?.setJourneyTrack(matched.segments)
-                            }
-                        }
-                        break
-                    }
-                }
-            }, "RotaFacil-MapMatching").start()
-        }
         stopGpsLearning()
         deliveries.clear()
         stopOrder.clear()
@@ -2703,7 +2569,6 @@ class MainActivity : Activity() {
             append("Partida: ").append(if (start > 0L) fmt.format(Date(start)) else "não registrada")
             append("\nChegada: ").append(if (end > 0L) fmt.format(Date(end)) else "não registrada")
             append("\nDuração: ").append(duration)
-            append("\nQuilometragem: ").append(String.format(Locale("pt", "BR"), "%.1f km", closing.optDouble("distanceMeters", 0.0) / 1000.0))
             append("\nEntregas: ").append(closing.optInt("deliveryCount", 0))
             append("\nNão entregues: ").append(closing.optInt("notDeliveredCount", 0))
             append("\nVisitas a pontos de coleta: ").append(closing.optInt("fixedCollectionVisits", 0))
@@ -4228,14 +4093,6 @@ class MainActivity : Activity() {
         }
         fixedHeader.addView(headerMain, LinearLayout.LayoutParams(-1, dp(38)).apply { bottomMargin = dp(3) })
 
-        fixedHeader.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(dp(3), dp(2), dp(3), dp(2))
-            val collectButton = modernButton("COLETAS", { showQuickOperationMenu(true) }, true)
-            addView(collectButton, LinearLayout.LayoutParams(0, dp(32), 1f).apply { rightMargin = dp(4) })
-            addView(modernButton("ENTREGA+", { showQuickOperationMenu(false) }, true), LinearLayout.LayoutParams(0, dp(32), 1f).apply { leftMargin = dp(4) })
-        }, LinearLayout.LayoutParams(-1, dp(36)).apply { bottomMargin = dp(2) })
         // A borda superior de menus, diálogos e janelas fica alinhada ao topo
         // da palavra ROTA; a borda esquerda continua alinhada ao fim de FÁCIL.
 
@@ -4340,7 +4197,7 @@ class MainActivity : Activity() {
                         }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { leftMargin = dp(2); rightMargin = dp(2) })
                         lowerRow.addView(actions)
                         card.addView(lowerRow, LinearLayout.LayoutParams(-1, -2))
-                        card.setOnClickListener { showStopResultDialog(emptyList(), selected, stop) }
+                        card.setOnClickListener { confirmVisitForCard(emptyList(), selected, stop) }
                         card.minimumHeight = dp(60)
                         content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
                     }
@@ -4477,7 +4334,7 @@ class MainActivity : Activity() {
                             }, LinearLayout.LayoutParams(dp(1), dp(32)).apply { rightMargin = dp(3) })
                             infoAndActions.addView(actions)
                             card.addView(infoAndActions)
-                            card.setOnClickListener { showStopResultDialog(items, selected, null) }
+                            card.setOnClickListener { confirmVisitForCard(items, selected, null) }
                             card.minimumHeight = dp(60)
                             content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
                         }
@@ -4491,6 +4348,7 @@ class MainActivity : Activity() {
         }
         // Ações de navegação foram movidas para a barra inferior fixa.
         refreshNativeMapMarkers(visibleRouteEntries)
+        markFirstPendingDestination()
     }
 
     private fun refreshNativeMapMarkers(entries: List<Pair<Int, Any>>) {
@@ -4730,6 +4588,88 @@ class MainActivity : Activity() {
         }
         populateList()
         dialog.show()
+    }
+
+    private fun confirmVisitForCard(items: List<Delivery>, route: RoutePlan?, fixedStop: FixedStop?) {
+        if (route == null) { Toast.makeText(this, "Selecione uma rota.", Toast.LENGTH_SHORT).show(); return }
+        val address = fixedStop?.let { listOf(it.address, it.number).filter(String::isNotBlank).joinToString(", ") }
+            ?: items.firstOrNull()?.let { listOf(it.address, it.number).filter(String::isNotBlank).joinToString(", ") }.orEmpty()
+        if (address.isBlank()) { Toast.makeText(this, "Este cartão não possui endereço para registrar a visita.", Toast.LENGTH_LONG).show(); return }
+        AnchoredAlertDialogBuilder(dialogContext()).setTitle("Confirmar visita").setMessage(address)
+            .setNegativeButton("Cancelar", null).setPositiveButton("Confirmar") { _, _ ->
+                requestFreshGpsForConfirmation(route) { location ->
+                    val now = System.currentTimeMillis()
+                    loadSavedStopCoordinates()
+                    val key = if (fixedStop != null) "fixed:" + fixedStop.id else stopKey(items)
+                    val first = items.firstOrNull()
+                    val oldPoint = stopCoordinates[key]
+                        ?: first?.let { stopCoordinates[sharedCoordinateKey(it.address, it.number, it.cep)] }
+                        ?: fixedStop?.let { stopCoordinates[sharedCoordinateKey(it.address, it.number, it.cep)] }
+                    if (oldPoint == null && location != null && location.latitude.isFinite() && location.longitude.isFinite() &&
+                        location.latitude in -90.0..90.0 && location.longitude in -180.0..180.0) {
+                        stopCoordinates[key] = location.latitude to location.longitude
+                        persistStopCoordinates()
+                    }
+                    if (fixedStop != null) {
+                        val history = JSONArray(prefs.getString("fixed_stop_confirmations", "[]"))
+                        history.put(JSONObject().put("fixedStopId", fixedStop.id).put("routeId", route.id)
+                            .put("routeName", route.name).put("dayKey", fixedStopDayKey()).put("loadId", currentDailyLoadId())
+                            .put("name", fixedStop.name).put("address", fixedStop.address).put("number", fixedStop.number)
+                            .put("cep", fixedStop.cep).put("confirmedAt", now))
+                        prefs.edit().putString("fixed_stop_confirmations", history.toString()).apply()
+                    } else {
+                        items.forEach { item ->
+                            val index = deliveries.indexOfFirst { it.id == item.id }
+                            if (index >= 0) deliveries[index] = deliveries[index].copy(completed = true, notDelivered = false)
+                        }
+                        val history = JSONArray(prefs.getString("delivery_confirmations", "[]"))
+                        items.forEach { item -> history.put(JSONObject().put("deliveryId", item.id).put("routeId", route.id)
+                            .put("routeName", route.name).put("stopKey", key)
+                            .put("dayKey", java.text.SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(Date(now)))
+                            .put("address", item.address).put("number", item.number).put("cep", item.cep)
+                            .put("confirmedAt", now).put("outcome", "visited")) }
+                        prefs.edit().putString("delivery_confirmations", history.toString()).apply()
+                    }
+                    val timeHistory = JSONArray(prefs.getString("visit_time_history", "[]"))
+                    val calendar = java.util.Calendar.getInstance().apply { timeInMillis = now }
+                    timeHistory.put(JSONObject().put("routeId", route.id).put("stopKey", key).put("confirmedAt", now)
+                        .put("minuteOfDay", calendar.get(java.util.Calendar.HOUR_OF_DAY) * 60 + calendar.get(java.util.Calendar.MINUTE)))
+                    while (timeHistory.length() > 10000) timeHistory.remove(0)
+                    prefs.edit().putString("visit_time_history", timeHistory.toString()).apply()
+                    activeRoute = route; selectedRouteId = route.id
+                    saveData(); render(); markFirstPendingDestination()
+                    Toast.makeText(this, "Visita confirmada.", Toast.LENGTH_SHORT).show()
+                }
+            }.show()
+    }
+
+    private fun markFirstPendingDestination() {
+        if (!prefs.getBoolean("external_navigation_mode", false)) return
+        val route = routes.firstOrNull { it.id == selectedRouteId } ?: return
+        val pendingDeliveries = deliveries.filter { !it.completed }
+            .groupBy { deliveryAddressKey(it.address, it.number, it.cep) }
+            .values.sortedBy { stopOrder[stopKey(it)] ?: Int.MAX_VALUE }
+        val pendingFixed = fixedStops.filter {
+            it.routeId == route.id && !isFixedStopConfirmed(it) && !isFixedStopExcludedToday(it)
+        }.sortedBy { stopOrder["fixed:" + it.id] ?: Int.MAX_VALUE }
+        val firstDelivery = pendingDeliveries.firstOrNull()
+        val firstFixed = pendingFixed.firstOrNull()
+        val deliveryOrder = firstDelivery?.let { stopOrder[stopKey(it)] ?: Int.MAX_VALUE } ?: Int.MAX_VALUE
+        val fixedOrder = firstFixed?.let { stopOrder["fixed:" + it.id] ?: Int.MAX_VALUE } ?: Int.MAX_VALUE
+        val key: String
+        val address: String
+        val number: String
+        val cep: String
+        if (firstDelivery != null && deliveryOrder <= fixedOrder) {
+            val item = firstDelivery.first()
+            key = stopKey(firstDelivery); address = item.address; number = item.number; cep = item.cep
+        } else if (firstFixed != null) {
+            key = "fixed:" + firstFixed.id; address = firstFixed.address; number = firstFixed.number; cep = firstFixed.cep
+        } else return
+        if (prefs.getString("last_external_destination_key", null) == key) return
+        prefs.edit().putString("last_external_destination_key", key).apply()
+        navigateToDestination(address, number, cep, key,
+            "A primeira visita pendente está sem endereço ou coordenadas. Revise o cadastro.")
     }
 
     private fun showStopResultDialog(items: List<Delivery>, route: RoutePlan?, fixedStop: FixedStop?) {
